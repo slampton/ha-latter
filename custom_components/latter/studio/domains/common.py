@@ -407,7 +407,7 @@ def is_coordinator_online_for_studio(
         return bool(
             tracker is not None
             and tracker.packets_seen > 0
-            and coord.is_online
+            and coord.transport.is_online
         )
     if coord.is_transport_unavailable() or coord.transport.entered_hibernate:
         return False
@@ -415,7 +415,7 @@ def is_coordinator_online_for_studio(
         conn_probe = _probe_conn_sensor_online(hass, lookup)
         if conn_probe is not None:
             return conn_probe
-    return coord.is_online
+    return coord.transport.is_online
 
 
 async def evaluate_bedtime_if_ready(hass: HomeAssistant) -> None:

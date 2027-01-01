@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Callable, Mapping
 import contextlib
 import copy
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 import time
 from typing import TYPE_CHECKING, Any, Final
@@ -15,37 +16,103 @@ from homeassistant.util import dt as dt_util
 
 from ..areas.telemetry import bind_coordinator_area_listeners
 from ..const import (
+    CONF_ACTIVITY_CARD,
+    CONF_ACTIVITY_SOURCES,
+    CONF_ALARM_ENTITIES,
+    CONF_AREA_CATEGORIES,
     CONF_AREA_PINNED_ENTITIES,
     CONF_BLE_AREA_SIGNATURES,
     CONF_BLE_BEACON_ENABLED,
     CONF_BLE_BEACON_UUID,
     CONF_BLE_CATEGORY,
     CONF_BLE_TARGET_ADDRESS,
+    CONF_BROADCAST_PHRASES,
+    CONF_BROADCAST_SPEAKER_ENTITIES,
+    CONF_BROADCAST_SPEAKERS,
+    CONF_CALENDAR_ENTITIES,
+    CONF_CAMERA_CAROUSEL_ENTITIES,
+    CONF_CAMERA_CONFIGS,
     CONF_CAMERA_ENTITIES,
+    CONF_CAMERA_PINNED_ENTITY,
+    CONF_CAMERA_VISIBLE_ENTITIES,
+    CONF_CUSTOM_COLORS,
     CONF_DEFAULT_AREA,
     CONF_DEVICE_GROUP,
     CONF_DEVICE_GROUPS,
+    CONF_DEVICE_REMOTE_GROUP,
     CONF_DEVICE_SLUG,
     CONF_DO_NOT_DISTURB,
     CONF_DOCK_ITEMS,
     CONF_DOORBELL_NOISE_REDUCTION,
+    CONF_DOORBELL_REPLY_PHRASES,
     CONF_ESPHOME_DEVICE_ID,
+    CONF_GAMES_ITEMS,
+    CONF_GARAGE_ENTITIES,
+    CONF_HOME_CATEGORIES,
+    CONF_LOCK_ENTITIES,
     CONF_PINNED_ITEMS,
     CONF_PINNED_PAGE_TITLES,
+    CONF_REMOTE_GROUPS,
+    CONF_REMOTES_LIST,
+    CONF_SCREENSAVER_CAMERA_ENTITY,
+    CONF_SCREENSAVER_CAMERA_GRID_ENTITIES,
+    CONF_SECURITY_PIN_HASH,
+    CONF_SECURITY_PIN_POLICY,
     CONF_SYSTEM_BLE_UUID,
+    CONF_SYSTEM_CONFIG_REV,
+    CONF_THEME_COLOR_HEX,
+    CONF_THERMOSTAT_ENTITIES,
+    CONF_TOOLS_ITEMS,
+    CONF_VACUUM_ENTITIES,
+    CONF_VOLUME_OVERRIDES,
+    CONF_WEATHER_ENTITY,
+    DEFAULT_ACTIVITY_CARD,
+    DEFAULT_ACTIVITY_SOURCES,
+    DEFAULT_AREA_CATEGORIES,
+    DEFAULT_BROADCAST_PHRASES,
+    DEFAULT_DEVICE_REMOTE_GROUP,
+    DEFAULT_DOORBELL_REPLY_PHRASES,
+    DEFAULT_HOME_CATEGORIES,
+    DEFAULT_SECURITY_PIN_POLICY,
 )
 from ..doorbell import bind_coordinator_doorbell_listener
 from ..groups.device_groups import resolve_effective_device_group
-from ..hub_registry import peek_domain_data
+from ..hub_registry import peek_domain_data, peek_global_config
 from ..intercom.call_hub import peek_call_hub
 from ..media.playback import bind_coordinator_speaker_listener
 from ..presence.ble_fabric import get_ble_fabric
 from ..protocol_codec import (
+    BROADCAST_PHRASE_MAX_LEN,
+    BROADCAST_PHRASES_MAX_RECORDS,
+    CAMERAS_MAX_RECORDS,
+    DOORBELL_REPLY_PHRASE_MAX_LEN,
+    DOORBELL_REPLY_PHRASES_MAX_RECORDS,
+    GARAGES_MAX_RECORDS,
+    LOCKS_MAX_RECORDS,
+    REMOTE_MAX_RECORDS,
+    THERMOSTATS_MAX_RECORDS,
+    VACUUMS_MAX_RECORDS,
     parse_dirty_prefs_records,
     parse_opt_bool,
 )
-from ..protocol_policy import PinLockoutTracker
-from ..protocol_specs import DEVICE_PREF_KEYS, resolve_device_pref_value
+from ..protocol_policy import (
+    PinLockoutTracker,
+    effective_security_pin_policy,
+    normalize_security_pin_policy,
+)
+from ..protocol_specs import (
+    DEVICE_PREF_KEYS,
+    HEX_RGB_RE,
+    PROTOCOL_LIMITS,
+    STUDIO_LIMITS,
+    normalize_activity_sources,
+    normalize_area_categories,
+    normalize_dock_items,
+    normalize_home_categories,
+    normalize_pinned_items,
+    normalize_pinned_page_titles,
+    resolve_device_pref_value,
+)
 from ..studio.settings_cleaners import clean_device_settings
 from .device_sync import capability_fingerprint
 from .hello_manifest import (
@@ -71,52 +138,12 @@ from .hello_manifest import (
     _async_refresh_global_feeds,
     _compute_device_dirty_domains,
     _compute_global_dirty_domains,
+    _dedup_scoped_ids,
     _diff_option_data_keys,
     _presence_options_changed,
     apply_device_telemetry_update,
     compute_changed_pref_keys,
     resolve_next_display_power,
-)
-from .prefs_accessors import (
-    resolve_activity_card_enabled,
-    resolve_activity_sources_csv,
-    resolve_alarm_entities,
-    resolve_area_categories_csv,
-    resolve_broadcast_phrases,
-    resolve_calendar_entities,
-    resolve_camera_configs,
-    resolve_camera_entities,
-    resolve_configured_broadcast_speaker_entities,
-    resolve_configured_camera_carousel_entities,
-    resolve_configured_camera_pinned_entity,
-    resolve_configured_camera_visible_entities,
-    resolve_configured_screensaver_camera_entity,
-    resolve_configured_screensaver_camera_grid_entities,
-    resolve_configured_security_pin_policy,
-    resolve_custom_colors,
-    resolve_device_custom_color,
-    resolve_device_remote_group,
-    resolve_device_security_pin_hash,
-    resolve_dock_items,
-    resolve_doorbell_reply_phrases,
-    resolve_effective_security_pin_policy,
-    resolve_games_items_csv,
-    resolve_garage_entities,
-    resolve_home_categories_csv,
-    resolve_lock_entities,
-    resolve_pinned_items,
-    resolve_pinned_page_titles,
-    resolve_remote_entities_list,
-    resolve_remote_groups,
-    resolve_screensaver_cameras,
-    resolve_security_pin_hash,
-    resolve_system_broadcast_speakers,
-    resolve_thermostat_entities,
-    resolve_tools_items_csv,
-    resolve_vacuum_entities,
-    resolve_visible_camera_entities,
-    resolve_volume_overrides,
-    resolve_weather_entity,
 )
 from .timer_sync import async_execute_timer_action
 
@@ -124,6 +151,378 @@ if TYPE_CHECKING:
     from .core import LatterCoordinator
 
 RECONNECT_SYNC_DEDUP_S: Final = 5.0
+_SYSTEM_CAMERAS_MAX: Final = int(STUDIO_LIMITS["system_cameras_max"])
+_SYSTEM_REMOTES_MAX: Final = int(STUDIO_LIMITS["system_remotes_max"])
+_REMOTE_GROUPS_MAX: Final = int(STUDIO_LIMITS["remote_groups_max"])
+_VOLUME_OVERRIDES_MAX: Final = int(STUDIO_LIMITS["volume_overrides_max"])
+_BROADCAST_SPEAKERS_MAX: Final = int(STUDIO_LIMITS["broadcast_speakers_max"])
+_SCREENSAVER_GRID_MAX: Final = PROTOCOL_LIMITS["screensaver_camera_grid_max"]
+
+
+def _clean_prefixed_list(raw: object, prefix: str, limit: int) -> list[str]:
+    if not isinstance(raw, (list, tuple)):
+        return []
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in raw:
+        s = str(item or "").strip()
+        if (not prefix or s.startswith(prefix)) and s and s not in seen:
+            seen.add(s)
+            out.append(s)
+            if len(out) >= limit:
+                break
+    return out
+
+
+def _clean_phrase_list(
+    global_cfg: Mapping[str, Any],
+    key: str,
+    defaults: tuple[str, ...],
+    max_len: int,
+    max_records: int,
+) -> list[str]:
+    if key not in global_cfg:
+        return list(defaults)
+    raw = global_cfg.get(key)
+    if not isinstance(raw, (list, tuple)):
+        return []
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in raw:
+        clean = str(item or "").strip()[:max_len]
+        if clean and clean not in seen:
+            seen.add(clean)
+            out.append(clean)
+            if len(out) >= max_records:
+                break
+    return out
+
+
+def _safe_csv(fn: Callable[[Any], str], val: Any, default: str) -> str:
+    try:
+        return fn(val)
+    except ValueError:
+        return default
+
+
+@dataclass(frozen=True, slots=True)
+class DeviceConfigSnapshot:
+    """Immutable pre-cleaned Device & System option snapshot (`coord.cfg`)."""
+
+    dock_items: list[Any]
+    pinned_items: list[Any]
+    pinned_page_titles: dict[str, str]
+    area_categories_csv: str
+    home_categories_csv: str
+    tools_items_csv: str
+    games_items_csv: str
+    activity_card_enabled: bool
+    activity_sources_csv: str
+    custom_colors: list[dict[str, str]]
+    device_custom_color: str
+    weather_entity: str | None
+    alarm_entities: list[str]
+    primary_alarm_entity: str | None
+    camera_entities: list[str]
+    camera_configs: dict[str, dict[str, Any]]
+    configured_camera_visible_entities: list[str]
+    visible_camera_entities: list[str]
+    configured_camera_carousel_entities: list[str]
+    carousel_camera_entities: list[str]
+    configured_camera_pinned_entity: str
+    pinned_camera_entity: str
+    camera_entity: str | None
+    configured_screensaver_camera_entity: str
+    configured_screensaver_camera_grid_entities: list[str]
+    screensaver_cameras: dict[str, Any]
+    system_broadcast_speakers: list[str]
+    configured_broadcast_speaker_entities: list[str]
+    effective_broadcast_speakers: list[str]
+    broadcast_phrases: list[str]
+    doorbell_reply_phrases: list[str]
+    thermostat_entities: list[str]
+    lock_entities: list[str]
+    garage_entities: list[str]
+    vacuum_entities: list[str]
+    configured_security_pin_policy: str
+    device_security_pin_hash: str | None
+    has_device_security_pin: bool
+    security_pin_hash: str | None
+    has_security_pin: bool
+    volume_overrides: dict[str, str]
+    calendar_entities: list[str]
+    remote_groups: list[dict[str, Any]]
+    device_remote_group: str
+    remotes_list: list[str]
+
+
+_SNAPSHOT_FIELD_NAMES: Final[frozenset[str]] = frozenset(
+    DeviceConfigSnapshot.__dataclass_fields__.keys()
+)
+_TRACKED_GLOBAL_ID_KEYS: Final[tuple[str, ...]] = (
+    CONF_CUSTOM_COLORS,
+    CONF_WEATHER_ENTITY,
+    CONF_ALARM_ENTITIES,
+    CONF_CAMERA_ENTITIES,
+    CONF_CAMERA_CONFIGS,
+    CONF_BROADCAST_SPEAKERS,
+    CONF_BROADCAST_PHRASES,
+    CONF_DOORBELL_REPLY_PHRASES,
+    CONF_THERMOSTAT_ENTITIES,
+    CONF_LOCK_ENTITIES,
+    CONF_GARAGE_ENTITIES,
+    CONF_VACUUM_ENTITIES,
+    CONF_SECURITY_PIN_HASH,
+    CONF_VOLUME_OVERRIDES,
+    CONF_CALENDAR_ENTITIES,
+    CONF_REMOTE_GROUPS,
+    CONF_REMOTES_LIST,
+)
+
+
+def _snapshot_cache_token(
+    sub_data: Mapping[str, Any], global_cfg: Mapping[str, Any]
+) -> tuple[int, ...]:
+    return (
+        id(sub_data),
+        int(global_cfg.get(CONF_SYSTEM_CONFIG_REV) or 0)
+        if isinstance(global_cfg.get(CONF_SYSTEM_CONFIG_REV), int)
+        else 0,
+        len(global_cfg),
+        *(id(global_cfg.get(k)) for k in _TRACKED_GLOBAL_ID_KEYS),
+    )
+
+
+def build_device_config_snapshot(
+    coord: LatterCoordinator,
+    sub_data: Mapping[str, Any] | None = None,
+    global_cfg: Mapping[str, Any] | None = None,
+) -> DeviceConfigSnapshot:
+    """Build a fresh immutable `DeviceConfigSnapshot` for `coord` in one single pass."""
+    sub = sub_data if sub_data is not None else coord.live_subentry_data()
+    gcfg = (
+        global_cfg
+        if global_cfg is not None
+        else (peek_global_config(coord.hass) if coord.hass is not None else {})
+    )
+    raw_colors = gcfg.get(CONF_CUSTOM_COLORS)
+    custom_colors = (
+        [
+            {
+                "name": str(it.get("name") or it["hex"]).strip(),
+                "hex": str(it["hex"]).strip().upper(),
+            }
+            for it in raw_colors
+            if isinstance(it, dict) and it.get("hex")
+        ]
+        if isinstance(raw_colors, list)
+        else []
+    )
+    raw_hex = str(sub.get(CONF_THEME_COLOR_HEX) or "").strip().upper()
+    dev_color = (
+        raw_hex
+        if HEX_RGB_RE.fullmatch(raw_hex)
+        else (custom_colors[0]["hex"] if custom_colors else "#3898FF")
+    )
+    alarms = _clean_prefixed_list(
+        gcfg.get(CONF_ALARM_ENTITIES), "", PROTOCOL_LIMITS["alarms_panels_max"]
+    )
+    raw_cams = gcfg.get(CONF_CAMERA_ENTITIES)
+    cam_entities = (
+        [
+            str(x).strip()
+            for x in raw_cams[:_SYSTEM_CAMERAS_MAX]
+            if str(x or "").strip()
+        ]
+        if isinstance(raw_cams, list)
+        else []
+    )
+    cam_set = set(cam_entities)
+    raw_cam_cfgs = gcfg.get(CONF_CAMERA_CONFIGS)
+    cam_configs = (
+        {
+            cid: dict(entry)
+            for cam_id, entry in raw_cam_cfgs.items()
+            if (cid := str(cam_id or "").strip()).startswith("camera.")
+            and isinstance(entry, dict)
+        }
+        if isinstance(raw_cam_cfgs, dict)
+        else {}
+    )
+    cfg_vis_cams = _dedup_scoped_ids(
+        sub.get(CONF_CAMERA_VISIBLE_ENTITIES), cam_set, CAMERAS_MAX_RECORDS
+    )
+    vis_cams = cfg_vis_cams if cfg_vis_cams else cam_entities[:CAMERAS_MAX_RECORDS]
+    vis_set = set(vis_cams)
+    cfg_car_cams = _dedup_scoped_ids(
+        sub.get(CONF_CAMERA_CAROUSEL_ENTITIES), vis_set, CAMERAS_MAX_RECORDS
+    )
+    car_cams = cfg_car_cams if cfg_car_cams else list(vis_cams)
+    raw_pin_cam = str(sub.get(CONF_CAMERA_PINNED_ENTITY) or "").strip()
+    pinned_cam = raw_pin_cam if raw_pin_cam in vis_set else ""
+    raw_ss_cam = str(sub.get(CONF_SCREENSAVER_CAMERA_ENTITY) or "").strip()
+    ss_single = raw_ss_cam if raw_ss_cam in vis_set else ""
+    ss_grid = _dedup_scoped_ids(
+        sub.get(CONF_SCREENSAVER_CAMERA_GRID_ENTITIES),
+        vis_set,
+        _SCREENSAVER_GRID_MAX,
+    )
+    ss_cameras: dict[str, Any] = (
+        {"single": ss_single, "grid": ss_grid} if (ss_single or ss_grid) else {}
+    )
+    sys_bcast = _clean_prefixed_list(
+        gcfg.get(CONF_BROADCAST_SPEAKERS),
+        "media_player.",
+        _BROADCAST_SPEAKERS_MAX,
+    )
+    cfg_bcast = _dedup_scoped_ids(
+        sub.get(CONF_BROADCAST_SPEAKER_ENTITIES),
+        set(sys_bcast),
+        _BROADCAST_SPEAKERS_MAX,
+    )
+    dev_pin_hash = str(sub.get(CONF_SECURITY_PIN_HASH) or "").strip() or None
+    eff_pin_hash = dev_pin_hash or (
+        str(gcfg.get(CONF_SECURITY_PIN_HASH) or "").strip() or None
+    )
+    raw_vol = gcfg.get(CONF_VOLUME_OVERRIDES)
+    vol_overrides = (
+        {
+            str(it["speaker"]).strip(): str(it["target"]).strip()
+            for it in raw_vol[:_VOLUME_OVERRIDES_MAX]
+            if isinstance(it, dict)
+            and str(it.get("speaker") or "").strip()
+            and str(it.get("target") or "").strip()
+        }
+        if isinstance(raw_vol, list)
+        else {}
+    )
+    raw_cals = gcfg.get(CONF_CALENDAR_ENTITIES)
+    cal_entities = list(raw_cals) if isinstance(raw_cals, (list, tuple)) else []
+    raw_rg = gcfg.get(CONF_REMOTE_GROUPS)
+    remote_groups = (
+        [
+            {
+                "id": str(it["id"]).strip(),
+                "name": str(it["name"]).strip(),
+                "area_id": str(it.get("area_id") or "").strip(),
+                "remotes": [
+                    str(r).strip()
+                    for r in (it.get("remotes") or [])[:REMOTE_MAX_RECORDS]
+                    if str(r or "").strip()
+                ],
+            }
+            for it in raw_rg[:_REMOTE_GROUPS_MAX]
+            if isinstance(it, dict) and it.get("id") and it.get("name")
+        ]
+        if isinstance(raw_rg, list)
+        else []
+    )
+    raw_rem = gcfg.get(CONF_REMOTES_LIST)
+    remotes_list = (
+        [
+            str(x).strip()
+            for x in raw_rem[:_SYSTEM_REMOTES_MAX]
+            if str(x or "").strip()
+        ]
+        if isinstance(raw_rem, list)
+        else []
+    )
+    raw_weather = gcfg.get(CONF_WEATHER_ENTITY)
+    return DeviceConfigSnapshot(
+        dock_items=list(normalize_dock_items(sub.get(CONF_DOCK_ITEMS), strict=False)),
+        pinned_items=list(
+            normalize_pinned_items(sub.get(CONF_PINNED_ITEMS), strict=False)
+        ),
+        pinned_page_titles=normalize_pinned_page_titles(
+            sub.get(CONF_PINNED_PAGE_TITLES), strict=False
+        ),
+        area_categories_csv=_safe_csv(
+            normalize_area_categories,
+            sub.get(CONF_AREA_CATEGORIES, DEFAULT_AREA_CATEGORIES),
+            DEFAULT_AREA_CATEGORIES,
+        ),
+        home_categories_csv=_safe_csv(
+            normalize_home_categories,
+            sub.get(CONF_HOME_CATEGORIES, DEFAULT_HOME_CATEGORIES),
+            DEFAULT_HOME_CATEGORIES,
+        ),
+        tools_items_csv=str(resolve_device_pref_value(sub, CONF_TOOLS_ITEMS)),
+        games_items_csv=str(resolve_device_pref_value(sub, CONF_GAMES_ITEMS)),
+        activity_card_enabled=bool(
+            sub.get(CONF_ACTIVITY_CARD, DEFAULT_ACTIVITY_CARD)
+        ),
+        activity_sources_csv=_safe_csv(
+            normalize_activity_sources,
+            sub.get(CONF_ACTIVITY_SOURCES, DEFAULT_ACTIVITY_SOURCES),
+            DEFAULT_ACTIVITY_SOURCES,
+        ),
+        custom_colors=custom_colors,
+        device_custom_color=dev_color,
+        weather_entity=str(raw_weather) if raw_weather else None,
+        alarm_entities=alarms,
+        primary_alarm_entity=alarms[0] if alarms else None,
+        camera_entities=cam_entities,
+        camera_configs=cam_configs,
+        configured_camera_visible_entities=cfg_vis_cams,
+        visible_camera_entities=vis_cams,
+        configured_camera_carousel_entities=cfg_car_cams,
+        carousel_camera_entities=car_cams,
+        configured_camera_pinned_entity=pinned_cam,
+        pinned_camera_entity=pinned_cam,
+        camera_entity=vis_cams[0] if vis_cams else None,
+        configured_screensaver_camera_entity=ss_single,
+        configured_screensaver_camera_grid_entities=ss_grid,
+        screensaver_cameras=ss_cameras,
+        system_broadcast_speakers=sys_bcast,
+        configured_broadcast_speaker_entities=cfg_bcast,
+        effective_broadcast_speakers=cfg_bcast if cfg_bcast else sys_bcast,
+        broadcast_phrases=_clean_phrase_list(
+            gcfg,
+            CONF_BROADCAST_PHRASES,
+            DEFAULT_BROADCAST_PHRASES,
+            BROADCAST_PHRASE_MAX_LEN,
+            BROADCAST_PHRASES_MAX_RECORDS,
+        ),
+        doorbell_reply_phrases=_clean_phrase_list(
+            gcfg,
+            CONF_DOORBELL_REPLY_PHRASES,
+            DEFAULT_DOORBELL_REPLY_PHRASES,
+            DOORBELL_REPLY_PHRASE_MAX_LEN,
+            DOORBELL_REPLY_PHRASES_MAX_RECORDS,
+        ),
+        thermostat_entities=_clean_prefixed_list(
+            gcfg.get(CONF_THERMOSTAT_ENTITIES),
+            "climate.",
+            THERMOSTATS_MAX_RECORDS,
+        ),
+        lock_entities=_clean_prefixed_list(
+            gcfg.get(CONF_LOCK_ENTITIES), "lock.", LOCKS_MAX_RECORDS
+        ),
+        garage_entities=_clean_prefixed_list(
+            gcfg.get(CONF_GARAGE_ENTITIES), "cover.", GARAGES_MAX_RECORDS
+        ),
+        vacuum_entities=_clean_prefixed_list(
+            gcfg.get(CONF_VACUUM_ENTITIES), "vacuum.", VACUUMS_MAX_RECORDS
+        ),
+        configured_security_pin_policy=normalize_security_pin_policy(
+            sub.get(CONF_SECURITY_PIN_POLICY, DEFAULT_SECURITY_PIN_POLICY)
+        ),
+        device_security_pin_hash=dev_pin_hash,
+        has_device_security_pin=bool(dev_pin_hash),
+        security_pin_hash=eff_pin_hash,
+        has_security_pin=bool(eff_pin_hash),
+        volume_overrides=vol_overrides,
+        calendar_entities=cal_entities,
+        remote_groups=remote_groups,
+        device_remote_group=(
+            str(
+                sub.get(CONF_DEVICE_REMOTE_GROUP, DEFAULT_DEVICE_REMOTE_GROUP)
+                or DEFAULT_DEVICE_REMOTE_GROUP
+            ).strip()
+            or DEFAULT_DEVICE_REMOTE_GROUP
+        ),
+        remotes_list=remotes_list,
+    )
 
 
 class CoordinatorPrefs:
@@ -195,8 +594,49 @@ class CoordinatorPrefs:
 
         self.structural_snapshot: dict[str, Any] = {}
         self.applied_options_snapshot: dict[str, Any] = {}
+        self._cfg_token: tuple[int, ...] = ()
+        self._cfg_snapshot: DeviceConfigSnapshot = self.rebuild_config_snapshot()
         self._last_visible_cameras: frozenset[str] = frozenset(
-            self.visible_camera_entities
+            self._cfg_snapshot.visible_camera_entities
+        )
+
+    def rebuild_config_snapshot(self) -> DeviceConfigSnapshot:
+        """Rebuild and cache the immutable `DeviceConfigSnapshot` (`coord.cfg`)."""
+        sub_data = self._coord.live_subentry_data()
+        gcfg = (
+            peek_global_config(self._coord.hass)
+            if self._coord.hass is not None
+            else {}
+        )
+        self._cfg_snapshot = build_device_config_snapshot(
+            self._coord, sub_data, gcfg
+        )
+        self._cfg_token = _snapshot_cache_token(sub_data, gcfg)
+        return self._cfg_snapshot
+
+    @property
+    def cfg(self) -> DeviceConfigSnapshot:
+        """Return the cached immutable `DeviceConfigSnapshot` (auto-refreshing on direct subentry/global swaps)."""
+        sub_data = self._coord.live_subentry_data()
+        gcfg = (
+            peek_global_config(self._coord.hass)
+            if self._coord.hass is not None
+            else {}
+        )
+        tok = _snapshot_cache_token(sub_data, gcfg)
+        if tok != self._cfg_token:
+            self._cfg_snapshot = build_device_config_snapshot(
+                self._coord, sub_data, gcfg
+            )
+            self._cfg_token = tok
+        return self._cfg_snapshot
+
+    def __getattr__(self, name: str) -> Any:
+        """Expose pre-cleaned `DeviceConfigSnapshot` fields on `coord.prefs` without 45 wrapper properties."""
+        if name in _SNAPSHOT_FIELD_NAMES:
+            return getattr(self.cfg, name)
+        raise AttributeError(
+            f"'{type(self).__name__}' object has no attribute '{name}'"
         )
 
     async def _async_revoke_removed_camera_access(self) -> None:
@@ -608,6 +1048,7 @@ class CoordinatorPrefs:
             self._coord.domain_cache.clear("shortcuts")
         self._coord.presence.cached_effective_ble_category = None
         self._coord.live_subentry()
+        self.rebuild_config_snapshot()
 
     async def async_mutate_device_config_locked(
         self,
@@ -671,10 +1112,10 @@ class CoordinatorPrefs:
         self._coord.media.active_remote_slot = int(snap["active_remote_slot"])
         try:
             with contextlib.suppress(Exception):
-                await self._coord.async_apply_options()
+                await self.async_apply_options()
             if sync_ble:
                 with contextlib.suppress(Exception):
-                    self._coord.sync_ble_tracker()
+                    self._coord.presence.sync_ble_tracker()
         finally:
             self.applied_options_snapshot = copy.deepcopy(
                 snap["applied_options_snapshot"]
@@ -1097,6 +1538,7 @@ class CoordinatorPrefs:
             not changed_keys or changed_keys <= _GLOBAL_NOOP_COORDINATOR_KEYS
         ):
             return
+        self.rebuild_config_snapshot()
         if changed_keys is None or CONF_CAMERA_ENTITIES in changed_keys:
             revoke_fn = getattr(self, "_async_revoke_removed_camera_access", None)
             if callable(revoke_fn):
@@ -1161,198 +1603,32 @@ class CoordinatorPrefs:
             )
 
     # -----------------------------------------------------------------------
-    # Typed Device & System Configuration Option Accessors
+    # Dynamic Security Policy & Convenience Lookups Backed by `self.cfg`
     # -----------------------------------------------------------------------
 
     @property
-    def dock_items(self) -> list[Any]:
-        return resolve_dock_items(self._coord)
-
-    @property
-    def pinned_items(self) -> list[Any]:
-        return resolve_pinned_items(self._coord)
-
-    @property
-    def pinned_page_titles(self) -> dict[str, str]:
-        return resolve_pinned_page_titles(self._coord)
-
-    @property
-    def area_categories_csv(self) -> str:
-        return resolve_area_categories_csv(self._coord)
-
-    @property
-    def home_categories_csv(self) -> str:
-        return resolve_home_categories_csv(self._coord)
-
-    @property
-    def tools_items_csv(self) -> str:
-        return resolve_tools_items_csv(self._coord)
-
-    @property
-    def games_items_csv(self) -> str:
-        return resolve_games_items_csv(self._coord)
-
-    @property
-    def activity_card_enabled(self) -> bool:
-        return resolve_activity_card_enabled(self._coord)
-
-    @property
-    def activity_sources_csv(self) -> str:
-        return resolve_activity_sources_csv(self._coord)
-
-    @property
-    def custom_colors(self) -> list[dict[str, str]]:
-        return resolve_custom_colors(self._coord)
-
-    @property
-    def device_custom_color(self) -> str:
-        return resolve_device_custom_color(self._coord)
-
-    @property
-    def weather_entity(self) -> str | None:
-        return resolve_weather_entity(self._coord)
-
-    @property
-    def alarm_entities(self) -> list[str]:
-        return resolve_alarm_entities(self._coord)
-
-    @property
-    def primary_alarm_entity(self) -> str | None:
-        alarms = self.alarm_entities
-        return alarms[0] if alarms else None
-
-    @property
-    def camera_entities(self) -> list[str]:
-        return resolve_camera_entities(self._coord)
-
-    @property
-    def camera_configs(self) -> dict[str, dict[str, Any]]:
-        return resolve_camera_configs(self._coord)
-
-    @property
-    def configured_camera_visible_entities(self) -> list[str]:
-        return resolve_configured_camera_visible_entities(self._coord)
-
-    @property
-    def visible_camera_entities(self) -> list[str]:
-        return resolve_visible_camera_entities(self._coord)
-
-    @property
-    def configured_camera_carousel_entities(self) -> list[str]:
-        return resolve_configured_camera_carousel_entities(self._coord)
-
-    @property
-    def carousel_camera_entities(self) -> list[str]:
-        configured = self.configured_camera_carousel_entities
-        return configured if configured else self.visible_camera_entities
-
-    @property
-    def configured_camera_pinned_entity(self) -> str:
-        return resolve_configured_camera_pinned_entity(self._coord)
-
-    @property
-    def pinned_camera_entity(self) -> str:
-        return self.configured_camera_pinned_entity
-
-    @property
-    def configured_screensaver_camera_entity(self) -> str:
-        return resolve_configured_screensaver_camera_entity(self._coord)
-
-    @property
-    def configured_screensaver_camera_grid_entities(self) -> list[str]:
-        return resolve_configured_screensaver_camera_grid_entities(self._coord)
+    def security_pin_policy(self) -> str:
+        snap = self.cfg
+        alarm_has_code = any(
+            (alarm_st := self._coord.hass.states.get(eid)) is not None
+            and bool(alarm_st.attributes.get("code_format"))
+            for eid in snap.alarm_entities
+        )
+        return effective_security_pin_policy(
+            snap.configured_security_pin_policy,
+            is_roaming=self._coord.is_roaming_device,
+            alarm_has_code=alarm_has_code,
+        )
 
     def build_screensaver_cameras(self) -> dict[str, Any]:
         """Return optional Camera View screensaver camera picks as `{"single": str, "grid": list[str]}`."""
-        return resolve_screensaver_cameras(self._coord)
-
-    @property
-    def system_broadcast_speakers(self) -> list[str]:
-        return resolve_system_broadcast_speakers(self._coord)
-
-    @property
-    def configured_broadcast_speaker_entities(self) -> list[str]:
-        return resolve_configured_broadcast_speaker_entities(self._coord)
-
-    @property
-    def effective_broadcast_speakers(self) -> list[str]:
-        configured = self.configured_broadcast_speaker_entities
-        return configured if configured else self.system_broadcast_speakers
-
-    @property
-    def broadcast_phrases(self) -> list[str]:
-        return resolve_broadcast_phrases(self._coord)
-
-    @property
-    def doorbell_reply_phrases(self) -> list[str]:
-        return resolve_doorbell_reply_phrases(self._coord)
-
-    @property
-    def camera_entity(self) -> str | None:
-        cams = self.visible_camera_entities
-        return cams[0] if cams else None
-
-    @property
-    def thermostat_entities(self) -> list[str]:
-        return resolve_thermostat_entities(self._coord)
-
-    @property
-    def lock_entities(self) -> list[str]:
-        return resolve_lock_entities(self._coord)
-
-    @property
-    def garage_entities(self) -> list[str]:
-        return resolve_garage_entities(self._coord)
-
-    @property
-    def vacuum_entities(self) -> list[str]:
-        return resolve_vacuum_entities(self._coord)
-
-    @property
-    def configured_security_pin_policy(self) -> str:
-        return resolve_configured_security_pin_policy(self._coord)
-
-    @property
-    def security_pin_policy(self) -> str:
-        return resolve_effective_security_pin_policy(self._coord)
-
-    @property
-    def device_security_pin_hash(self) -> str | None:
-        return resolve_device_security_pin_hash(self._coord)
-
-    @property
-    def has_device_security_pin(self) -> bool:
-        return bool(self.device_security_pin_hash)
-
-    @property
-    def security_pin_hash(self) -> str | None:
-        return resolve_security_pin_hash(self._coord)
-
-    @property
-    def has_security_pin(self) -> bool:
-        return bool(self.security_pin_hash)
-
-    @property
-    def volume_overrides(self) -> dict[str, str]:
-        return resolve_volume_overrides(self._coord)
+        return dict(self.cfg.screensaver_cameras)
 
     def get_volume_target_entity(
         self, speaker_entity_id: str | None = None
     ) -> str:
         spk = speaker_entity_id or self._coord.media.active_speaker
-        return self.volume_overrides.get(spk, spk)
-
-    @property
-    def calendar_entities(self) -> list[str]:
-        return resolve_calendar_entities(self._coord)
-
-    @property
-    def remote_groups(self) -> list[dict[str, Any]]:
-        return resolve_remote_groups(self._coord)
-
-    @property
-    def device_remote_group(self) -> str:
-        return resolve_device_remote_group(self._coord)
+        return self.cfg.volume_overrides.get(spk, spk)
 
     def get_remote_entities_list(self) -> list[str]:
-        return resolve_remote_entities_list(self._coord)
+        return list(self.cfg.remotes_list)

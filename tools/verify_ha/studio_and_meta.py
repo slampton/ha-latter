@@ -1130,7 +1130,6 @@ def _check_studio_commands(root: Path, failures: list[str]) -> None:
         return
     sys_cmds = {str(c) for c in sc.get("system_commands", ())}
     dev_cmds = {str(c) for c in sc.get("device_commands", ())}
-    life_cmds = {str(c) for c in sc.get("lifecycle_commands", ())}
     policy_cmds = {str(c) for c in (sc.get("command_policies") or {})}
     allowed_actions = [str(a) for a in sc.get("allowed_device_actions", ())]
 
@@ -1152,13 +1151,6 @@ def _check_studio_commands(root: Path, failures: list[str]) -> None:
         ("DEVICE_COMMAND_HANDLERS", "DEVICE_COMMAND_SCHEMAS"),
         dev_cmds,
         "device_commands",
-        failures,
-    )
-    _check_domain_command_table_parity(
-        tables,
-        ("LIFECYCLE_COMMAND_HANDLERS", "LIFECYCLE_COMMAND_SCHEMAS"),
-        life_cmds,
-        "lifecycle_commands",
         failures,
     )
     _check_domain_command_table_parity(

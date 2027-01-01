@@ -1,23 +1,19 @@
 /**
- * Device Display View (`display`, `D-027`, `D-029`, `D-034`, `D-036`, `D-069`, `D-072`, `D-091`):
- * Hardware & OS surface aesthetics across screens:
- * - Column 1: Screensaver (`screensaver_mode`, `screensaver_style`, `screensaver_brightness`,
- *   conditional Photo Frame pool preview / rotation / shuffle / `screensaver_photo_clock`, Preview),
- *   Voice assistant, & Brightness.
- * - Column 2: Colors & Wallpapers (compact active pool preview + Choose wallpaper… / Turn off,
- *   rotation interval, `wallpaper_scrim`, clear Home + Sky & weather live-background override note,
- *   & Manage photo library).
+ * Device Display View (`display`, `D-027`, `D-029`, `D-034`, `D-036`, `D-069`, `D-072`, `D-091`).
  */
 
 import {
   renderCard,
   renderDeviceOfflineBanner,
-  renderPrefControlRow,
   renderRangeRow,
+  renderSelectRow,
   renderSettingsRow,
   renderSwitchRow,
 } from "../components/controls.js";
-import { renderRotationSelectRow } from "../components/settings-renderer.js";
+import {
+  renderBoundSettingRow,
+  renderRotationSelectRow,
+} from "../components/settings-renderer.js";
 import { PROTOCOL_LIMITS } from "../constants.js";
 import {
   SCREENSAVER_ROTATION_VALUES,
@@ -48,77 +44,95 @@ function describePoolSummary(
   const poolItems = preview?.previews || [];
   const count = preview?.total_count ?? poolItems.length;
   if (mode === "off" || (mode === "single" && !singleSource)) {
-    return {
-      title: store.t("common.disabled"),
-      meta: store.t("dev_display.pool_off_meta"),
-    };
+    return { title: store.t("common.disabled"), meta: store.t("dev_display.pool_off_meta") };
   }
   if (mode === "single") {
     const found = poolItems[0] || store.photoKnownMetaCache.get(singleSource) || null;
     const name = found?.name || singleSource;
-    return {
-      title: name,
-      meta: store.t("dev_display.pool_single_meta", { name }),
-    };
+    return { title: name, meta: store.t("dev_display.pool_single_meta", { name }) };
   }
   if (mode === "collection") {
-    const colName =
-      preview?.collection_name || resolveCollectionDisplayName(store, collectionId);
+    const colName = preview?.collection_name || resolveCollectionDisplayName(store, collectionId);
     return {
       title: colName,
       meta:
         count === 1
           ? store.t("dev_display.pool_collection_one_meta", { collection: colName })
-          : store.t("dev_display.pool_collection_meta", {
-              collection: colName,
-              count: fmtNumber(count, store.hass, 0),
-            }),
+          : store.t("dev_display.pool_collection_meta", { collection: colName, count: fmtNumber(count, store.hass, 0) }),
     };
   }
   return {
     title:
       count === 1
         ? store.t("dev_display.pool_custom_one_meta")
-        : store.t("dev_display.pool_custom_meta", {
-            count: fmtNumber(count, store.hass, 0),
-          }),
+        : store.t("dev_display.pool_custom_meta", { count: fmtNumber(count, store.hass, 0) }),
     meta:
       count > 0
-        ? poolItems
-            .slice(0, 3)
-            .map((p) => p.name || p.id)
-            .join(", ") + (count > 3 ? "…" : "")
+        ? poolItems.slice(0, 3).map((p) => p.name || p.id).join(", ") + (count > 3 ? "…" : "")
         : store.t("dev_display.pool_off_meta"),
   };
+}
+
+function collectPoolThumbs(
+  leadUrl: string | undefined,
+  preview: PhotoPoolPreviewSummary | undefined,
+): string[] {
+  const out: string[] = [];
+  if (leadUrl) out.push(leadUrl);
+  for (const p of preview?.previews || []) {
+    if (p.thumb_url && !out.includes(p.thumb_url) && out.length < 3) out.push(p.thumb_url);
+  }
+  return out;
+}
+
+function renderPoolPreviewBox(opts: {
+  id?: string;
+  thumbs: readonly string[];
+  shapeClass: string;
+  title: string;
+  meta: string;
+  actions: TemplateResult;
+}): TemplateResult {
+  return html`<div id=${opts.id || nothing} class="photo-pool-preview">
+    ${opts.thumbs.length > 0
+      ? html`<div class="photo-pool-thumbs">
+          ${opts.thumbs.map(
+            (src) => html`<img src=${src} alt="" loading="lazy" decoding="async" width="48" height="48" class="photo-pool-thumb ${opts.shapeClass}" />`,
+          )}
+        </div>`
+      : nothing}
+    <div class="photo-pool-info">
+      <span class="photo-pool-title">${opts.title}</span>
+      <span class="photo-pool-meta">${opts.meta}</span>
+    </div>
+    <div class="photo-pool-actions">${opts.actions}</div>
+  </div>`;
 }
 
 export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
   const data = store.state;
   const cfg = data?.config || {};
   const liveData = data?.live || {};
-  const customColors = (data?.system_config?.custom_colors || []).filter((p) =>
-    isValidHexColor(p.hex),
-  );
+  const caps = data?.capabilities || {};
+  const customColors = (data?.system_config?.custom_colors || []).filter((p) => isValidHexColor(p.hex));
   const curDevEntry =
     (data?.system_devices || []).find((d) => d.subentry_id === store.activeSubentryId) ||
     (data?.system_devices || []).find((d) => d.is_current);
   const isOffline = curDevEntry?.is_online === false;
   const shapeClass = String(cfg.display_shape || "square") === "circle" ? "circle" : "";
   const photoPreviews = data?.device_photo_previews || null;
+  const canWrite = store.can("devices.write");
+  const canOperate = store.can("devices.operate");
+  const canViewCamera = store.can("privacy.shielded");
 
-  // Screensaver card
   const ssModePref = store.entity.getPref("screensaver_mode");
   const ssStylePref = store.entity.getPref("screensaver_style");
   const ssClockFacePref = store.entity.getPref("screensaver_clock_face");
   const ssBrightPref = store.entity.getPref("screensaver_brightness");
   const ssPhotoClockPref = store.entity.getPref("screensaver_photo_clock");
   const ssCamLayoutPref = store.entity.getPref("screensaver_camera_layout");
-  const ssCamClockPref = store.entity.getPref("screensaver_camera_clock");
-  const clockShowWeatherPref = store.entity.getPref("clock_show_weather");
-  const clockShowAlarmPref = store.entity.getPref("clock_show_alarm");
 
-  const ssModeVal = String(ssModePref?.value ?? cfg.screensaver_mode ?? "docked_only");
-  const ssNever = ssModeVal === "never";
+  const ssNever = String(ssModePref?.value ?? cfg.screensaver_mode ?? "docked_only") === "never";
   const ssStyleVal = String(ssStylePref?.value ?? cfg.screensaver_style ?? "clock_face");
   const ssIsClockFace = !ssNever && ssStyleVal === "clock_face";
   const ssIsPhotoFrame = !ssNever && ssStyleVal === "photo_frame";
@@ -127,19 +141,12 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
     String(ssCamLayoutPref?.value ?? cfg.screensaver_camera_layout ?? "grid") === "single"
       ? "single"
       : "grid";
-  const ssCamClockOn = parseBoolPref(
-    ssCamClockPref?.value ?? cfg.screensaver_camera_clock,
-    false,
-  );
+
   const visibleCameras = store.entity.getVisibleCameras();
   const camConfigs = data?.system_config?.camera_configs || {};
-  const camCatalogMap = new Map(
-    (data?.catalog?.cameras || []).map((c) => [c.id, c]),
-  );
-  const camDisplayLabel = (entityId: string): string => {
-    const customLbl = String(camConfigs[entityId]?.label || "").trim();
-    return customLbl || formatCatalogEntityLabel(camCatalogMap.get(entityId)?.name, entityId);
-  };
+  const camCatalogMap = new Map((data?.catalog?.cameras || []).map((c) => [c.id, c]));
+  const camDisplayLabel = (id: string): string =>
+    String(camConfigs[id]?.label || "").trim() || formatCatalogEntityLabel(camCatalogMap.get(id)?.name, id);
   const ssSingleCamRaw = String(cfg.screensaver_camera_entity || "").trim();
   const ssSingleCamVal = visibleCameras.includes(ssSingleCamRaw) ? ssSingleCamRaw : "";
   const ssGridCamsRaw = Array.isArray(cfg.screensaver_camera_grid_entities)
@@ -149,76 +156,39 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
         .slice(0, PROTOCOL_LIMITS.screensaver_camera_grid_max)
     : [];
   const ssGridCustomMode = ssGridCamsRaw.length > 0;
-  const clockShowWeatherOn = parseBoolPref(
-    clockShowWeatherPref?.value ?? cfg.clock_show_weather,
-    true,
-  );
-  const clockShowAlarmOn = parseBoolPref(
-    clockShowAlarmPref?.value ?? cfg.clock_show_alarm,
-    true,
-  );
+
   const rawSsBright = Number(ssBrightPref?.value ?? cfg.screensaver_brightness ?? 0);
-  const ssBrightVal = Number.isFinite(rawSsBright) && rawSsBright >= 1
-    ? Math.min(100, Math.max(1, Math.round(rawSsBright)))
-    : 0;
+  const ssBrightVal =
+    Number.isFinite(rawSsBright) && rawSsBright >= 1 ? Math.min(100, Math.max(1, Math.round(rawSsBright))) : 0;
   const ssAutoBrightness = ssBrightVal === 0;
-  const ssPhotoClockOn = parseBoolPref(
-    ssPhotoClockPref?.value ?? cfg.screensaver_photo_clock,
-    false,
-  );
-
-  const ssModePool = String(cfg.screensaver_photo_mode || "off");
-  const ssSingleSource = String(cfg.screensaver_photo_source || "");
-  const ssCollection = String(cfg.screensaver_photo_collection || "");
   const ssCycle = Number(cfg.screensaver_cycle_minutes ?? 5);
-  const ssShuffle = Boolean(cfg.screensaver_shuffle);
-
   const ssPreview = photoPreviews?.screensaver;
-  const ssPoolCount = ssPreview?.total_count ?? 0;
   const ssSummary = describePoolSummary(
     store,
-    ssModePool,
-    ssSingleSource,
-    ssCollection,
+    String(cfg.screensaver_photo_mode || "off"),
+    String(cfg.screensaver_photo_source || ""),
+    String(cfg.screensaver_photo_collection || ""),
     ssPreview,
   );
-  const ssPreviewThumbs: string[] = [];
-  if (liveData.active_screensaver_photo_thumb_url) {
-    ssPreviewThumbs.push(liveData.active_screensaver_photo_thumb_url);
-  }
-  for (const p of ssPreview?.previews || []) {
-    const u = p.thumb_url || "";
-    if (u && !ssPreviewThumbs.includes(u) && ssPreviewThumbs.length < 3) {
-      ssPreviewThumbs.push(u);
-    }
-  }
-
+  const ssPreviewThumbs = collectPoolThumbs(liveData.active_screensaver_photo_thumb_url, ssPreview);
   const ssActive = Boolean(liveData.screensaver_active);
   const hasScreensaverCard = Boolean(ssModePref || ssStylePref || ssBrightPref);
 
-  // Voice assistant card
   const voiceVisualPref = store.entity.getPref("va_visual_profile");
-  const bedtimeActive = Boolean(
-    store.entity.getPref("bedtime_active")?.value ?? cfg.bedtime_active,
-  );
-  const bedtimeScheduled = Boolean(
-    store.entity.getPref("bedtime_schedule")?.value ?? cfg.bedtime_schedule,
-  );
-  const showBedtimeLink = bedtimeActive || bedtimeScheduled;
+  const bedtimeActive = Boolean(store.entity.getPref("bedtime_active")?.value ?? cfg.bedtime_active);
+  const showBedtimeLink =
+    bedtimeActive || Boolean(store.entity.getPref("bedtime_schedule")?.value ?? cfg.bedtime_schedule);
   const screensaverGroup = store.entity.isDevicePrefManagedByGroup("screensaver_mode");
   const vaGroup = store.entity.isDevicePrefManagedByGroup("va_visual_profile");
   const displayGroup = store.entity.isDevicePrefManagedByGroup("accent_color");
 
-  // Brightness card
   const autoBrtPref = store.entity.getPref("auto_brightness_mode");
   const autoBrtState = String(autoBrtPref?.value ?? "").trim();
   const autoBrtOff = autoBrtState === "disabled";
   const autoBrtTimeSchedule = autoBrtState === "time_schedule";
   const autoBrtAmbient = autoBrtState === "ambient_light";
   const dayBriVal = Number(store.entity.getPref("day_brightness")?.value ?? cfg.day_brightness ?? 80);
-  const nightBriVal = Number(
-    store.entity.getPref("night_brightness")?.value ?? cfg.night_brightness ?? 20,
-  );
+  const nightBriVal = Number(store.entity.getPref("night_brightness")?.value ?? cfg.night_brightness ?? 20);
   const activeAreaId = String(liveData.active_area_id || "").trim();
   const activeAreaName = String(liveData.active_area_name || "").trim();
   const activeAreaLux = String(liveData.active_area_lux_display || "").trim();
@@ -233,14 +203,11 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
     liveData.active_area_ambient_pct !== null && liveData.active_area_ambient_pct !== undefined
       ? Number(liveData.active_area_ambient_pct)
       : null;
+
   let ambientBrightnessSubtitle: string | undefined;
   if (autoBrtAmbient) {
     if (activeAreaLux && activeAreaAmbPct !== null && Number.isFinite(activeAreaAmbPct)) {
-      const targetScreenPct = computeAmbientScreenBrightnessPct(
-        activeAreaAmbPct,
-        nightBriVal,
-        dayBriVal,
-      );
+      const targetScreenPct = computeAmbientScreenBrightnessPct(activeAreaAmbPct, nightBriVal, dayBriVal);
       const liveParams = {
         area: activeAreaName || store.t("common.unknown"),
         lux: activeAreaLux,
@@ -249,15 +216,10 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
         screen: fmtNumber(targetScreenPct, store.hass, 0),
       };
       ambientBrightnessSubtitle = activeSensorName
-        ? store.t("dev_display.ambient_live_status_sensor", {
-            ...liveParams,
-            sensor: activeSensorName,
-          })
+        ? store.t("dev_display.ambient_live_status_sensor", { ...liveParams, sensor: activeSensorName })
         : store.t("dev_display.ambient_live_status", liveParams);
     } else if (activeAreaName && activeAreaName !== "Unassigned") {
-      ambientBrightnessSubtitle = store.t("dev_display.ambient_fallback_status", {
-        area: activeAreaName,
-      });
+      ambientBrightnessSubtitle = store.t("dev_display.ambient_fallback_status", { area: activeAreaName });
     } else {
       ambientBrightnessSubtitle = store.t("dev_display.ambient_unassigned_status");
     }
@@ -267,65 +229,37 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
       activeAreaName !== "Unassigned" &&
       activeAreaRow &&
       activeAreaRow.illuminance_entity !== "disabled" &&
-      ((activeAreaRow.illuminance_sensor_choices?.length || 0) > 0 ||
-        Boolean(activeAreaRow.illuminance_resolved_entity)),
+      ((activeAreaRow.illuminance_sensor_choices?.length || 0) > 0 || Boolean(activeAreaRow.illuminance_resolved_entity)),
   );
 
-  const brightnessPrefs = store.entity.getPrefs([
-    "auto_brightness_mode",
-    "manual_brightness",
-    "day_brightness",
-    "night_brightness",
-    "day_start_hour",
-    "night_start_hour",
-  ]);
-  const visibleBrightnessPrefs = brightnessPrefs.filter((p) => {
-    if (autoBrtPref) {
-      if (autoBrtOff && (p.key === "day_brightness" || p.key === "night_brightness")) {
-        return false;
-      }
-      if (!autoBrtOff && p.key === "manual_brightness") {
-        return false;
-      }
-      if (!autoBrtTimeSchedule && (p.key === "day_start_hour" || p.key === "night_start_hour")) {
-        return false;
-      }
-    }
-    return true;
-  });
+  const visibleBrightnessPrefs = store.entity
+    .getPrefs([
+      "auto_brightness_mode",
+      "manual_brightness",
+      "day_brightness",
+      "night_brightness",
+      "day_start_hour",
+      "night_start_hour",
+    ])
+    .filter((p) => {
+      if (!autoBrtPref) return true;
+      if (autoBrtOff && (p.key === "day_brightness" || p.key === "night_brightness")) return false;
+      if (!autoBrtOff && p.key === "manual_brightness") return false;
+      if (!autoBrtTimeSchedule && (p.key === "day_start_hour" || p.key === "night_start_hour")) return false;
+      return true;
+    });
 
-  // Column 2: Colors card (`isValidHexColor` validation) & Glass style
-  const caps = data?.capabilities || {};
   const accentColorPref = store.entity.getPref("accent_color");
   const glassStyleSpec = store.entity.getPrefSpec("glass_style");
   const glassStyleSupported = !glassStyleSpec || isCatalogItemSupported(glassStyleSpec, caps);
-  const glassStylePref = glassStyleSupported ? store.entity.getPref("glass_style") : undefined;
-  const canWrite = store.can("devices.write");
-  const canOperate = store.can("devices.operate");
-  const glassStyleOptions =
-    glassStylePref?.options && glassStylePref.options.length > 0
-      ? glassStylePref.options
-      : glassStyleSpec?.options && glassStyleSpec.options.length > 0
-        ? glassStyleSpec.options
-        : [];
-  const rawGlassStyle = String(
-    glassStylePref?.value ?? cfg.glass_style ?? glassStyleSpec?.default ?? "",
-  );
-  const glassStyleValue = glassStyleOptions.includes(rawGlassStyle)
-    ? rawGlassStyle
-    : String(glassStyleSpec?.default ?? glassStyleOptions[0] ?? "");
   const rawThemeHex = defaultThemeHex(store.host);
-  const safeThemeHex = isValidHexColor(rawThemeHex)
-    ? rawThemeHex.toUpperCase()
-    : defaultThemeHex(null);
-  const rawCustomHex =
-    cfg.theme_color_hex ?? store.entity.getPref("theme_color_hex")?.value;
+  const safeThemeHex = isValidHexColor(rawThemeHex) ? rawThemeHex.toUpperCase() : defaultThemeHex(null);
+  const rawCustomHex = cfg.theme_color_hex ?? store.entity.getPref("theme_color_hex")?.value;
   const curHex = isValidHexColor(typeof rawCustomHex === "string" ? rawCustomHex : null)
     ? String(rawCustomHex).toUpperCase()
     : safeThemeHex;
   const swatchStyle = `--swatch-color:${curHex}`;
 
-  // Column 2: Wallpaper card + clear Home & Sky & weather override note (`D-069`, `D-072`)
   const homeScreenEnabled =
     (store.entity.getPref("home_screen_enabled")?.value ?? cfg.home_screen_enabled) !== false;
   const homeWeatherBgOn = parseBoolPref(
@@ -338,10 +272,8 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
   );
 
   const wpSingleSource = String(cfg.wallpaper_source || "");
-  const wpCollection = String(cfg.wallpaper_collection || "");
   const wpCycle = Number(cfg.wallpaper_cycle_minutes || 0);
   const wpMode = String(cfg.wallpaper_mode || "off");
-
   const wpPreview = photoPreviews?.wallpaper;
   const wpPoolCount = wpPreview?.total_count ?? 0;
   const wpFirstPreview = wpPreview?.previews?.[0] || null;
@@ -350,120 +282,58 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
     store,
     wpMode,
     wpSingleSource || wpFirstPreview?.id || liveData.active_wallpaper_id || "",
-    wpCollection,
+    String(cfg.wallpaper_collection || ""),
+    wpPreview,
+  );
+  const wpPreviewThumbs = collectPoolThumbs(
+    liveData.active_wallpaper_thumb_url || wpFirstPreview?.thumb_url,
     wpPreview,
   );
 
-  const wpPreviewThumbs: string[] = [];
-  if (liveData.active_wallpaper_thumb_url) {
-    wpPreviewThumbs.push(liveData.active_wallpaper_thumb_url);
-  } else if (wpFirstPreview?.thumb_url) {
-    wpPreviewThumbs.push(wpFirstPreview.thumb_url);
-  }
-  for (const p of wpPreview?.previews || []) {
-    const u = p.thumb_url || "";
-    if (u && !wpPreviewThumbs.includes(u) && wpPreviewThumbs.length < 3) {
-      wpPreviewThumbs.push(u);
-    }
-  }
+  const homeOverride = homeScreenEnabled && homeWeatherBgOn;
+  const wpOverrideNote = !wpIsActive
+    ? ""
+    : homeOverride && weatherAppBgOn
+      ? store.t("dev_display.wp_override_home_and_weather")
+      : homeOverride
+        ? store.t("dev_display.wp_override_home_only")
+        : weatherAppBgOn
+          ? store.t("dev_display.wp_override_weather_only")
+          : "";
 
-  let wpOverrideNote = "";
-  if (wpIsActive) {
-    const homeOverride = homeScreenEnabled && homeWeatherBgOn;
-    if (homeOverride && weatherAppBgOn) {
-      wpOverrideNote = store.t("dev_display.wp_override_home_and_weather");
-    } else if (homeOverride) {
-      wpOverrideNote = store.t("dev_display.wp_override_home_only");
-    } else if (weatherAppBgOn) {
-      wpOverrideNote = store.t("dev_display.wp_override_weather_only");
-    }
-  }
-
-  const wpScrimPref = store.entity.getPref("wallpaper_scrim");
-  const wpScrimSpec = store.entity.getPrefSpec("wallpaper_scrim");
-  const wpScrimOptions =
-    wpScrimPref?.options && wpScrimPref.options.length > 0
-      ? wpScrimPref.options
-      : wpScrimSpec?.options && wpScrimSpec.options.length > 0
-        ? wpScrimSpec.options
-        : [];
-  const rawWpScrim = String(
-    wpScrimPref?.value ?? cfg.wallpaper_scrim ?? wpScrimSpec?.default ?? "",
-  );
-  const wpScrimVal = wpScrimOptions.includes(rawWpScrim)
-    ? rawWpScrim
-    : String(wpScrimSpec?.default ?? wpScrimOptions[0] ?? "");
+  const groupHint = (group: string | null) =>
+    group ? html`<span class="group-managed-hint">${store.t("dev_common.managed_by_group", { group })}</span>` : nothing;
 
   return html`<section id="view-display">
     ${renderDeviceOfflineBanner(store)}
-
     <div class="columns">
       <div class="column">
         ${hasScreensaverCard
           ? renderCard({
               id: "card-screensaver",
               heading: html`<h2 class="card-title">${store.t("card.screensaver")}</h2>`,
-              subtitle: bedtimeActive
-                ? store.t("dev_display.bedtime_screensaver_override_note")
-                : undefined,
+              subtitle: bedtimeActive ? store.t("dev_display.bedtime_screensaver_override_note") : undefined,
               headerActions:
                 screensaverGroup || showBedtimeLink
-                  ? html`${screensaverGroup
-                      ? html`<span class="group-managed-hint">
-                          ${store.t("dev_common.managed_by_group", { group: screensaverGroup })}
-                        </span>`
-                      : nothing}
-                    ${showBedtimeLink
-                      ? html`<button
-                          type="button"
-                          id="btn-open-bedtime-mode"
-                          class="btn btn-secondary btn-compact"
-                          @click=${() => store.openDeviceSection("power", "card-bedtime-mode")}
-                        >
-                          ${store.t("dev_display.configure_bedtime_mode")}
-                        </button>`
-                      : nothing}`
+                  ? html`${groupHint(screensaverGroup)}
+                      ${showBedtimeLink
+                        ? html`<button type="button" id="btn-open-bedtime-mode" class="btn btn-secondary btn-compact" @click=${() => store.openDeviceSection("power", "card-bedtime-mode")}>${store.t("dev_display.configure_bedtime_mode")}</button>`
+                        : nothing}`
                   : nothing,
-              footerActions: html`<button
-                type="button"
-                id="btn-screensaver-sleep-wake"
-                class="btn btn-text"
-                @click=${() => store.openDeviceSection("power", "card-sleep-wake")}
-              >
-                ${store.t("dev_display.configure_sleep_wake")}
-              </button>`,
+              footerActions: html`<button type="button" id="btn-screensaver-sleep-wake" class="btn btn-text" @click=${() => store.openDeviceSection("power", "card-sleep-wake")}>${store.t("dev_display.configure_sleep_wake")}</button>`,
               contentClass: "stack",
               body: html`<div class="settings-list">
-                  ${ssModePref ? renderPrefControlRow(store, ssModePref) : nothing}
-                  ${!ssNever && ssStylePref ? renderPrefControlRow(store, ssStylePref) : nothing}
-                  ${ssIsClockFace && ssClockFacePref
-                    ? renderPrefControlRow(store, ssClockFacePref)
-                    : nothing}
+                  ${ssModePref ? renderBoundSettingRow(store, "screensaver_mode", { binding: { kind: "device", pref: ssModePref } }) : nothing}
+                  ${!ssNever && ssStylePref ? renderBoundSettingRow(store, "screensaver_style", { binding: { kind: "device", pref: ssStylePref } }) : nothing}
+                  ${ssIsClockFace && ssClockFacePref ? renderBoundSettingRow(store, "screensaver_clock_face", { binding: { kind: "device", pref: ssClockFacePref } }) : nothing}
                   ${ssIsClockFace
-                    ? html`${renderSwitchRow({
-                          id: "cfg-ss-clock_show_weather",
-                          label: store.tPrefLabel("clock_show_weather"),
+                    ? html`${renderBoundSettingRow(store, "clock_show_weather", {
                           description: store.t("dev_display.ss_clock_show_weather_desc"),
-                          checked: clockShowWeatherOn,
-                          onChange: (checked) =>
-                            store.entity.stageDeviceSetting(
-                              "clock_show_weather",
-                              checked,
-                              "cfg-ss-clock_show_weather",
-                            ),
+                          binding: { kind: "device", domId: "cfg-ss-clock_show_weather" },
                         })}
-                        ${renderSwitchRow({
-                          id: "cfg-ss-clock_show_alarm",
-                          label: store.tPrefLabel("clock_show_alarm"),
+                        ${renderBoundSettingRow(store, "clock_show_alarm", {
                           description: store.t("dev_display.ss_clock_show_alarm_desc"),
-                          disabled: !canWrite,
-                          checked: clockShowAlarmOn,
-                          onChange: (checked) =>
-                            store.entity.stageDeviceSetting(
-                              "clock_show_alarm",
-                              checked,
-                              "cfg-ss-clock_show_alarm",
-                            ),
+                          binding: { kind: "device", domId: "cfg-ss-clock_show_alarm" },
                         })}`
                     : nothing}
                   ${!ssNever
@@ -473,12 +343,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                           description: store.t("dev_display.screensaver_auto_brightness_desc"),
                           disabled: !canWrite,
                           checked: ssAutoBrightness,
-                          onChange: (checked) =>
-                            store.entity.stageDeviceSetting(
-                              "screensaver_brightness",
-                              checked ? 0 : 20,
-                              "cfg-screensaver_auto_brightness",
-                            ),
+                          onChange: (checked) => store.entity.stageDeviceSetting("screensaver_brightness", checked ? 0 : 20, "cfg-screensaver_auto_brightness"),
                         })}
                         ${!ssAutoBrightness
                           ? renderRangeRow({
@@ -492,12 +357,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                               unit: "%",
                               is24h: defaultLocaleTimeFormat(store.hass).startsWith("24"),
                               hass: store.hass,
-                              onCommit: (val) =>
-                                store.entity.stageDeviceSetting(
-                                  "screensaver_brightness",
-                                  val,
-                                  "cfg-screensaver_brightness",
-                                ),
+                              onCommit: (val) => store.entity.stageDeviceSetting("screensaver_brightness", val, "cfg-screensaver_brightness"),
                             })
                           : nothing}`
                     : nothing}
@@ -505,45 +365,13 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
 
                 ${ssIsPhotoFrame
                   ? html`<div id="screensaver-photo-frame-section" class="stack">
-                      <div class="photo-pool-preview">
-                        ${ssPreviewThumbs.length > 0
-                          ? html`<div class="photo-pool-thumbs">
-                              ${ssPreviewThumbs.map(
-                                (src) => html`<img
-                                  src=${src}
-                                  alt=""
-                                  loading="lazy"
-                                  decoding="async"
-                                  width="48"
-                                  height="48"
-                                  class="photo-pool-thumb ${shapeClass}"
-                                />`,
-                              )}
-                            </div>`
-                          : nothing}
-                        <div class="photo-pool-info">
-                          <span class="photo-pool-title">
-                            ${store.t("dev_display.screensaver_pool_label")}
-                          </span>
-                          <span class="photo-pool-meta">
-                            ${ssPoolCount > 0
-                              ? ssSummary.meta
-                              : store.t("dev_display.screensaver_pool_empty")}
-                          </span>
-                        </div>
-                        <div class="photo-pool-actions">
-                          <button
-                            type="button"
-                            id="btn-choose-ss-photos"
-                            ?disabled=${!canWrite}
-                            @click=${() => store.entity.openPhotoPickerModal("screensaver")}
-                            class="btn btn-secondary btn-compact"
-                          >
-                            ${store.t("dev_display.screensaver_choose_photos")}
-                          </button>
-                        </div>
-                      </div>
-
+                      ${renderPoolPreviewBox({
+                        thumbs: ssPreviewThumbs,
+                        shapeClass,
+                        title: store.t("dev_display.screensaver_pool_label"),
+                        meta: (ssPreview?.total_count ?? 0) > 0 ? ssSummary.meta : store.t("dev_display.screensaver_pool_empty"),
+                        actions: html`<button type="button" id="btn-choose-ss-photos" ?disabled=${!canWrite} @click=${() => store.entity.openPhotoPickerModal("screensaver")} class="btn btn-secondary btn-compact">${store.t("dev_display.screensaver_choose_photos")}</button>`,
+                      })}
                       <div class="settings-list">
                         ${renderRotationSelectRow({
                           store,
@@ -559,25 +387,13 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                           label: store.tPrefLabel("screensaver_shuffle"),
                           description: store.t("dev_display.screensaver_shuffle_desc"),
                           disabled: !canWrite,
-                          checked: ssShuffle,
-                          onChange: (checked) =>
-                            void store.entity.setScreensaverRotation(ssCycle, checked),
+                          checked: Boolean(cfg.screensaver_shuffle),
+                          onChange: (checked) => void store.entity.setScreensaverRotation(ssCycle, checked),
                         })}
-                        ${ssPhotoClockPref
-                          ? renderPrefControlRow(store, ssPhotoClockPref)
-                          : renderSwitchRow({
-                              id: "cfg-screensaver_photo_clock",
-                              label: store.tPrefLabel("screensaver_photo_clock"),
-                              description: store.t("dev_display.screensaver_photo_clock_desc"),
-                              disabled: !canWrite,
-                              checked: ssPhotoClockOn,
-                              onChange: (checked) =>
-                                store.entity.stageDeviceSetting(
-                                  "screensaver_photo_clock",
-                                  checked,
-                                  "cfg-screensaver_photo_clock",
-                                ),
-                            })}
+                        ${renderBoundSettingRow(store, "screensaver_photo_clock", {
+                          description: ssPhotoClockPref ? undefined : store.t("dev_display.screensaver_photo_clock_desc"),
+                          binding: { kind: "device", pref: ssPhotoClockPref },
+                        })}
                       </div>
                     </div>`
                   : nothing}
@@ -586,105 +402,48 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                   ? html`<div id="screensaver-camera-view-section" class="stack">
                       ${visibleCameras.length === 0
                         ? html`<div id="screensaver-camera-empty-hint" class="alert">
-                            <div class="alert-body">
-                              <span>${store.t("dev_display.screensaver_camera_empty")}</span>
-                            </div>
-                            <button
-                              type="button"
-                              id="btn-ss-configure-cameras"
-                              @click=${() =>
-                                store.openSystemSection("shared_entities", "card-cameras-doorbell")}
-                              class="btn btn-secondary btn-compact"
-                            >
-                              ${store.t("dev_display.screensaver_camera_configure")}
-                            </button>
+                            <div class="alert-body"><span>${store.t("dev_display.screensaver_camera_empty")}</span></div>
+                            <button type="button" id="btn-ss-configure-cameras" @click=${() => store.openSystemSection("shared_entities", "card-cameras-doorbell")} class="btn btn-secondary btn-compact">${store.t("dev_display.screensaver_camera_configure")}</button>
                           </div>`
                         : nothing}
-
                       <div class="settings-list">
-                        ${renderSettingsRow({
-                          label: store.tPrefLabel("screensaver_camera_layout"),
-                          forId: "cfg-screensaver_camera_layout",
-                          control: html`<select
-                            id="cfg-screensaver_camera_layout"
-                            ?disabled=${!canWrite}
-                            .value=${live(ssCamLayoutVal)}
-                            @change=${(ev: Event) =>
-                              store.entity.stageDeviceSetting(
-                                "screensaver_camera_layout",
-                                (ev.currentTarget as HTMLSelectElement).value,
-                                "cfg-screensaver_camera_layout",
-                              )}
-                          >
-                            <option value="grid" .selected=${live(ssCamLayoutVal === "grid")}>
-                              ${store.t("dev_display.screensaver_camera_layout_grid")}
-                            </option>
-                            <option value="single" .selected=${live(ssCamLayoutVal === "single")}>
-                              ${store.t("dev_display.screensaver_camera_layout_single")}
-                            </option>
-                          </select>`,
+                        ${renderBoundSettingRow(store, "screensaver_camera_layout", {
+                          binding: {
+                            kind: "device",
+                            optionLabel: (opt) =>
+                              store.t(opt === "single" ? "dev_display.screensaver_camera_layout_single" : "dev_display.screensaver_camera_layout_grid"),
+                          },
                         })}
-
                         ${ssCamLayoutVal === "single" && visibleCameras.length > 0
-                          ? renderSettingsRow({
+                          ? renderSelectRow({
+                              id: "cfg-screensaver_camera_entity",
                               label: store.t("dev_display.screensaver_camera_single_label"),
                               description: store.t("dev_display.screensaver_camera_single_desc"),
-                              forId: "cfg-screensaver_camera_entity",
-                              control: html`<select
-                                id="cfg-screensaver_camera_entity"
-                                ?disabled=${!canWrite}
-                                .value=${live(ssSingleCamVal)}
-                                @change=${(ev: Event) =>
-                                  store.entity.stageDeviceSetting(
-                                    "screensaver_camera_entity",
-                                    (ev.currentTarget as HTMLSelectElement).value,
-                                    "cfg-screensaver_camera_entity",
-                                  )}
-                              >
-                                <option value="" .selected=${live(ssSingleCamVal === "")}>
-                                  ${store.t("dev_display.screensaver_camera_single_auto")}
-                                </option>
-                                ${visibleCameras.map(
-                                  (entId) => html`<option
-                                    value=${entId}
-                                    .selected=${live(ssSingleCamVal === entId)}
-                                  >
-                                    ${camDisplayLabel(entId)}
-                                  </option>`,
-                                )}
-                              </select>`,
+                              disabled: !canWrite,
+                              value: ssSingleCamVal,
+                              rawOptions: [
+                                { value: "", label: store.t("dev_display.screensaver_camera_single_auto") },
+                                ...visibleCameras.map((id) => ({ value: id, label: camDisplayLabel(id) })),
+                              ],
+                              onChange: (val) => store.entity.stageDeviceSetting("screensaver_camera_entity", val, "cfg-screensaver_camera_entity"),
                             })
                           : nothing}
-
                         ${ssCamLayoutVal === "grid" && visibleCameras.length > 1
-                          ? html`${renderSettingsRow({
+                          ? html`${renderSelectRow({
+                                id: "cfg-screensaver_camera_grid_mode",
                                 label: store.t("dev_display.screensaver_camera_grid_label"),
-                                forId: "cfg-screensaver_camera_grid_mode",
-                                control: html`<select
-                                  id="cfg-screensaver_camera_grid_mode"
-                                  ?disabled=${!canWrite}
-                                  .value=${live(ssGridCustomMode ? "custom" : "auto")}
-                                  @change=${(ev: Event) => {
-                                    const mode = (ev.currentTarget as HTMLSelectElement).value;
-                                    store.entity.stageDeviceSetting(
-                                      "screensaver_camera_grid_entities",
-                                      mode === "custom"
-                                        ? visibleCameras.slice(
-                                            0,
-                                            PROTOCOL_LIMITS.screensaver_camera_grid_max,
-                                          )
-                                        : [],
-                                      "cfg-screensaver_camera_grid_mode",
-                                    );
-                                  }}
-                                >
-                                  <option value="auto" .selected=${live(!ssGridCustomMode)}>
-                                    ${store.t("dev_display.screensaver_camera_grid_auto")}
-                                  </option>
-                                  <option value="custom" .selected=${live(ssGridCustomMode)}>
-                                    ${store.t("dev_display.screensaver_camera_grid_custom")}
-                                  </option>
-                                </select>`,
+                                disabled: !canWrite,
+                                value: ssGridCustomMode ? "custom" : "auto",
+                                rawOptions: [
+                                  { value: "auto", label: store.t("dev_display.screensaver_camera_grid_auto") },
+                                  { value: "custom", label: store.t("dev_display.screensaver_camera_grid_custom") },
+                                ],
+                                onChange: (mode) =>
+                                  store.entity.stageDeviceSetting(
+                                    "screensaver_camera_grid_entities",
+                                    mode === "custom" ? visibleCameras.slice(0, PROTOCOL_LIMITS.screensaver_camera_grid_max) : [],
+                                    "cfg-screensaver_camera_grid_mode",
+                                  ),
                               })}
                               ${ssGridCustomMode
                                 ? ([
@@ -693,128 +452,69 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                                     "dev_display.screensaver_camera_slot_2",
                                     "dev_display.screensaver_camera_slot_3",
                                   ] as const)
-                                    .slice(
-                                      0,
-                                      Math.min(
-                                        PROTOCOL_LIMITS.screensaver_camera_grid_max,
-                                        visibleCameras.length,
-                                      ),
-                                    )
+                                    .slice(0, Math.min(PROTOCOL_LIMITS.screensaver_camera_grid_max, visibleCameras.length))
                                     .map((slotKey, slotIdx) => {
                                       const slotVal = ssGridCamsRaw[slotIdx] || "";
-                                      const otherPicks = new Set(
-                                        ssGridCamsRaw.filter((_, i) => i !== slotIdx),
-                                      );
-                                      return renderSettingsRow({
+                                      const otherPicks = new Set(ssGridCamsRaw.filter((_, i) => i !== slotIdx));
+                                      const ctrlId = `cfg-screensaver_camera_grid_${slotIdx}`;
+                                      return renderSelectRow({
+                                        id: ctrlId,
                                         label: store.t(slotKey),
-                                        forId: `cfg-screensaver_camera_grid_${slotIdx}`,
-                                        control: html`<select
-                                          id=${`cfg-screensaver_camera_grid_${slotIdx}`}
-                                          ?disabled=${!canWrite}
-                                          .value=${live(slotVal)}
-                                          @change=${(ev: Event) => {
-                                            const picked = (
-                                              ev.currentTarget as HTMLSelectElement
-                                            ).value;
-                                            const nextSlots = [...ssGridCamsRaw];
-                                            while (nextSlots.length <= slotIdx) {
-                                              nextSlots.push("");
-                                            }
-                                            nextSlots[slotIdx] = picked;
-                                            const cleaned: string[] = [];
-                                            for (const id of nextSlots) {
-                                              if (
-                                                id &&
-                                                visibleCameras.includes(id) &&
-                                                !cleaned.includes(id)
-                                              ) {
-                                                cleaned.push(id);
-                                              }
-                                            }
-                                            store.entity.stageDeviceSetting(
-                                              "screensaver_camera_grid_entities",
-                                              cleaned.slice(
-                                                0,
-                                                PROTOCOL_LIMITS.screensaver_camera_grid_max,
-                                              ),
-                                              `cfg-screensaver_camera_grid_${slotIdx}`,
-                                            );
-                                          }}
-                                        >
-                                          ${slotIdx > 0
-                                            ? html`<option
-                                                value=""
-                                                .selected=${live(slotVal === "")}
-                                              >
-                                                ${store.t(
-                                                  "dev_display.screensaver_camera_slot_empty",
-                                                )}
-                                              </option>`
-                                            : nothing}
-                                          ${visibleCameras.map(
-                                            (entId) => html`<option
-                                              value=${entId}
-                                              .selected=${live(slotVal === entId)}
-                                              ?disabled=${otherPicks.has(entId)}
-                                            >
-                                              ${camDisplayLabel(entId)}
-                                            </option>`,
-                                          )}
-                                        </select>`,
+                                        disabled: !canWrite,
+                                        value: slotVal,
+                                        rawOptions: [
+                                          ...(slotIdx > 0 ? [{ value: "", label: store.t("dev_display.screensaver_camera_slot_empty") }] : []),
+                                          ...visibleCameras.map((id) => ({ value: id, label: camDisplayLabel(id), disabled: otherPicks.has(id) })),
+                                        ],
+                                        onChange: (picked) => {
+                                          const nextSlots = [...ssGridCamsRaw];
+                                          while (nextSlots.length <= slotIdx) nextSlots.push("");
+                                          nextSlots[slotIdx] = picked;
+                                          const cleaned = nextSlots.filter((id, i, arr) => id && visibleCameras.includes(id) && arr.indexOf(id) === i);
+                                          store.entity.stageDeviceSetting(
+                                            "screensaver_camera_grid_entities",
+                                            cleaned.slice(0, PROTOCOL_LIMITS.screensaver_camera_grid_max),
+                                            ctrlId,
+                                          );
+                                        },
                                       });
-                                    },
-                                  )
+                                    })
                                 : nothing}`
                           : nothing}
-
-                        ${renderSwitchRow({
-                          id: "cfg-screensaver_camera_clock",
-                          label: store.tPrefLabel("screensaver_camera_clock"),
+                        ${renderBoundSettingRow(store, "screensaver_camera_clock", {
                           description: store.t("dev_display.screensaver_camera_clock_desc"),
-                          disabled: !canWrite,
-                          checked: ssCamClockOn,
-                          onChange: (checked) =>
-                            store.entity.stageDeviceSetting(
-                              "screensaver_camera_clock",
-                              checked,
-                              "cfg-screensaver_camera_clock",
-                            ),
+                          binding: { kind: "device" },
                         })}
                       </div>
+                      ${!canViewCamera
+                        ? html`<div role="status" class="alert alert-info">
+                            <div class="alert-body">
+                              <strong>${store.t("privacy.shield_title")}</strong>
+                              <span>${store.t("privacy.shield_camera_desc")}</span>
+                            </div>
+                          </div>`
+                        : nothing}
                     </div>`
                   : nothing}
 
-                ${!ssNever
+                ${!ssNever && (!ssIsCameraView || canViewCamera)
                   ? html`<div class="settings-list">
                       ${renderSettingsRow({
                         id: "row-screensaver-preview",
-                        label: ssActive
-                          ? store.t("dev_overview.qa_exit_screensaver")
-                          : store.t("dev_display.screensaver_preview_label"),
-                        description: ssActive
-                          ? store.t("dev_display.screensaver_exit_desc")
-                          : undefined,
+                        label: ssActive ? store.t("dev_overview.qa_exit_screensaver") : store.t("dev_display.screensaver_preview_label"),
+                        description: ssActive ? store.t("dev_display.screensaver_exit_desc") : undefined,
                         control: html`<button
                           type="button"
                           id="btn-screensaver-preview"
                           ?disabled=${isOffline || !canOperate}
                           @click=${() => {
-                            const actionCmd = ssActive
-                              ? "deactivate_screensaver"
-                              : "activate_screensaver";
-                            const actionLabel = ssActive
-                              ? store.t("dev_overview.qa_exit_screensaver")
-                              : store.t("dev_overview.qa_activate_screensaver");
-                            void store.entity.runDeviceAction(
-                              actionCmd,
-                              store.t("sync.triggered_action", { label: actionLabel }),
-                            );
+                            const actionCmd = ssActive ? "deactivate_screensaver" : "activate_screensaver";
+                            const actionLabel = ssActive ? store.t("dev_overview.qa_exit_screensaver") : store.t("dev_overview.qa_activate_screensaver");
+                            void store.entity.runDeviceAction(actionCmd, store.t("sync.triggered_action", { label: actionLabel }));
                           }}
                           class="btn btn-secondary btn-compact"
                         >
-                          ${ssActive
-                            ? store.t("dev_display.exit_screensaver_btn")
-                            : store.t("dev_display.preview_btn")}
+                          ${ssActive ? store.t("dev_display.exit_screensaver_btn") : store.t("dev_display.preview_btn")}
                         </button>`,
                       })}
                     </div>`
@@ -824,21 +524,13 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
 
         ${voiceVisualPref
           ? renderCard({
-              heading: html`<h2 class="card-title">
-                ${store.t("dev_display.card_voice_assistant")}
-              </h2>`,
-              headerActions: vaGroup
-                ? html`<span class="group-managed-hint">
-                    ${store.t("dev_common.managed_by_group", { group: vaGroup })}
-                  </span>`
-                : nothing,
+              heading: html`<h2 class="card-title">${store.t("dev_display.card_voice_assistant")}</h2>`,
+              headerActions: groupHint(vaGroup),
               contentClass: "settings-list",
-              body: renderPrefControlRow(
-                store,
-                voiceVisualPref,
-                undefined,
-                store.t("dev_display.voice_visual_profile_desc"),
-              ),
+              body: renderBoundSettingRow(store, "va_visual_profile", {
+                description: store.t("dev_display.voice_visual_profile_desc"),
+                binding: { kind: "device", pref: voiceVisualPref },
+              }),
             })
           : nothing}
 
@@ -846,20 +538,11 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
           ? renderCard({
               id: "card-brightness",
               heading: html`<h2 class="card-title">${store.t("card.brightness")}</h2>`,
-              subtitle: bedtimeActive
-                ? store.t("dev_display.bedtime_brightness_override_note")
-                : ambientBrightnessSubtitle,
+              subtitle: bedtimeActive ? store.t("dev_display.bedtime_brightness_override_note") : ambientBrightnessSubtitle,
               headerActions:
                 autoBrtAmbient || showBedtimeLink
                   ? html`${showBedtimeLink
-                      ? html`<button
-                          type="button"
-                          id="btn-brightness-bedtime-mode"
-                          class="btn btn-secondary btn-compact"
-                          @click=${() => store.openDeviceSection("power", "card-bedtime-mode")}
-                        >
-                          ${store.t("dev_display.configure_bedtime_mode")}
-                        </button>`
+                      ? html`<button type="button" id="btn-brightness-bedtime-mode" class="btn btn-secondary btn-compact" @click=${() => store.openDeviceSection("power", "card-bedtime-mode")}>${store.t("dev_display.configure_bedtime_mode")}</button>`
                       : nothing}
                     ${autoBrtAmbient
                       ? html`<button
@@ -867,13 +550,8 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                           id="btn-configure-ambient-light"
                           class="btn btn-secondary btn-compact"
                           @click=${() => {
-                            if (activeAreaId) {
-                              store.openFusionAreas.add(activeAreaId);
-                            }
-                            store.openSystemSection(
-                              "area_tracking",
-                              activeAreaId ? `area-box-${activeAreaId}` : "card-area-presence",
-                            );
+                            if (activeAreaId) store.openFusionAreas.add(activeAreaId);
+                            store.openSystemSection("area_tracking", activeAreaId ? `area-box-${activeAreaId}` : "card-area-presence");
                           }}
                         >
                           ${store.t("dev_display.configure_ambient_light")}
@@ -882,47 +560,45 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                   : nothing,
               contentClass: "settings-list",
               body: visibleBrightnessPrefs.map((p) => {
-                const labelOverride =
+                const label =
                   autoBrtAmbient && p.key === "day_brightness"
                     ? store.t("dev_display.bright_brightness_label")
                     : autoBrtAmbient && p.key === "night_brightness"
                       ? store.t("dev_display.dark_brightness_label")
                       : undefined;
-                let rowDesc: string | undefined;
-                if (p.key === "auto_brightness_mode") {
-                  if (autoBrtAmbient) {
-                    rowDesc = store.t("dev_display.auto_brightness_ambient_desc");
-                  } else if (autoBrtTimeSchedule) {
-                    rowDesc = store.t("dev_display.auto_brightness_schedule_desc");
-                  } else if (autoBrtOff) {
-                    rowDesc = store.t("dev_display.auto_brightness_disabled_desc");
-                  } else {
-                    rowDesc = store.t("dev_display.auto_brightness_sun_desc");
-                  }
-                } else if (autoBrtAmbient && p.key === "day_brightness") {
-                  rowDesc = hasActiveAreaLuxBounds
-                    ? store.t("dev_display.bright_brightness_area_desc", {
-                        lux: formatAmbientLuxValue(
-                          Number(activeAreaRow!.illuminance_bright_lux ?? 40),
-                          store.hass,
-                        ),
-                        unit: activeAreaLuxUnit,
-                        area: activeAreaName,
-                      })
-                    : store.t("dev_display.bright_brightness_desc");
-                } else if (autoBrtAmbient && p.key === "night_brightness") {
-                  rowDesc = hasActiveAreaLuxBounds
-                    ? store.t("dev_display.dark_brightness_area_desc", {
-                        lux: formatAmbientLuxValue(
-                          Number(activeAreaRow!.illuminance_dark_lux ?? 0.5),
-                          store.hass,
-                        ),
-                        unit: activeAreaLuxUnit,
-                        area: activeAreaName,
-                      })
-                    : store.t("dev_display.dark_brightness_desc");
-                }
-                return renderPrefControlRow(store, p, labelOverride, rowDesc);
+                const description =
+                  p.key === "auto_brightness_mode"
+                    ? store.t(
+                        autoBrtAmbient
+                          ? "dev_display.auto_brightness_ambient_desc"
+                          : autoBrtTimeSchedule
+                            ? "dev_display.auto_brightness_schedule_desc"
+                            : autoBrtOff
+                              ? "dev_display.auto_brightness_disabled_desc"
+                              : "dev_display.auto_brightness_sun_desc",
+                      )
+                    : autoBrtAmbient && p.key === "day_brightness"
+                      ? hasActiveAreaLuxBounds
+                        ? store.t("dev_display.bright_brightness_area_desc", {
+                            lux: formatAmbientLuxValue(Number(activeAreaRow!.illuminance_bright_lux ?? 40), store.hass),
+                            unit: activeAreaLuxUnit,
+                            area: activeAreaName,
+                          })
+                        : store.t("dev_display.bright_brightness_desc")
+                      : autoBrtAmbient && p.key === "night_brightness"
+                        ? hasActiveAreaLuxBounds
+                          ? store.t("dev_display.dark_brightness_area_desc", {
+                              lux: formatAmbientLuxValue(Number(activeAreaRow!.illuminance_dark_lux ?? 0.5), store.hass),
+                              unit: activeAreaLuxUnit,
+                              area: activeAreaName,
+                            })
+                          : store.t("dev_display.dark_brightness_desc")
+                        : undefined;
+                return renderBoundSettingRow(store, p.key, {
+                  label,
+                  description,
+                  binding: { kind: "device", pref: p },
+                });
               }),
             })
           : nothing}
@@ -931,13 +607,9 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
       <div class="column">
         ${renderCard({
           heading: html`<h2 class="card-title">${store.t("card.colors")}</h2>`,
-          headerActions: displayGroup
-            ? html`<span class="group-managed-hint">
-                ${store.t("dev_common.managed_by_group", { group: displayGroup })}
-              </span>`
-            : nothing,
+          headerActions: groupHint(displayGroup),
           contentClass: "settings-list",
-          body: html`${accentColorPref ? renderPrefControlRow(store, accentColorPref) : nothing}
+          body: html`${accentColorPref ? renderBoundSettingRow(store, "accent_color", { binding: { kind: "device", pref: accentColorPref } }) : nothing}
             ${renderSettingsRow({
               label: store.t("dev_display.custom_color_label"),
               forId: "dev-custom-color-select",
@@ -949,52 +621,24 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                   .value=${live(curHex)}
                   @change=${(ev: Event) => {
                     const val = (ev.currentTarget as HTMLSelectElement).value;
-                    if (isValidHexColor(val)) {
-                      store.entity.applyDeviceCustomColor(val, true);
-                    }
+                    if (isValidHexColor(val)) store.entity.applyDeviceCustomColor(val, true);
                   }}
                 >
-                  ${!customColors.length
-                    ? html`<option value=${curHex} .selected=${live(true)}>
-                        ${store.t("dev_display.current_color_option", { hex: curHex })}
-                      </option>`
-                    : html`
-                        ${!customColors.some((p) => p.hex.toUpperCase() === curHex)
-                          ? html`<option value=${curHex} .selected=${live(true)}>
-                              ${store.t("dev_display.current_color_option", { hex: curHex })}
-                            </option>`
-                          : nothing}
-                        ${customColors.map((p) => {
-                          const h = p.hex.toUpperCase();
-                          return html`<option value=${h} .selected=${live(h === curHex)}>
-                            ${p.name || h} (${h})
-                          </option>`;
-                        })}
-                      `}
+                  ${!customColors.some((p) => p.hex.toUpperCase() === curHex)
+                    ? html`<option value=${curHex} .selected=${live(true)}>${store.t("dev_display.current_color_option", { hex: curHex })}</option>`
+                    : nothing}
+                  ${customColors.map((p) => {
+                    const h = p.hex.toUpperCase();
+                    return html`<option value=${h} .selected=${live(h === curHex)}>${p.name || h} (${h})</option>`;
+                  })}
                 </select>
-                <button
-                  type="button"
-                  ?disabled=${!canWrite}
-                  @click=${() => store.tools.openColorWheelModal("device")}
-                  class="btn btn-secondary btn-compact"
-                >
-                  ${store.t("dev_display.add_color_btn")}
-                </button>`,
+                <button type="button" ?disabled=${!canWrite} @click=${() => store.tools.openColorWheelModal("device")} class="btn btn-secondary btn-compact">${store.t("dev_display.add_color_btn")}</button>`,
             })}
-            ${glassStyleSupported && (glassStylePref || glassStyleSpec)
-              ? renderPrefControlRow(
-                  store,
-                  glassStylePref ?? {
-                    key: "glass_style",
-                    label: glassStyleSpec?.label || "Glass style",
-                    section: "display",
-                    group_tier: glassStyleSpec?.group_tier ?? "display",
-                    domain: "select",
-                    value: glassStyleValue,
-                    options: [...glassStyleOptions],
-                  },
-                  { description: store.t("dev_display.glass_style_desc") },
-                )
+            ${glassStyleSupported
+              ? renderBoundSettingRow(store, "glass_style", {
+                  description: store.t("dev_display.glass_style_desc"),
+                  binding: { kind: "device", caps },
+                })
               : nothing}`,
         })}
 
@@ -1002,68 +646,20 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
           id: "card-device-wallpapers",
           heading: html`<h2 class="card-title">${store.t("card.wallpapers")}</h2>`,
           subtitle: store.t("dev_display.wallpapers_subtitle"),
-          headerActions: html`${displayGroup
-              ? html`<span class="group-managed-hint">
-                  ${store.t("dev_common.managed_by_group", { group: displayGroup })}
-                </span>`
-              : nothing}
-            <button
-              type="button"
-              id="btn-manage-photo-library"
-              @click=${() => store.openSystemSection("photos")}
-              class="btn btn-text btn-compact"
-            >
-              ${store.t("dev_display.manage_photo_library")}
-            </button>`,
+          headerActions: html`${groupHint(displayGroup)}
+            <button type="button" id="btn-manage-photo-library" @click=${() => store.openSystemSection("photos")} class="btn btn-text btn-compact">${store.t("dev_display.manage_photo_library")}</button>`,
           contentClass: "stack",
-          body: html`<div id="wp-status-row" class="photo-pool-preview">
-              ${wpPreviewThumbs.length > 0
-                ? html`<div class="photo-pool-thumbs">
-                    ${wpPreviewThumbs.map(
-                      (src) => html`<img
-                        src=${src}
-                        alt=""
-                        loading="lazy"
-                        decoding="async"
-                        width="48"
-                        height="48"
-                        class="photo-pool-thumb ${shapeClass}"
-                      />`,
-                    )}
-                  </div>`
-                : nothing}
-              <div class="photo-pool-info">
-                <span class="photo-pool-title">${wpSummary.title}</span>
-                <span class="photo-pool-meta">${wpSummary.meta}</span>
-              </div>
-              <div class="photo-pool-actions">
-                <button
-                  type="button"
-                  id="btn-choose-wallpaper"
-                  ?disabled=${!canWrite}
-                  @click=${() => store.entity.openPhotoPickerModal("wallpaper")}
-                  class="btn btn-primary btn-compact"
-                >
-                  ${store.t("dev_display.choose_wallpaper")}
-                </button>
+          body: html`${renderPoolPreviewBox({
+              id: "wp-status-row",
+              thumbs: wpPreviewThumbs,
+              shapeClass,
+              title: wpSummary.title,
+              meta: wpSummary.meta,
+              actions: html`<button type="button" id="btn-choose-wallpaper" ?disabled=${!canWrite} @click=${() => store.entity.openPhotoPickerModal("wallpaper")} class="btn btn-primary btn-compact">${store.t("dev_display.choose_wallpaper")}</button>
                 ${wpIsActive
-                  ? html`<button
-                      type="button"
-                      id="btn-turn-off-wp"
-                      ?disabled=${!canWrite}
-                      @click=${() =>
-                        void store.entity.setDevicePhotoPool(
-                          { target: "wallpaper", mode: "off", cycleMinutes: 0 },
-                          store.t("dev_display.turn_off_wallpaper"),
-                        )}
-                      class="btn btn-secondary btn-compact"
-                    >
-                      ${store.t("dev_display.turn_off_wallpaper")}
-                    </button>`
-                  : nothing}
-              </div>
-            </div>
-
+                  ? html`<button type="button" id="btn-turn-off-wp" ?disabled=${!canWrite} @click=${() => void store.entity.setDevicePhotoPool({ target: "wallpaper", mode: "off", cycleMinutes: 0 }, store.t("dev_display.turn_off_wallpaper"))} class="btn btn-secondary btn-compact">${store.t("dev_display.turn_off_wallpaper")}</button>`
+                  : nothing}`,
+            })}
             ${wpMode === "collection" || wpMode === "custom" || wpCycle > 0
               ? html`<div class="settings-list">
                   ${renderRotationSelectRow({
@@ -1078,39 +674,17 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                   })}
                 </div>`
               : nothing}
-
             <div class="settings-list">
-              ${renderPrefControlRow(
-                store,
-                wpScrimPref ?? {
-                  key: "wallpaper_scrim",
-                  label: wpScrimSpec?.label || "Wallpaper contrast scrim",
-                  section: "display",
-                  group_tier: wpScrimSpec?.group_tier ?? "display",
-                  domain: "select",
-                  value: wpScrimVal,
-                  options: [...wpScrimOptions],
-                },
-                {
-                  rowId: "wp-scrim-row",
-                  description: store.t("dev_display.wallpaper_scrim_desc"),
-                },
-              )}
+              ${renderBoundSettingRow(store, "wallpaper_scrim", {
+                rowId: "wp-scrim-row",
+                description: store.t("dev_display.wallpaper_scrim_desc"),
+                binding: { kind: "device" },
+              })}
             </div>
-
             ${wpOverrideNote
               ? html`<div id="wp-weather-override-note" class="alert">
-                  <div class="alert-body">
-                    <span>${wpOverrideNote}</span>
-                  </div>
-                  <button
-                    type="button"
-                    id="btn-wp-open-interface"
-                    @click=${() => store.openDeviceSection("interface", "card-home-screen")}
-                    class="btn btn-text btn-compact"
-                  >
-                    ${store.t("dev_display.open_interface")}
-                  </button>
+                  <div class="alert-body"><span>${wpOverrideNote}</span></div>
+                  <button type="button" id="btn-wp-open-interface" @click=${() => store.openDeviceSection("interface", "card-home-screen")} class="btn btn-text btn-compact">${store.t("dev_display.open_interface")}</button>
                 </div>`
               : nothing}`,
         })}

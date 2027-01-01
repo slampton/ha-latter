@@ -400,7 +400,7 @@ async def test_active_speaker_single_owner_invalidation(
 
         # 5) async_apply_options changing CONF_DEFAULT_SPEAKER clears all stale state
         _seed_stale_media_caches(coord)
-        await coord.async_mutate_device_config(
+        await coord.prefs.async_mutate_device_config(
             lambda cur: {**cur, CONF_DEFAULT_SPEAKER: "media_player.other"},
             apply_options=True,
         )
@@ -698,7 +698,10 @@ async def test_pinned_slots_task_uses_tracked_background_task() -> None:
         invalidate_domains=MagicMock(),
         create_background_task=_create_bg,
     )
-    fake_prefs = SimpleNamespace(_coord=fake_coord)
+    fake_prefs = SimpleNamespace(
+        _coord=fake_coord,
+        rebuild_config_snapshot=lambda: None,
+    )
 
     await CoordinatorPrefs.async_on_global_config_updated(
         fake_prefs,  # type: ignore[arg-type]

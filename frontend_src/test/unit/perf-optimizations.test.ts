@@ -41,15 +41,11 @@ import {
   type ReactiveControllerHost,
   type TemplateResult,
 } from "../../src/lib/lit.js";
-import {
-  VIRTUAL_COLLECTION_ALL,
-  VIRTUAL_COLLECTION_DEFAULTS,
-  VIRTUAL_COLLECTION_UNCATEGORIZED,
-  VIRTUAL_COLLECTION_UPLOADS,
-} from "../../src/constants.js";
 import { STUDIO_REV } from "../../src/protocol-schema.js";
-import { filterLibraryPhotos, resolvePoolPhotos } from "../../src/state/photo-ops.js";
+import { setAreaClimateOp } from "../../src/state/ble-calibration-ops.js";
+import { loadPhotosPageOp } from "../../src/state/photo-ops.js";
 import { StudioStore } from "../../src/state/store.js";
+import { renderOverviewTimersAlarmsCard } from "../../src/views/overview/timers-alarms-card.js";
 import type {
   AreaPresenceRow,
   BleAreaSignatureSummary,
@@ -65,8 +61,6 @@ import {
 } from "../../src/views/devices-discovered-view.js";
 import { renderSystemPresenceView } from "../../src/views/system-presence-view.js";
 import { renderSystemSharedView } from "../../src/views/system-shared-view.js";
-import { loadPhotosPageOp } from "../../src/state/photo-ops.js";
-import { setAreaClimateOp } from "../../src/state/ble-calibration-ops.js";
 
 function flattenTemplateStrings(value: unknown): string {
   if (value === null || value === undefined || value === nothing) return "";
@@ -227,6 +221,7 @@ function createHarness(initialPayload?: Partial<StudioStatePayload>): {
           },
         ],
         ble_packets_seen: 10,
+        prefs: { do_not_disturb: false, auto_brightness_mode: "ambient_light" },
         is_current: true,
       },
       {
@@ -260,6 +255,7 @@ function createHarness(initialPayload?: Partial<StudioStatePayload>): {
         ble_tracked: true,
         ble_survey_rows: [],
         ble_packets_seen: 0,
+        prefs: { do_not_disturb: true, auto_brightness_mode: "time_schedule" },
         is_current: false,
       },
     ],
@@ -287,18 +283,6 @@ function createHarness(initialPayload?: Partial<StudioStatePayload>): {
       },
     ],
     discovered_ble_devices: [],
-    system_controls: [
-      {
-        key: "do_not_disturb",
-        pref_key: "do_not_disturb",
-        section: "power",
-        section_title: "Power",
-        name: "Do not disturb",
-        domain: "switch",
-        state: "off",
-        targets: [],
-      },
-    ],
     device_groups: [],
     system_config: {
       weather_entity: "",
@@ -364,7 +348,6 @@ describe("Latter Studio frontend performance optimizations", () => {
     const compactSameDevice = {
       ...structuredClone(store.state!),
       locale_strings: undefined,
-      system_controls: undefined,
       discovered_latter_devices: undefined,
       ignored_latter_devices: undefined,
       device_photo_previews: undefined,
@@ -372,7 +355,7 @@ describe("Latter Studio frontend performance optimizations", () => {
     store.ingestPayload(compactSameDevice, false);
 
     assert.deepEqual(store.state?.locale_strings, { "action.cancel": "Annuler" });
-    assert.equal(store.state?.system_controls.length, 1);
+    assert.ok(store.groups.getBatchControls().some((c) => c.pref_key === "do_not_disturb"));
     assert.equal(store.state?.discovered_latter_devices?.[0]?.esphome_device_id, "esp_entry");
     assert.equal(store.state?.ignored_latter_devices?.[0]?.esphome_device_id, "esp_bench");
     assert.equal(store.state?.device_photo_previews?.wallpaper.previews[0]?.id, "photo:desk_1");
@@ -382,7 +365,6 @@ describe("Latter Studio frontend performance optimizations", () => {
       ...structuredClone(store.state!),
       subentry_id: "sub_pocket",
       locale_strings: undefined,
-      system_controls: undefined,
       discovered_latter_devices: undefined,
       ignored_latter_devices: undefined,
       device_photo_previews: undefined,
@@ -391,7 +373,7 @@ describe("Latter Studio frontend performance optimizations", () => {
 
     assert.equal(store.state?.subentry_id, "sub_desk");
     assert.equal(store.state?.device_photo_previews?.wallpaper.previews[0]?.id, "photo:desk_1");
-    assert.equal(store.state?.system_controls.length, 1);
+    assert.ok(store.groups.getBatchControls().length > 10);
     assert.equal(store.state?.discovered_latter_devices?.[0]?.esphome_device_id, "esp_entry");
     assert.equal(store.state?.ignored_latter_devices?.[0]?.esphome_device_id, "esp_bench");
 
@@ -402,7 +384,6 @@ describe("Latter Studio frontend performance optimizations", () => {
       subentry_id: "sub_pocket",
       device_photo_previews: undefined,
       locale_strings: undefined,
-      system_controls: undefined,
       discovered_latter_devices: undefined,
       ignored_latter_devices: undefined,
     } as unknown as StudioStatePayload;
@@ -411,7 +392,7 @@ describe("Latter Studio frontend performance optimizations", () => {
     assert.equal(store.state?.subentry_id, "sub_pocket");
     assert.equal(store.state?.device_photo_previews, undefined);
     assert.deepEqual(store.state?.locale_strings, { "action.cancel": "Annuler" });
-    assert.equal(store.state?.system_controls.length, 1);
+    assert.ok(store.groups.getBatchControls().length > 10);
 
     // 4. Compact 4 Hz ble_survey_delta omits area_presence_grid and ble_area_signatures cleanly
     const preDeltaPresenceGrid = store.state?.live.area_presence_grid;
@@ -621,76 +602,38 @@ describe("Latter Studio frontend performance optimizations", () => {
     }
   });
 
-  it("excludes built-in defaults from Uncategorized in lockstep with backend pools.py", () => {
-    const library = [
-      {
-        id: "preset:day_night_sky",
-        name: "Day & Night Sky",
-        kind: "dynamic_preset" as const,
-        source_kind: "dynamic_preset" as const,
-        deletable: false,
-        collections: [],
+  it("derives Batch Controls on the client from dev.prefs and renders per-slot timer_slots[] countdowns", () => {
+    const { store } = createHarness({
+      live: {
+        area_presence_grid: [],
+        timer_slots: [
+          {
+            slot: 1,
+            label: "Pasta",
+            running: true,
+            ends_at: new Date(Date.now() + 95_000).toISOString(),
+            remaining_sec: 95,
+          },
+          {
+            slot: 2,
+            label: "",
+            running: false,
+            paused: true,
+            remaining_sec: 45,
+          },
+        ],
       },
-      {
-        id: "preset:forest_mountains",
-        name: "Forest Mountains",
-        kind: "preset" as const,
-        source_kind: "preset" as const,
-        deletable: false,
-        collections: [],
-      },
-      {
-        id: "preset:ocean_waves",
-        name: "Ocean Waves",
-        kind: "preset" as const,
-        source_kind: "preset" as const,
-        deletable: false,
-        collections: ["col_coastal"],
-      },
-      {
-        id: "photo:sorted_1",
-        name: "Harbor Sunset",
-        kind: "uploaded" as const,
-        source_kind: "upload" as const,
-        deletable: true,
-        collections: ["col_coastal"],
-      },
-      {
-        id: "photo:unsorted_upload",
-        name: "Backyard Patio",
-        kind: "uploaded" as const,
-        source_kind: "upload" as const,
-        deletable: true,
-        collections: [],
-      },
-      {
-        id: "photo:unsorted_media",
-        name: "Redwood Trail",
-        kind: "uploaded" as const,
-        source_kind: "media_import" as const,
-        deletable: true,
-        collections: [],
-      },
-    ];
+    });
+    const dndCtrl = store.groups.getBatchControls().find((c) => c.pref_key === "do_not_disturb");
+    assert.ok(dndCtrl);
+    assert.equal(store.groups.getEffectiveBatchValue(dndCtrl).mixed, true);
 
-    assert.deepEqual(
-      filterLibraryPhotos(library, VIRTUAL_COLLECTION_UNCATEGORIZED, "").map((p) => p.id),
-      ["photo:unsorted_upload", "photo:unsorted_media"],
+    const timersHtml = flattenTemplateStrings(
+      renderOverviewTimersAlarmsCard(store, { isBleOnly: false, isOffline: false }),
     );
-    assert.deepEqual(
-      resolvePoolPhotos(library, "collection", "", VIRTUAL_COLLECTION_UNCATEGORIZED, []).map(
-        (p) => p.id,
-      ),
-      ["photo:unsorted_upload", "photo:unsorted_media"],
-    );
-    // Built-in defaults stay under All, Defaults, and any explicit user collection they are tagged in
-    assert.equal(filterLibraryPhotos(library, VIRTUAL_COLLECTION_ALL, "").length, 6);
-    assert.equal(filterLibraryPhotos(library, VIRTUAL_COLLECTION_DEFAULTS, "").length, 3);
-    assert.equal(filterLibraryPhotos(library, VIRTUAL_COLLECTION_UPLOADS, "").length, 3);
-    assert.deepEqual(
-      filterLibraryPhotos(library, "col_coastal", "").map((p) => p.id),
-      ["preset:ocean_waves", "photo:sorted_1"],
-    );
+    assert.match(timersHtml, /Pasta/);
+    assert.match(timersHtml, /Timer 2/);
+    store.hostDisconnected();
   });
 
   it("gates pinned grid drag re-renders strictly on activation or target/validity transitions", () => {
@@ -883,7 +826,10 @@ describe("Latter Studio frontend performance optimizations", () => {
     assert.ok(jsFiles.includes("latter-studio.js"));
     assert.ok(jsFiles.includes("latter-studio-mdi.js"));
     const lazyChunks = jsFiles.filter((f) => f.startsWith("latter-studio-chunk-"));
-    assert.ok(lazyChunks.length >= 4, `Expected >=4 lazy island chunks, got ${lazyChunks.length}`);
+    assert.ok(
+      lazyChunks.length >= 3 && lazyChunks.length <= 10,
+      `Expected 3..10 coarse lazy chunks, got ${lazyChunks.length}`,
+    );
     for (const jsFile of jsFiles) {
       assert.ok(fs.existsSync(path.join(frontendDir, `${jsFile}.gz`)), `Missing .gz for ${jsFile}`);
       assert.ok(fs.existsSync(path.join(frontendDir, `${jsFile}.br`)), `Missing .br for ${jsFile}`);
@@ -945,7 +891,7 @@ describe("Latter Studio frontend performance optimizations", () => {
 
       // Rendered filmstrip uses native lazy <img> tags, never <canvas> thumbnails
       const modalHtml = flattenTemplateStrings(renderPhotoUploadDialog(store));
-      assert.ok(modalHtml.includes('id="latter-upload-crop-canvas"'));
+      assert.match(modalHtml, /id="?latter-upload-crop-canvas"?/);
       assert.ok(modalHtml.includes('loading="lazy"'));
       assert.ok(modalHtml.includes('decoding="async"'));
       assert.equal(modalHtml.includes("crop-filmstrip-canvas"), false);

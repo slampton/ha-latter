@@ -431,7 +431,7 @@ async def test_companion_app_ultralow_phone_nonconnectable_matcher_and_phone_cat
             "sample_count": 30,
         }
     }
-    await phone_coord.async_on_global_config_updated({CONF_BLE_AREA_SIGNATURES})
+    await phone_coord.prefs.async_on_global_config_updated({CONF_BLE_AREA_SIGNATURES})
 
     tracker = phone_coord.presence.ble_tracker
     assert tracker is not None

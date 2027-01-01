@@ -848,7 +848,7 @@ async def async_set_ma_player_link(
     hass: HomeAssistant, coordinator: Any, ma_entity_id: str
 ) -> None:
     """Save the Device's Music Assistant player link under `config_lock` and re-resolve."""
-    await coordinator.async_mutate_device_config(
+    await coordinator.prefs.async_mutate_device_config(
         lambda cur: {**cur, CONF_MA_PLAYER_ENTITY: ma_entity_id},
         bump_prefs_seq=True,
         mark_applied=True,

@@ -1,11 +1,10 @@
-"""Admin-gated WebSocket API adapter for Latter Studio, delegating to `CommandBus` and `QueryBus`.
+"""Admin-gated 4-endpoint WebSocket API adapter for Latter Studio, delegating to `SiteBackend`.
 
-The websocket type is the scope (`studio/state_gates.py`): `latter/system/*` commands never act on the
-Studio's selected Device (a System command that acts on one Device names it in its own payload), and
-`latter/device/*` commands act on the Device named by the message's required `subentry_id`.
-Subscriptions (`latter/system/subscribe`) are resource-scoped (`system`, `site/{site_id}`,
-`device/{subentry_id}`, `presence`, `photos`, `discovered`, `groups`, `logs`) and backed directly
-by `QueryBus`.
+Exposes the 4 canonical WebSocket endpoints:
+1. `latter/system/subscribe` (`resources`, `site_id?`, `survey_subentry_id?`, `studio_rev`)
+2. `latter/system/get_state` (`resources`, `site_id?`, `include_logs?`, `studio_rev`)
+3. `latter/system/command` (`command`, `site_id?`, `subentry_id?`, `expected_config_rev?`, `payload?`, `studio_rev`)
+4. `latter/device/command` (`command`, `site_id?`, `subentry_id`, `expected_config_rev?`, `payload?`, `studio_rev`)
 """
 
 from __future__ import annotations
@@ -61,7 +60,7 @@ from ..presence.ble_fabric import (
     build_survey_delta_payload,
     get_ble_fabric,
 )
-from .bus import get_command_bus, get_query_bus
+from .bus import get_site_backend
 from .domains.common import (
     CATALOG_RELEVANT_DOMAINS,
     STUDIO_BULK_CONTROL_DOMAINS,
@@ -71,7 +70,6 @@ from .domains.common import (
 from .schema_helpers import non_bool_int as _non_bool_int
 from .state_gates import (
     COMMAND_POLICIES,
-    DEFAULT_STUDIO_ACTOR,
     ActorContext,
     CatalogGate,
     CommandDomain,
@@ -79,7 +77,6 @@ from .state_gates import (
     ResourceChangeGate,
     ResourceSubscriptionSpec,
     Scope,
-    actor_allows_site,
     is_catalog_relevant_registry_event,
     parse_subscription_resources,
     quantize_rssi_bucket,
@@ -96,28 +93,6 @@ _STUDIO_STATUS_WATCH_SUFFIXES: Final[tuple[str, ...]] = (
     "_battery_charging",
     "_usb_power_connected",
     "_project_firmware",
-)
-
-_ALLOWED_GET_STATE_SECTIONS: Final[frozenset[str]] = frozenset(
-    {
-        "discovered_ble_devices",
-        "discovered_latter_devices",
-        "ignored_latter_devices",
-        "system_log",
-        "internal_logs",
-        "system_devices",
-        "system_controls",
-        "photo_collections",
-        "photo_library_counts",
-        "device_photo_previews",
-        "ble_area_signatures",
-        "locale_strings",
-        "device_groups",
-        "system_config",
-        "issues",
-        "catalog",
-        "area_presence_grid",
-    }
 )
 
 _DOMAIN_COMMAND_RESOURCES: Final[dict[CommandDomain, tuple[str, ...]]] = {
@@ -184,13 +159,16 @@ async def async_execute_studio_command(
     payload: Mapping[str, Any] | None = None,
     *,
     scope: Scope | None = None,
+    site_id: str | None = None,
     subentry_id: str | None = None,
     coordinator: LatterCoordinator | None = None,
     actor: ActorContext | None = None,
 ) -> dict[str, Any]:
-    """Execute a transport-agnostic Studio command through `CommandBus`."""
-    bus = get_command_bus(hass)
-    return await bus.async_execute(
+    """Execute a transport-agnostic Studio command through `SiteBackend` -> `CommandBus`."""
+    backend = get_site_backend(
+        hass, site_id, actor=actor, action_label=str(command or "").strip()
+    )
+    return await backend.async_execute_command(
         command,
         payload,
         actor=actor,
@@ -207,8 +185,8 @@ async def async_execute_studio_command(
     vol.Optional("site_id"): vol.Any(str, None),
     vol.Optional("resources"): [str],
     vol.Optional("include_logs", default=False): bool,
-    vol.Optional("include_catalog"): bool,
-    vol.Optional("sections"): [str],
+    vol.Optional("include_catalog", default=True): bool,
+    vol.Optional("include_locale", default=True): bool,
     vol.Required("studio_rev"): int,
 })
 @async_response
@@ -217,101 +195,57 @@ async def ws_handle_get_state(
     connection: ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Return full, resource-scoped, or partial Latter Studio state via `QueryBus`."""
+    """Return resource-scoped Latter Studio state via `SiteBackend.query_snapshot`."""
     if not _check_studio_rev(connection, msg):
         return
     actor = _actor_from_ws_connection(connection, msg)
-    qbus = get_query_bus(hass)
-    raw_sections = msg.get("sections")
-    if isinstance(raw_sections, list) and raw_sections:
-        clean_sections = [
-            str(s or "").strip() for s in raw_sections if str(s or "").strip()
-        ]
-        unknown = [s for s in clean_sections if s not in _ALLOWED_GET_STATE_SECTIONS]
-        if unknown:
-            connection.send_error(
-                msg["id"],
-                "invalid_format",
-                f"Unknown get_state section(s): {', '.join(unknown)}",
-            )
-            return
-        include_logs = (
-            bool(msg.get("include_logs", False))
-            or ("system_log" in clean_sections)
-            or ("internal_logs" in clean_sections)
-        )
-        include_catalog = bool(
-            msg.get("include_catalog", "catalog" in clean_sections)
-        )
-        try:
-            res = qbus.query(
-                "studio_partial_state",
-                {
-                    "subentry_id": msg.get("subentry_id"),
-                    "site_id": msg.get("site_id"),
-                    "sections": clean_sections,
-                    "include_logs": include_logs,
-                    "include_catalog": include_catalog,
-                },
-                actor=actor,
-            )
-        except StudioCommandError as err:
-            connection.send_error(msg["id"], err.code, str(err))
-            return
-        connection.send_result(msg["id"], res)
-        return
-
     raw_resources = msg.get("resources")
-    if isinstance(raw_resources, list) and raw_resources:
-        try:
-            spec = parse_subscription_resources(
-                raw_resources,
-                fallback_subentry_id=msg.get("subentry_id"),
-                fallback_site_id=msg.get("site_id"),
-            )
-            res = qbus.query(
-                "resource_snapshot",
-                {
-                    "resource_spec": spec,
-                    "include_catalog": bool(msg.get("include_catalog", True)),
-                    "include_locale": True,
-                    "survey_subentry_id": "",
-                },
-                actor=actor,
-            )
-        except ValueError as err:
-            connection.send_error(msg["id"], "invalid_format", str(err))
-            return
-        except StudioCommandError as err:
-            connection.send_error(msg["id"], err.code, str(err))
-            return
-        connection.send_result(msg["id"], res)
-        return
+    eff_resources: list[str] | None = (
+        [str(r) for r in raw_resources]
+        if isinstance(raw_resources, list)
+        else None
+    )
+    if eff_resources is None and msg.get("subentry_id"):
+        eff_resources = [
+            "system",
+            "groups",
+            "presence",
+            "photos",
+            "discovered",
+            f"device/{str(msg['subentry_id']).strip()}",
+        ]
+    elif eff_resources is None:
+        eff_resources = ["system", "groups", "presence", "photos", "discovered"]
 
     try:
-        res = qbus.query(
-            "studio_state",
+        spec = parse_subscription_resources(
+            eff_resources,
+            fallback_subentry_id=msg.get("subentry_id"),
+            fallback_site_id=msg.get("site_id"),
+        )
+        backend = get_site_backend(
+            hass,
+            spec.site_id or msg.get("site_id"),
+            actor=actor,
+            action_label="query:resource_snapshot",
+        )
+        res = backend.query_snapshot(
             {
-                "subentry_id": msg.get("subentry_id"),
-                "site_id": msg.get("site_id"),
-                "include_catalog": bool(msg.get("include_catalog", True)),
+                "resource_spec": spec,
                 "include_logs": bool(msg.get("include_logs", False)),
+                "include_catalog": bool(msg.get("include_catalog", True)),
+                "include_locale": bool(msg.get("include_locale", True)),
                 "survey_subentry_id": "",
             },
             actor=actor,
         )
+    except ValueError as err:
+        connection.send_error(msg["id"], "invalid_format", str(err))
+        return
     except StudioCommandError as err:
         connection.send_error(msg["id"], err.code, str(err))
         return
     connection.send_result(msg["id"], res)
-
-
-def _site_allowed_for_sub(
-    actor: ActorContext, site_filter: str | None, site_id: str
-) -> bool:
-    return actor_allows_site(actor, site_id) and (
-        site_filter in (None, "*") or site_id == site_filter
-    )
 
 
 def _register_ble_survey_listener(
@@ -320,33 +254,31 @@ def _register_ble_survey_listener(
     msg_id: int,
     survey_sub_id: str,
     ble_fabric: Any,
-    *,
-    actor: ActorContext = DEFAULT_STUDIO_ACTOR,
-    site_filter: str | None = None,
 ) -> tuple[Callable[[], None], Callable[[], None]]:
-    """Attach a site-scoped 4 Hz coalesced BLE survey listener and return `(unsub, cancel_timer)`."""
+    """Attach a 4 Hz coalesced BLE survey listener and return `(unsub, cancel_timer)`."""
     survey_timer_cancel: list[Any] = [None]
     pending_tracker: list[Any] = [None]
-
-    def _survey_allowed() -> bool:
-        survey_coord = resolve_target_coordinator(hass, survey_sub_id)
-        return survey_coord is not None and _site_allowed_for_sub(
-            actor, site_filter, survey_coord.site_id
-        )
 
     @callback
     def _flush_pending_survey(_now: Any = None) -> None:
         survey_timer_cancel[0] = None
         tracker = pending_tracker[0]
         pending_tracker[0] = None
-        if tracker is None or hass.is_stopping or not _survey_allowed():
+        if (
+            tracker is None
+            or hass.is_stopping
+            or resolve_target_coordinator(hass, survey_sub_id) is None
+        ):
             return
         delta = build_survey_delta_payload(tracker)
         connection.send_message(event_message(msg_id, delta))
 
     @callback
     def _on_survey_delta(tracker: Any) -> None:
-        if hass.is_stopping or not _survey_allowed():
+        if (
+            hass.is_stopping
+            or resolve_target_coordinator(hass, survey_sub_id) is None
+        ):
             return
         pending_tracker[0] = tracker
         if survey_timer_cancel[0] is None:
@@ -387,26 +319,13 @@ def _volume_overrides_signature(
     )
 
 
-def _scoped_subscribe_coordinators(
-    hass: HomeAssistant, actor: ActorContext, site_filter: str | None
-) -> list[LatterCoordinator]:
-    return [
-        c
-        for c in iter_coordinators(hass)
-        if _site_allowed_for_sub(actor, site_filter, c.site_id)
-    ]
-
-
 def _sync_subscribed_coordinators(
     hass: HomeAssistant,
     coord_unsubs: dict[int, Any],
     schedule_push: Callable[[], None],
-    *,
-    actor: ActorContext = DEFAULT_STUDIO_ACTOR,
-    site_filter: str | None = None,
 ) -> bool:
-    """Reconcile site-scoped coordinator listeners in `coord_unsubs`, returning True on roster change."""
-    current = _scoped_subscribe_coordinators(hass, actor, site_filter)
+    """Reconcile coordinator listeners in `coord_unsubs`, returning True on roster change."""
+    current = list(iter_coordinators(hass))
     current_ids = {id(c) for c in current}
     changed = False
     for cid in list(coord_unsubs):
@@ -440,10 +359,8 @@ def _rebind_subscribed_entity_states(
     spec: ResourceSubscriptionSpec,
     state_unsub: list[Any],
     schedule_push: Callable[[], None],
-    *,
-    actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> None:
-    """Rebind `async_track_state_change_event` across watched site-scoped Device entities."""
+    """Rebind `async_track_state_change_event` across watched Device entities."""
     if callable(state_unsub[0]):
         state_unsub[0]()
         state_unsub[0] = None
@@ -452,13 +369,9 @@ def _rebind_subscribed_entity_states(
         if spec.device_subentry_id
         else None
     )
-    if target is not None and not _site_allowed_for_sub(
-        actor, spec.site_id, target.site_id
-    ):
-        target = None
     entity_ids = sorted({
         e.entity_id
-        for c in _scoped_subscribe_coordinators(hass, actor, spec.site_id)
+        for c in iter_coordinators(hass)
         for e in device_entities(hass, c.esphome_device_id)
         if (
             (target is not None and c is target)
@@ -584,8 +497,6 @@ def _attach_subscription_listeners(
     schedule_push: Callable[[], None],
     registry_changed: Callable[[Any], None],
     unsubs: list[Any],
-    *,
-    actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> None:
     """Attach Studio subscriber, registry, and resource-scoped occupancy/BLE survey listeners."""
     unsubs.append(register_studio_subscriber(hass, schedule_push))
@@ -600,8 +511,6 @@ def _attach_subscription_listeners(
                     msg_id,
                     survey_sub_id,
                     ble_fabric,
-                    actor=actor,
-                    site_filter=spec.site_id,
                 )
             )
 
@@ -635,40 +544,28 @@ def _attach_subscription_listeners(
     )
 
 
-def _live_spec_for_actor(
-    hass: HomeAssistant,
-    actor: ActorContext,
-    spec: ResourceSubscriptionSpec,
-    survey_sub_id: str,
-) -> tuple[ResourceSubscriptionSpec, str]:
-    """Ensure mid-subscription Device site migrations drop inaccessible targets safely."""
-    eff_spec = spec
-    if spec.device_subentry_id:
-        target = resolve_target_coordinator(hass, spec.device_subentry_id)
-        if target is not None and not _site_allowed_for_sub(
-            actor, spec.site_id, target.site_id
-        ):
-            eff_spec = ResourceSubscriptionSpec(
-                include_system=spec.include_system,
-                site_id=spec.site_id,
-                device_subentry_id=None,
-                include_presence=spec.include_presence,
-                include_photos=spec.include_photos,
-                include_discovered=spec.include_discovered,
-                include_groups=spec.include_groups,
-                include_logs=spec.include_logs,
-                resources=tuple(
-                    r for r in spec.resources if not r.startswith("device/")
-                ),
+def _live_spec_if_device_present(
+    hass: HomeAssistant, spec: ResourceSubscriptionSpec
+) -> ResourceSubscriptionSpec:
+    """Drop `device/{id}` from live subscription pushes if that subentry was removed."""
+    if spec.device_subentry_id and resolve_target_coordinator(
+        hass, spec.device_subentry_id
+    ) is None:
+        return ResourceSubscriptionSpec(
+            include_system=spec.include_system,
+            site_id=spec.site_id,
+            device_subentry_id=None,
+            include_presence=spec.include_presence,
+            include_photos=spec.include_photos,
+            include_discovered=spec.include_discovered,
+            include_groups=spec.include_groups,
+            include_logs=spec.include_logs,
+            resources=tuple(
+                r for r in spec.resources if not r.startswith("device/")
             )
-    eff_survey = survey_sub_id
-    if eff_survey:
-        survey_coord = resolve_target_coordinator(hass, eff_survey)
-        if survey_coord is not None and not _site_allowed_for_sub(
-            actor, spec.site_id, survey_coord.site_id
-        ):
-            eff_survey = ""
-    return eff_spec, eff_survey
+            or ("system",),
+        )
+    return spec
 
 
 def _dispatch_resource_push(
@@ -682,16 +579,21 @@ def _dispatch_resource_push(
     catalog_gate: CatalogGate,
     change_gate: ResourceChangeGate,
 ) -> None:
-    """Query subscribed resources and push only slices whose digests changed."""
-    live_spec, eff_survey = _live_spec_for_actor(hass, actor, spec, survey_sub_id)
+    """Query subscribed resources via `SiteBackend` and push only changed slices."""
+    live_spec = _live_spec_if_device_present(hass, spec)
     try:
-        payload = get_query_bus(hass).query(
-            "resource_snapshot",
+        backend = get_site_backend(
+            hass,
+            live_spec.site_id,
+            actor=actor,
+            action_label="query:resource_snapshot",
+        )
+        payload = backend.query_snapshot(
             {
                 "resource_spec": live_spec,
                 "include_catalog": catalog_gate.take(),
                 "include_locale": False,
-                "survey_subentry_id": eff_survey,
+                "survey_subentry_id": survey_sub_id,
             },
             actor=actor,
         )
@@ -718,7 +620,7 @@ async def ws_handle_subscribe(
     connection: ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Subscribe to resource-scoped Latter Studio updates backed directly by `QueryBus`."""
+    """Subscribe to resource-scoped Latter Studio updates backed directly by `SiteBackend`."""
     if not _check_studio_rev(connection, msg):
         return
     actor = _actor_from_ws_connection(connection, msg)
@@ -734,8 +636,13 @@ async def ws_handle_subscribe(
 
     survey_sub_id = str(msg.get("survey_subentry_id") or "").strip()
     try:
-        initial_payload = get_query_bus(hass).query(
-            "resource_snapshot",
+        backend = get_site_backend(
+            hass,
+            spec.site_id or msg.get("site_id"),
+            actor=actor,
+            action_label="query:resource_snapshot",
+        )
+        initial_payload = backend.query_snapshot(
             {
                 "resource_spec": spec,
                 "include_catalog": bool(msg.get("include_catalog", True)),
@@ -764,29 +671,25 @@ async def ws_handle_subscribe(
 
     @callback
     def _rebind_all_watchers() -> None:
-        _sync_subscribed_coordinators(
-            hass, coord_unsubs, _schedule_push, actor=actor, site_filter=spec.site_id
-        )
-        _rebind_subscribed_entity_states(
-            hass, spec, state_unsub, _schedule_push, actor=actor
-        )
+        _sync_subscribed_coordinators(hass, coord_unsubs, _schedule_push)
+        _rebind_subscribed_entity_states(hass, spec, state_unsub, _schedule_push)
         if watch_lux:
             _rebind_subscribed_illuminance_states(hass, lux_unsub, _schedule_push)
 
     @callback
     def _push_now(_now: Any = None) -> None:
         debounce_cancel[0] = None
-        if _sync_subscribed_coordinators(
-            hass, coord_unsubs, _schedule_push, actor=actor, site_filter=spec.site_id
-        ):
+        if _sync_subscribed_coordinators(hass, coord_unsubs, _schedule_push):
             _rebind_subscribed_entity_states(
-                hass, spec, state_unsub, _schedule_push, actor=actor
+                hass, spec, state_unsub, _schedule_push
             )
         cur_sys_rev = get_system_config_rev(hass)
         if cur_sys_rev != last_sys_cfg_rev[0]:
             last_sys_cfg_rev[0] = cur_sys_rev
             if watch_lux:
-                _rebind_subscribed_illuminance_states(hass, lux_unsub, _schedule_push)
+                _rebind_subscribed_illuminance_states(
+                    hass, lux_unsub, _schedule_push
+                )
         cur_vol_sig = _volume_overrides_signature(hass)
         if cur_vol_sig != last_vol_ov_sig[0]:
             last_vol_ov_sig[0] = cur_vol_sig
@@ -842,7 +745,6 @@ async def ws_handle_subscribe(
         _schedule_push,
         _registry_changed,
         unsubs,
-        actor=actor,
     )
 
     connection.subscriptions[msg["id"]] = _bind_subscription_cleanup(
@@ -889,19 +791,21 @@ async def _async_handle_ws_command_impl(
     msg: dict[str, Any],
     scope: Scope,
 ) -> None:
-    """Run a Studio command via `CommandBus` and answer with refreshed domain resources."""
+    """Run a Studio command via `SiteBackend` and answer with refreshed domain resources."""
     if not _check_studio_rev(connection, msg):
         return
     cmd = str(msg["command"]).strip()
     body = dict(msg.get("payload") or {})
     selected = resolve_target_coordinator(hass, msg.get("subentry_id"))
     actor = _actor_from_ws_connection(connection, msg)
+    site_id = msg.get("site_id")
     try:
         extra = await async_execute_studio_command(
             hass,
             cmd,
             body,
             scope=scope,
+            site_id=site_id,
             subentry_id=msg.get("subentry_id") if scope == "device" else None,
             coordinator=selected if scope == "device" else None,
             actor=actor,
@@ -922,11 +826,16 @@ async def _async_handle_ws_command_impl(
     post_selected = _resolve_post_command_target(hass, selected, extra)
     spec = parse_subscription_resources(
         _resources_for_command(policy, cmd, post_selected),
-        fallback_site_id=msg.get("site_id"),
+        fallback_site_id=site_id,
     )
     try:
-        state_payload = get_query_bus(hass).query(
-            "resource_snapshot",
+        backend = get_site_backend(
+            hass,
+            spec.site_id or site_id,
+            actor=actor,
+            action_label="query:resource_snapshot",
+        )
+        state_payload = backend.query_snapshot(
             {
                 "resource_spec": spec,
                 "include_catalog": False,
@@ -951,6 +860,7 @@ async def _async_handle_ws_command_impl(
     vol.Required("command"): str,
     vol.Optional("subentry_id"): vol.Any(str, None),
     vol.Optional("site_id"): vol.Any(str, None),
+    vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
     vol.Optional("payload", default={}): dict,
     vol.Required("studio_rev"): int,
 })
@@ -969,6 +879,8 @@ async def ws_handle_system_command(
     vol.Required("type"): "latter/device/command",
     vol.Required("command"): str,
     vol.Required("subentry_id"): str,
+    vol.Optional("site_id"): vol.Any(str, None),
+    vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
     vol.Optional("payload", default={}): dict,
     vol.Required("studio_rev"): int,
 })
@@ -982,229 +894,9 @@ async def ws_handle_device_command(
     await _async_handle_ws_command_impl(hass, connection, msg, "device")
 
 
-@require_admin
-@websocket_command({
-    vol.Required("type"): "latter/system/export",
-    vol.Optional("site_id"): vol.Any(str, None),
-    vol.Required("studio_rev"): int,
-})
-@async_response
-async def ws_handle_system_export(
-    hass: HomeAssistant,
-    connection: ActiveConnection,
-    msg: dict[str, Any],
-) -> None:
-    """Export the System's non-secret settings and every Device's settings via `CommandBus`."""
-    if not _check_studio_rev(connection, msg):
-        return
-    try:
-        extra = await async_execute_studio_command(
-            hass,
-            "export_system_backup",
-            {},
-            scope="system",
-            actor=_actor_from_ws_connection(connection, msg),
-        )
-    except StudioCommandError as err:
-        connection.send_error(msg["id"], err.code, str(err))
-        return
-    connection.send_result(msg["id"], {"bundle": extra["bundle"]})
-
-
-@require_admin
-@websocket_command({
-    vol.Required("type"): "latter/device/export",
-    vol.Required("subentry_id"): str,
-    vol.Required("studio_rev"): int,
-})
-@async_response
-async def ws_handle_device_export(
-    hass: HomeAssistant,
-    connection: ActiveConnection,
-    msg: dict[str, Any],
-) -> None:
-    """Export one Device's non-secret settings via `CommandBus`."""
-    if not _check_studio_rev(connection, msg):
-        return
-    try:
-        extra = await async_execute_studio_command(
-            hass,
-            "export_device_backup",
-            {},
-            scope="device",
-            subentry_id=msg["subentry_id"],
-            actor=_actor_from_ws_connection(connection, msg),
-        )
-    except StudioCommandError as err:
-        connection.send_error(msg["id"], err.code, str(err))
-        return
-    connection.send_result(msg["id"], {"bundle": extra["bundle"]})
-
-
-@require_admin
-@websocket_command({
-    vol.Required("type"): "latter/system/import",
-    vol.Optional("subentry_id"): vol.Any(str, None),
-    vol.Optional("site_id"): vol.Any(str, None),
-    vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
-    vol.Required("bundle"): dict,
-    vol.Required("studio_rev"): int,
-})
-@async_response
-async def ws_handle_system_import(
-    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
-) -> None:
-    """Restore a System backup via `CommandBus` and answer with refreshed Studio resources."""
-    if not _check_studio_rev(connection, msg):
-        return
-    payload: dict[str, Any] = {"bundle": msg["bundle"]}
-    if msg.get("expected_config_rev") is not None:
-        payload["expected_config_rev"] = msg["expected_config_rev"]
-    actor = _actor_from_ws_connection(connection, msg)
-    try:
-        extra = await async_execute_studio_command(
-            hass,
-            "import_system_backup",
-            payload,
-            scope="system",
-            actor=actor,
-        )
-        spec = parse_subscription_resources(
-            ("system", "groups", "photos"),
-            fallback_subentry_id=msg.get("subentry_id"),
-            fallback_site_id=msg.get("site_id"),
-        )
-        state_payload = get_query_bus(hass).query(
-            "resource_snapshot",
-            {
-                "resource_spec": spec,
-                "include_catalog": False,
-                "include_locale": False,
-                "survey_subentry_id": "",
-            },
-            actor=actor,
-        )
-    except StudioCommandError as err:
-        connection.send_error(msg["id"], err.code, str(err))
-        return
-    connection.send_result(
-        msg["id"],
-        {
-            **state_payload,
-            "restore_summary": extra.get("restore_summary"),
-            "per_device_outcomes": extra.get("per_device_outcomes", []),
-        },
-    )
-
-
-@require_admin
-@websocket_command({
-    vol.Required("type"): "latter/device/import",
-    vol.Required("subentry_id"): str,
-    vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
-    vol.Required("bundle"): dict,
-    vol.Required("studio_rev"): int,
-})
-@async_response
-async def ws_handle_device_import(
-    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
-) -> None:
-    """Restore a Device backup via `CommandBus` and answer with refreshed Studio resources."""
-    if not _check_studio_rev(connection, msg):
-        return
-    payload: dict[str, Any] = {"bundle": msg["bundle"]}
-    if msg.get("expected_config_rev") is not None:
-        payload["expected_config_rev"] = msg["expected_config_rev"]
-    actor = _actor_from_ws_connection(connection, msg)
-    try:
-        extra = await async_execute_studio_command(
-            hass,
-            "import_device_backup",
-            payload,
-            scope="device",
-            subentry_id=msg["subentry_id"],
-            actor=actor,
-        )
-        spec = parse_subscription_resources(
-            ("system", f"device/{msg['subentry_id']}"),
-        )
-        state_payload = get_query_bus(hass).query(
-            "resource_snapshot",
-            {
-                "resource_spec": spec,
-                "include_catalog": False,
-                "include_locale": False,
-                "survey_subentry_id": "",
-            },
-            actor=actor,
-        )
-    except StudioCommandError as err:
-        connection.send_error(msg["id"], err.code, str(err))
-        return
-    connection.send_result(
-        msg["id"],
-        {
-            **state_payload,
-            "restore_summary": extra.get("restore_summary"),
-            "per_device_outcomes": extra.get("per_device_outcomes", []),
-        },
-    )
-
-
-@require_admin
-@websocket_command({
-    vol.Required("type"): "latter/device/reset",
-    vol.Required("subentry_id"): str,
-    vol.Optional("device_settings", default=True): bool,
-    vol.Optional("latter_options", default=True): bool,
-    vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
-    vol.Required("studio_rev"): int,
-})
-@async_response
-async def ws_handle_device_reset(
-    hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
-) -> None:
-    """Reset a Device to defaults via `CommandBus` and answer with refreshed Studio resources."""
-    if not _check_studio_rev(connection, msg):
-        return
-    payload: dict[str, Any] = {
-        "device_settings": msg["device_settings"],
-        "latter_options": msg["latter_options"],
-    }
-    if msg.get("expected_config_rev") is not None:
-        payload["expected_config_rev"] = msg["expected_config_rev"]
-    actor = _actor_from_ws_connection(connection, msg)
-    try:
-        await async_execute_studio_command(
-            hass,
-            "reset_device",
-            payload,
-            scope="device",
-            subentry_id=msg["subentry_id"],
-            actor=actor,
-        )
-        spec = parse_subscription_resources(
-            ("system", f"device/{msg['subentry_id']}"),
-        )
-        state_payload = get_query_bus(hass).query(
-            "resource_snapshot",
-            {
-                "resource_spec": spec,
-                "include_catalog": False,
-                "include_locale": False,
-                "survey_subentry_id": "",
-            },
-            actor=actor,
-        )
-    except StudioCommandError as err:
-        connection.send_error(msg["id"], err.code, str(err))
-        return
-    connection.send_result(msg["id"], state_payload)
-
-
 @callback
 def async_register_studio_ws_commands(hass: HomeAssistant) -> None:
-    """Register all Latter Studio WebSocket API commands."""
+    """Register the 4 canonical Latter Studio WebSocket API commands."""
     domain_data = get_domain_data(hass)
     if domain_data.studio_ws_registered_version == INTEGRATION_VERSION:
         return
@@ -1214,11 +906,6 @@ def async_register_studio_ws_commands(hass: HomeAssistant) -> None:
         ws_handle_subscribe,
         ws_handle_system_command,
         ws_handle_device_command,
-        ws_handle_system_export,
-        ws_handle_device_export,
-        ws_handle_system_import,
-        ws_handle_device_import,
-        ws_handle_device_reset,
     ):
         async_register_command(hass, handler)
 
@@ -1229,12 +916,7 @@ __all__ = [
     "async_execute_studio_command",
     "async_register_studio_ws_commands",
     "ws_handle_device_command",
-    "ws_handle_device_export",
-    "ws_handle_device_import",
-    "ws_handle_device_reset",
     "ws_handle_get_state",
     "ws_handle_subscribe",
     "ws_handle_system_command",
-    "ws_handle_system_export",
-    "ws_handle_system_import",
 ]

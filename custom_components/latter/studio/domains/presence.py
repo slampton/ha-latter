@@ -47,6 +47,7 @@ from ...const import (
 from ...coordinator import LatterCoordinator
 from ...hub_registry import (
     async_persist_global_config_snapshot,
+    async_save_global_config,
     get_global_config,
     get_system_config_lock,
     get_system_config_rev,
@@ -54,7 +55,6 @@ from ...hub_registry import (
     mark_studio_ble_dirty,
     peek_global_config,
 )
-from ...hub_sync import async_broadcast_global_config, async_save_global_config
 from ...presence.area_fusion import area_fusion_sensor_choices
 from ...presence.ble_discovery import (
     classify_ble_target_category,
@@ -71,6 +71,7 @@ from ...presence.ble_math import (
     normalize_ble_scanner_offsets,
 )
 from ...protocol_specs import resolve_device_pref_value
+from ...system_hub import async_broadcast_global_config
 from ..schema_helpers import (
     non_bool_int as _non_bool_int,
     non_bool_number as _non_bool_number,

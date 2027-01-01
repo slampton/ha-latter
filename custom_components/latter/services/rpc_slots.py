@@ -471,7 +471,7 @@ async def async_push_active_area_entities(
 ) -> None:
     """Push the active area's entity slots to `esphome.<slug>_latter_set_slots` when the device is online."""
     if (
-        not coord.is_online
+        not coord.transport.is_online
         or esphome_service(hass, coord.esphome_device_id, "latter_set_slots") is None
     ):
         return
@@ -775,7 +775,7 @@ async def async_execute_calendar_create_event(
             "calendar", "create_event", payload, blocking=True, context=Context()
         )
 
-    await coord.async_refresh_calendar_agenda(
+    await coord.domain_cache.async_refresh_calendar_agenda(
         exclude_subentry_id=coord.subentry_id
     )
     win_start_raw, win_end_raw = _resolve_post_create_window(
@@ -822,7 +822,7 @@ async def async_execute_calendar_delete_event(
             translation_key="not_supported",
         )
 
-    await coord.async_refresh_calendar_agenda(
+    await coord.domain_cache.async_refresh_calendar_agenda(
         exclude_subentry_id=coord.subentry_id
     )
     prev_win = coord.transport.last_cal_window

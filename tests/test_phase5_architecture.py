@@ -11,7 +11,6 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers import issue_registry as ir
 import pytest
 
-from custom_components.latter import LatterAppContainer
 from custom_components.latter.audit_log import (
     MAX_AUDIT_ENTRIES,
     SecurityAuditStore,
@@ -37,6 +36,7 @@ from custom_components.latter.const import (
     GLOBAL_CONFIG_KEYS,
     STUDIO_REV,
 )
+from custom_components.latter.coordinator import DeviceConfigSnapshot
 from custom_components.latter.diagnostics import async_get_config_entry_diagnostics
 from custom_components.latter.hub_registry import (
     get_domain_data,
@@ -74,7 +74,14 @@ from custom_components.latter.site_runtime import (
     clear_site_http_caches,
     get_site_runtime,
 )
-from custom_components.latter.studio.bus import get_command_bus, get_query_bus
+from custom_components.latter.studio.bus import (
+    LocalSiteBackend,
+    get_command_bus,
+    get_query_bus,
+    get_site_backend,
+    list_registered_site_ids,
+    register_site_backend,
+)
 from custom_components.latter.studio.commands import async_execute_studio_command
 from custom_components.latter.studio.domains.common import (
     StudioCommandError,
@@ -93,6 +100,7 @@ from custom_components.latter.studio.state_gates import (
     SENSITIVE_PERIMETER_CONFIG_KEYS,
     ActorContext,
 )
+from custom_components.latter.system_hub import LatterSystemHub
 from tests.helpers import (
     add_mock_entry,
     call_ws,
@@ -108,18 +116,31 @@ from tests.helpers import (
 async def test_pillar51_composition_root_plain_lock_and_serialized_mutations(
     hass: Any, setup_latter_hub: Any
 ) -> None:
-    """Verify DI container wiring, plain non-reentrant asyncio.Lock, no double-apply, and core LOC budget."""
-    entry, _sys_obj, coord = await setup_latter_hub(hass, with_device=True)
+    """Verify system_hub orchestration, DeviceConfigSnapshot, plain asyncio.Lock, no double-apply, and serialized mutations."""
+    entry, sys_obj, coord = await setup_latter_hub(hass, with_device=True)
     assert coord is not None
 
-    # 1) Composition root owns factories and Studio buses on LatterDomainData
-    container = LatterAppContainer.ensure(hass)
+    # 1) Orchestration-tier LatterSystemHub + Studio buses + LocalSiteBackend without double-DI hooks
+    assert isinstance(sys_obj, LatterSystemHub)
+    assert not hasattr(sys_obj, "hooks")
     dd = get_domain_data(hass)
-    assert dd.app_container is container
-    assert dd.command_bus is container.command_bus
-    assert dd.query_bus is container.query_bus
-    assert dd.hub_hooks is container.hub_hooks
-    assert dd.rpc_receiver_factory is container.rpc_receiver_factory
+    assert not hasattr(dd, "app_container")
+    assert not hasattr(dd, "hub_hooks")
+    assert not hasattr(dd, "rpc_receiver_factory")
+    cmd_bus = get_command_bus(hass)
+    qry_bus = get_query_bus(hass)
+    site_backend = get_site_backend(hass)
+    assert dd.command_bus is cmd_bus
+    assert dd.query_bus is qry_bus
+    assert isinstance(site_backend, LocalSiteBackend)
+    assert site_backend.site_id == "primary"
+
+    # 1b) coord.cfg returns immutable pre-cleaned DeviceConfigSnapshot with O(1) cache identity
+    snap1 = coord.cfg
+    snap2 = coord.cfg
+    assert isinstance(snap1, DeviceConfigSnapshot)
+    assert snap1 is snap2
+    assert coord.prefs.tools_items_csv == snap1.tools_items_csv
 
     # 2) coordinator.config_lock is a plain stdlib asyncio.Lock (non-reentrant)
     assert type(coord.config_lock) is asyncio.Lock
@@ -144,13 +165,14 @@ async def test_pillar51_composition_root_plain_lock_and_serialized_mutations(
         )
     await hass.async_block_till_done()
     assert apply_calls == 0
+    assert coord.cfg is not snap1
 
     # 4) Concurrent async_mutate_device_config calls serialize under config_lock without lost writes
     await asyncio.gather(
-        coord.async_mutate_device_config(
+        coord.prefs.async_mutate_device_config(
             lambda cur: {**cur, "manual_brightness": 62}, apply_options=False
         ),
-        coord.async_mutate_device_config(
+        coord.prefs.async_mutate_device_config(
             lambda cur: {**cur, "alert_volume": 44}, apply_options=False
         ),
     )
@@ -456,60 +478,152 @@ async def test_pillar53_command_bus_rbac_site_scope_mcp_privacy_and_declarative_
 async def test_pillar53_query_bus_typed_queries_and_rbac(
     hass: Any, setup_latter_hub: Any
 ) -> None:
-    """Verify QueryBus executes all 12 typed queries and enforces viewer vs admin RBAC."""
+    """Verify QueryBus executes sole `resource_snapshot` query, enforces RBAC, and redacts Privacy Shield secrets."""
+    from custom_components.latter.const import (
+        CONF_CALENDAR_ENTITIES,
+        CONF_CAMERA_CONFIGS,
+        CONF_CAMERA_ENTITIES,
+    )
+
     entry, _sys_obj, coord = await setup_latter_hub(hass, with_device=True)
     assert coord is not None
     qbus = get_query_bus(hass)
 
-    guest = ActorContext(user_id="u_v", role="guest", origin="studio")
+    hass.states.async_set("calendar.private_home", "off", {"friendly_name": "Private Home"})
+    hass.states.async_set("camera.front_door", "idle", {"friendly_name": "Front Door"})
+    get_global_config(hass)[CONF_CALENDAR_ENTITIES] = ["calendar.private_home"]
+    get_global_config(hass)[CONF_CAMERA_ENTITIES] = ["camera.front_door"]
+    get_global_config(hass)[CONF_CAMERA_CONFIGS] = {
+        "camera.front_door": {"label": "Secret Porch", "show_listen": True}
+    }
+
+    guest = ActorContext(
+        user_id="u_v",
+        role="guest",
+        origin="studio",
+        area_scope=frozenset({"living_room"}),
+    )
     admin = ActorContext(user_id="u_a", role="admin", origin="studio")
 
-    # Guest can read standard operational views
-    assert qbus.query("studio_state", {"subentry_id": coord.subentry_id}, actor=guest)["type"] == "state"
-    assert qbus.query(
-        "studio_partial_state",
-        {"subentry_id": coord.subentry_id, "sections": ["issues"]},
+    # 1) Guest can read standard operational resource_snapshot views; session exposes area_scope
+    snap_guest = qbus.query(
+        "resource_snapshot",
+        {
+            "resources": [
+                "system",
+                f"device/{coord.subentry_id}",
+                "groups",
+                "presence",
+                "photos",
+                "discovered",
+            ],
+            "include_catalog": True,
+            "include_locale": False,
+        },
         actor=guest,
-    )["partial_sections"] is True
-    assert "system_devices" in qbus.query("system", actor=guest)
-    assert "discovered_latter_devices" in qbus.query("devices", actor=guest)
-    assert qbus.query("device_detail", {"subentry_id": coord.subentry_id}, actor=guest)["subentry_id"] == coord.subentry_id
-    assert "device_groups" in qbus.query("groups", actor=guest)
-    assert "area_presence_grid" in qbus.query("presence", actor=guest)
-    assert "photo_collections" in qbus.query("photos", actor=guest)
-    assert "catalog" in qbus.query("catalog", {"subentry_id": coord.subentry_id}, actor=guest)
-    assert "issues" in qbus.query("issues", actor=guest)
-
-    # Guest denied on admin-only queries (logs, backup_export)
-    for restricted in ("logs", "backup_export"):
-        with pytest.raises(StudioCommandError) as exc_q:
-            qbus.query(restricted, actor=guest)
-        assert exc_q.value.code == "not_allowed"
-
-    # Admin succeeds on logs and backup_export (system + device)
-    assert "internal_logs" in qbus.query("logs", actor=admin)
-    assert qbus.query("backup_export", {"scope": "system"}, actor=admin)["bundle"]["scope"] == "system"
-    assert (
-        qbus.query("backup_export", {"scope": "device", "subentry_id": coord.subentry_id}, actor=admin)["bundle"]["scope"]
-        == "device"
     )
+    assert snap_guest["type"] == "state"
+    assert snap_guest["subentry_id"] == coord.subentry_id
+    assert "system_devices" in snap_guest
+    assert "discovered_latter_devices" in snap_guest
+    assert "device_groups" in snap_guest
+    assert "area_presence_grid" in snap_guest["live"]
+    assert "photo_collections" in snap_guest
+    assert "catalog" in snap_guest
+    assert "issues" in snap_guest
+    assert guest.area_scope == frozenset({"living_room"})
+    assert admin.is_privacy_shield_blocked is False
+    assert snap_guest["session"]["role"] == "guest"
 
-    # Error paths: unknown query, missing device, cross-site denial
-    with pytest.raises(StudioCommandError) as exc_unk:
-        qbus.query("nonexistent_query", actor=admin)
-    assert exc_unk.value.code == "unknown_query"
+    # 2) Retired legacy queries all raise unknown_query
+    for retired_query in (
+        "studio_state",
+        "studio_partial_state",
+        "system",
+        "devices",
+        "device_detail",
+        "groups",
+        "presence",
+        "photos",
+        "catalog",
+        "issues",
+        "logs",
+        "backup_export",
+        "nonexistent_query",
+    ):
+        with pytest.raises(StudioCommandError) as exc_unk:
+            qbus.query(retired_query, actor=admin)
+        assert exc_unk.value.code == "unknown_query"
 
+    # 3) Non-admin roles (guest & member) denied on logs (`resources=["logs"]` or `include_logs=True`)
+    for low_role in ("guest", "member"):
+        low_actor = ActorContext(user_id="u_low", role=low_role, origin="studio")  # type: ignore[arg-type]
+        for log_params in ({"resources": ["logs"]}, {"include_logs": True}):
+            with pytest.raises(StudioCommandError) as exc_log:
+                qbus.query("resource_snapshot", log_params, actor=low_actor)
+            assert exc_log.value.code == "not_allowed"
+
+    # Admin succeeds on logs, and explicit capabilities override restricts custom actors cleanly
+    assert "internal_logs" in qbus.query(
+        "resource_snapshot",
+        {"resources": ["logs"], "include_catalog": False, "include_locale": False},
+        actor=admin,
+    )
+    readonly_custom = ActorContext(
+        user_id="u_cap",
+        role="admin",
+        capabilities=frozenset({"system.read"}),
+    )
+    snap_cap = qbus.query(
+        "resource_snapshot",
+        {"resources": ["system"], "include_catalog": False, "include_locale": False},
+        actor=readonly_custom,
+    )
+    assert snap_cap["session"]["permissions"] == ["system.read"]
+    with pytest.raises(StudioCommandError) as exc_cap_denied:
+        await get_command_bus(hass).async_execute(
+            "rotate_signing_key", {}, actor=readonly_custom, scope="system"
+        )
+    assert exc_cap_denied.value.code == "not_allowed"
+
+    # 4) Privacy Shield redacts camera_configs, private calendars, and live camera/intercom URLs
+    for shielded_actor in (
+        ActorContext(user_id="u_msp", role="msp_admin", site_scope="*", origin="studio"),
+        ActorContext(user_id="u_sh", role="admin", privacy_shield_blocked=True),
+        ActorContext(user_id="u_mcp", role="admin", origin="mcp"),
+    ):
+        shielded_snap = qbus.query(
+            "resource_snapshot",
+            {
+                "resources": ["system", f"device/{coord.subentry_id}"],
+                "include_catalog": True,
+                "include_locale": False,
+            },
+            actor=shielded_actor,
+        )
+        assert shielded_actor.is_privacy_shield_blocked is True
+        assert "cameras.stream" not in shielded_snap["session"]["permissions"]
+        assert shielded_snap["system_config"]["camera_configs"] == {}
+        assert shielded_snap["system_config"]["calendar_entities"] == []
+        assert shielded_snap["catalog"]["calendars"] == []
+        assert shielded_snap["live"].get("alert_camera_url", "") == ""
+
+    # 5) Missing device raises not_found; cross-site actor denied
     with pytest.raises(StudioCommandError) as exc_miss:
-        qbus.query("device_detail", {"subentry_id": "missing_id"}, actor=admin)
+        qbus.query(
+            "resource_snapshot",
+            {"resources": ["device/missing_id"]},
+            actor=admin,
+        )
     assert exc_miss.value.code == "not_found"
-
-    with pytest.raises(StudioCommandError) as exc_bmiss:
-        qbus.query("backup_export", {"scope": "device", "subentry_id": "missing_id"}, actor=admin)
-    assert exc_bmiss.value.code == "not_found"
 
     other_site_guest = ActorContext(role="guest", site_scope="beach_house")
     with pytest.raises(StudioCommandError) as exc_qsite:
-        qbus.query("device_detail", {"subentry_id": coord.subentry_id}, actor=other_site_guest)
+        qbus.query(
+            "resource_snapshot",
+            {"site_id": "primary", "resources": ["system"]},
+            actor=other_site_guest,
+        )
     assert exc_qsite.value.code == "not_allowed"
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
@@ -733,9 +847,17 @@ async def test_pillar53_persistent_security_audit_store_ring_reload_and_diagnost
     assert "security_audit_log" in diag
     assert any(r["action"] == "rotate_signing_key" for r in diag["security_audit_log"])
 
-    # WS export/import/reset also route through CommandBus cleanly
+    # Canonical 4-WS export command routes through SiteBackend -> CommandBus cleanly
     conn = make_ws_connection(hass)
-    res_exp = await call_ws(hass, conn, 1, "latter/system/export", studio_rev=STUDIO_REV)
+    res_exp = await call_ws(
+        hass,
+        conn,
+        1,
+        "latter/system/command",
+        command="export_system_backup",
+        payload={},
+        studio_rev=STUDIO_REV,
+    )
     assert res_exp and res_exp["success"] is True
     assert res_exp["result"]["bundle"]["scope"] == "system"
 
@@ -865,13 +987,13 @@ async def test_pillar54_ma_capability_probe_degraded_repair_and_identity_tighten
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 
-async def test_phase5_multi_site_isolation_mcp_shield_and_mid_commit_rollback(
+async def test_wave4_site_backend_routing_mcp_shield_and_mid_commit_rollback(
     hass: Any,
     setup_latter_hub: Any,
     make_esphome_device: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verify strict multi-site isolation, MCP group/backup perimeter shield, and atomic Phase 2 rollback."""
+    """Verify SiteBackend multi-site routing seam, MCP group/backup perimeter shield, and atomic Phase 2 rollback."""
     entry, _sys_obj, coord1 = await setup_latter_hub(hass, with_device=True)
     assert coord1 is not None
 
@@ -893,13 +1015,16 @@ async def test_phase5_multi_site_isolation_mcp_shield_and_mid_commit_rollback(
     coord1 = next(c for c in iter_coordinators(hass) if c.subentry_id == sub1_id)
     coord2 = next(c for c in iter_coordinators(hass) if c.subentry_id == sub2_id)
 
-    # Put coord2 into site "guest_house" while coord1 stays in "primary"
-    coord2.update_device_config(
-        {**coord2.device_data, CONF_SITE_ID: "guest_house", "manual_brightness": 45},
+    coord1.update_device_config(
+        {
+            **coord1.device_data,
+            "manual_brightness": 35,
+            CONF_SECURITY_PIN_POLICY: "block",
+        },
         mark_applied=True,
     )
-    coord1.update_device_config(
-        {**coord1.device_data, CONF_SITE_ID: "primary", "manual_brightness": 35, CONF_SECURITY_PIN_POLICY: "block"},
+    coord2.update_device_config(
+        {**coord2.device_data, "manual_brightness": 45},
         mark_applied=True,
     )
 
@@ -910,71 +1035,54 @@ async def test_phase5_multi_site_isolation_mcp_shield_and_mid_commit_rollback(
     wildcard_admin = ActorContext(user_id="u_w", role="admin", site_scope="*")
     mcp_admin = ActorContext(user_id="u_m", role="admin", site_scope="*", origin="mcp")
 
-    # 1) Primary admin batch target="all" ONLY mutates primary device, never guest_house
-    await bus.async_execute(
-        "apply_batch_device_setting",
-        {"target": "all", "config": {"manual_brightness": 66}},
-        actor=primary_admin,
-        scope="system",
+    # 1) Unregistered remote site raises not_found; cross-site actor denied with SecurityAuditStore record
+    with pytest.raises(StudioCommandError) as exc_missing_site:
+        get_site_backend(hass, "unregistered_annex", actor=wildcard_admin)
+    assert exc_missing_site.value.code == "not_found"
+
+    with pytest.raises(StudioCommandError) as exc_cross_site:
+        get_site_backend(
+            hass, "guest_house", actor=primary_admin, action_label="save_system_config"
+        )
+    assert exc_cross_site.value.code == "not_allowed"
+    assert any(
+        r["action"] == "save_system_config" and r["outcome"] == "denied"
+        for r in get_audit_store(hass, "guest_house").entries()
     )
-    assert coord1.device_data["manual_brightness"] == 66
-    assert coord2.device_data["manual_brightness"] == 45
 
-    # 2) Primary admin explicit cross-site per_device_patches & copy_pinned_from_device DENIED
-    with pytest.raises(StudioCommandError) as exc_patch:
-        await bus.async_execute(
-            "apply_batch_device_setting",
-            {"per_device_patches": {coord2.subentry_id: {"manual_brightness": 99}}},
-            actor=primary_admin,
-            scope="system",
-        )
-    assert exc_patch.value.code == "not_allowed"
+    # 2) Registering a bridged SiteBackend routes both commands and queries cleanly by site_id
+    bridged_backend = LocalSiteBackend(hass, bus, qbus, site_id="guest_house")
+    register_site_backend(hass, bridged_backend)
+    assert "guest_house" in list_registered_site_ids(hass)
 
-    with pytest.raises(StudioCommandError) as exc_target:
-        await bus.async_execute(
-            "apply_batch_device_setting",
-            {"target": coord2.device_slug, "config": {"manual_brightness": 99}},
-            actor=primary_admin,
-            scope="system",
-        )
-    assert exc_target.value.code == "not_allowed"
-
-    with pytest.raises(StudioCommandError) as exc_copy:
-        await bus.async_execute(
-            "copy_pinned_from_device",
-            {"source_subentry_id": coord2.subentry_id},
-            actor=primary_admin,
-            scope="device",
-            coordinator=coord1,
-        )
-    assert exc_copy.value.code == "not_allowed"
-
-    # Secondary-site admin cannot overwrite System-wide global_config via import_system_backup
-    with pytest.raises(StudioCommandError) as exc_guest_imp:
-        await bus.async_execute(
-            "import_system_backup",
-            {"bundle": {"schema": "latter.backup.v1", "scope": "system", "global_config": {}}},
-            actor=guest_admin,
-            scope="system",
-        )
-    assert exc_guest_imp.value.code == "not_allowed"
-
-    # 3) Guest admin can batch-update its own site, and QueryBus filters by site_scope
-    await bus.async_execute(
-        "apply_batch_device_setting",
-        {"target": "all", "config": {"manual_brightness": 58}},
+    get_audit_store(hass, "primary").clear()
+    get_audit_store(hass, "guest_house").clear()
+    get_audit_store(hass, "primary").record(
+        action="primary_only_evt", message="primary secret detail"
+    )
+    get_audit_store(hass, "guest_house").record(
+        action="guest_only_evt", message="guest secret detail"
+    )
+    guest_snap = get_site_backend(hass, "guest_house", actor=guest_admin).query_snapshot(
+        {"resources": ["logs"], "include_catalog": False, "include_locale": False},
         actor=guest_admin,
-        scope="system",
     )
-    assert coord2.device_data["manual_brightness"] == 58
-    assert coord1.device_data["manual_brightness"] == 66
+    assert guest_snap["session"]["active_site_id"] == "guest_house"
+    guest_msgs = [r["message"] for r in guest_snap["internal_logs"]]
+    assert any("guest_only_evt" in m for m in guest_msgs)
+    assert not any("primary_only_evt" in m for m in guest_msgs)
 
-    guest_devs = qbus.query("devices", actor=guest_admin)["system_devices"]
-    assert [d["subentry_id"] for d in guest_devs] == [coord2.subentry_id]
-    primary_exp = await bus.async_execute("export_system_backup", {}, actor=primary_admin, scope="system")
-    assert primary_exp["bundle"]["device_count"] == 1
+    # Blank site_scope normalizes to primary and never leaks guest_house audit entries
+    blank_admin = ActorContext(user_id="u_blank", role="admin", site_scope="   ")
+    primary_snap = get_site_backend(hass, None, actor=blank_admin).query_snapshot(
+        {"resources": ["logs"], "include_catalog": False, "include_locale": False},
+        actor=blank_admin,
+    )
+    primary_msgs = [r["message"] for r in primary_snap["internal_logs"]]
+    assert any("primary_only_evt" in m for m in primary_msgs)
+    assert not any("guest_only_evt" in m for m in primary_msgs)
 
-    # 4) MCP Privacy Shield blocks perimeter keys hidden inside global_config.device_groups in backup bundle
+    # 3) MCP Privacy Shield blocks perimeter keys hidden inside global_config.device_groups in backup bundle
     sneaky_bundle = {
         "schema": "latter.backup.v1",
         "scope": "system",
@@ -999,7 +1107,7 @@ async def test_phase5_multi_site_isolation_mcp_shield_and_mid_commit_rollback(
         )
     assert exc_mcp_grp.value.code == "not_allowed"
 
-    # 5) MCP switching device_group cannot downgrade device's security_pin_policy="block"
+    # 4) MCP switching device_group cannot downgrade device's security_pin_policy="block"
     get_global_config(hass)[CONF_DEVICE_GROUPS] = [
         {
             "id": "open_grp",
@@ -1022,7 +1130,7 @@ async def test_phase5_multi_site_isolation_mcp_shield_and_mid_commit_rollback(
     )
     assert coord1.device_data[CONF_SECURITY_PIN_POLICY] == "block"
 
-    # 6) Atomic Phase 2 rollback on batch apply when second coordinator raises mid-commit
+    # 5) Atomic Phase 2 rollback on batch apply when second coordinator raises mid-commit
     before_bri_1 = coord1.device_data["manual_brightness"]
     before_rev_1 = coord1.prefs.device_config_rev
 
@@ -1046,7 +1154,7 @@ async def test_phase5_multi_site_isolation_mcp_shield_and_mid_commit_rollback(
     assert coord1.device_data["manual_brightness"] == before_bri_1
     assert coord1.prefs.device_config_rev == before_rev_1
 
-    # 7) Atomic Phase 2 rollback on System backup restore when second coordinator fails mid-commit
+    # 6) Atomic Phase 2 rollback on System backup restore when second coordinator fails mid-commit
     full_bundle = build_backup_bundle(
         hass=hass, scope="system", coordinators=[coord1, coord2]
     )
@@ -1064,7 +1172,7 @@ async def test_phase5_multi_site_isolation_mcp_shield_and_mid_commit_rollback(
     assert coord1.device_data["manual_brightness"] == before_bri_1
     monkeypatch.setattr(coord2, "async_apply_options", orig_apply_2)
 
-    # 8) Camera stream hub wires SiteRuntime.media_budget + SiteRuntime.image_cache into transcode_camera_frame
+    # 7) Camera stream hub wires SiteRuntime.media_budget + SiteRuntime.image_cache into transcode_camera_frame
     import io
 
     from PIL import Image
@@ -1097,274 +1205,16 @@ async def test_phase5_multi_site_isolation_mcp_shield_and_mid_commit_rollback(
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 
-async def test_phase5_multisite_privilege_escalation_and_site_migration_blocked(
+async def test_wave4_four_canonical_ws_endpoints_and_querybus_routing(
     hass: Any,
     setup_latter_hub: Any,
-    make_esphome_device: Any,
-) -> None:
-    """Verify secondary-site actors cannot bypass System site checks or migrate Devices across sites."""
-    entry, _sys_obj, coord1 = await setup_latter_hub(hass, with_device=True)
-    assert coord1 is not None
-
-    esp2_dev, _esp2_mac = make_esphome_device(
-        hass,
-        slug="guest_panel_esc",
-        name="Guest Panel Esc",
-        mac="aa:bb:cc:dd:ee:19",
-    )
-    res_add = await async_execute_studio_command(
-        hass,
-        "add_latter_device",
-        {"esphome_device_id": esp2_dev.id},
-        scope="system",
-    )
-    sub1_id = coord1.subentry_id
-    sub2_id = res_add["adopted_subentry_id"]
-    await hass.async_block_till_done()
-    coord1 = next(c for c in iter_coordinators(hass) if c.subentry_id == sub1_id)
-    coord2 = next(c for c in iter_coordinators(hass) if c.subentry_id == sub2_id)
-
-    coord1.update_device_config(
-        {**coord1.device_data, CONF_SITE_ID: "primary", "manual_brightness": 30},
-        mark_applied=True,
-    )
-    coord2.update_device_config(
-        {**coord2.device_data, CONF_SITE_ID: "guest_house", "manual_brightness": 40},
-        mark_applied=True,
-    )
-
-    bus = get_command_bus(hass)
-    guest_admin = ActorContext(user_id="u_g", role="admin", site_scope="guest_house")
-    primary_admin = ActorContext(user_id="u_p", role="admin", site_scope="primary")
-
-    # 1) import_system_backup with guest expected_device_revs must NOT bypass DEFAULT_SITE_ID check
-    prev_weather = get_global_config(hass).get(CONF_WEATHER_ENTITY)
-    with pytest.raises(StudioCommandError) as exc_imp_bypass:
-        await bus.async_execute(
-            "import_system_backup",
-            {
-                "bundle": {
-                    "schema": "latter.backup.v1",
-                    "scope": "system",
-                    "global_config": {CONF_WEATHER_ENTITY: "weather.pwned"},
-                    "devices": {},
-                },
-                "expected_device_revs": {coord2.subentry_id: coord2.prefs.device_config_rev},
-            },
-            actor=guest_admin,
-            scope="system",
-        )
-    assert exc_imp_bypass.value.code == "not_allowed"
-    assert get_global_config(hass).get(CONF_WEATHER_ENTITY) == prev_weather
-
-    # 2) create_device_group & update_group_baseline with guest source_subentry_id must NOT bypass DEFAULT_SITE_ID
-    prev_groups = list(get_global_config(hass).get(CONF_DEVICE_GROUPS) or [])
-    with pytest.raises(StudioCommandError) as exc_grp_create:
-        await bus.async_execute(
-            "create_device_group",
-            {"name": "Rogue Guest Group", "source_subentry_id": coord2.subentry_id},
-            actor=guest_admin,
-            scope="system",
-        )
-    assert exc_grp_create.value.code == "not_allowed"
-    assert list(get_global_config(hass).get(CONF_DEVICE_GROUPS) or []) == prev_groups
-
-    with pytest.raises(StudioCommandError) as exc_grp_upd:
-        await bus.async_execute(
-            "update_group_baseline",
-            {
-                "group_id": "pocket_carry",
-                "source_subentry_id": coord2.subentry_id,
-                "copy_keys": ["tap_to_wake"],
-            },
-            actor=guest_admin,
-            scope="system",
-        )
-    assert exc_grp_upd.value.code == "not_allowed"
-
-    # 3) import_device_backup cannot migrate a Device to another site (or empty -> primary)
-    for target_site in ("primary", "other_site", ""):
-        with pytest.raises(StudioCommandError) as exc_mig:
-            await bus.async_execute(
-                "import_device_backup",
-                {
-                    "bundle": {
-                        "schema": "latter.backup.v1",
-                        "scope": "device",
-                        "device": {
-                            "device_config": {
-                                CONF_SITE_ID: target_site,
-                                "manual_brightness": 88,
-                            }
-                        },
-                    }
-                },
-                actor=guest_admin,
-                scope="device",
-                coordinator=coord2,
-            )
-        assert exc_mig.value.code == "not_allowed"
-    assert coord2.device_data[CONF_SITE_ID] == "guest_house"
-    assert coord2.device_data["manual_brightness"] == 40
-
-    # Same-site import_device_backup is allowed for guest_admin
-    await bus.async_execute(
-        "import_device_backup",
-        {
-            "bundle": {
-                "schema": "latter.backup.v1",
-                "scope": "device",
-                "device": {
-                    "device_config": {
-                        CONF_SITE_ID: "guest_house",
-                        "manual_brightness": 57,
-                    }
-                },
-            }
-        },
-        actor=guest_admin,
-        scope="device",
-        coordinator=coord2,
-    )
-    assert coord2.device_data[CONF_SITE_ID] == "guest_house"
-    assert coord2.device_data["manual_brightness"] == 57
-
-    # 4) Primary admin cannot embed a secondary site_id in System backup devices
-    bkey1, _, _ = resolve_coordinator_backup_identity(hass, coord1)
-    with pytest.raises(StudioCommandError) as exc_sys_mig:
-        await bus.async_execute(
-            "import_system_backup",
-            {
-                "bundle": {
-                    "schema": "latter.backup.v1",
-                    "scope": "system",
-                    "global_config": {},
-                    "devices": {
-                        bkey1: {
-                            "device_config": {
-                                CONF_SITE_ID: "guest_house",
-                                "manual_brightness": 44,
-                            }
-                        }
-                    },
-                }
-            },
-            actor=primary_admin,
-            scope="system",
-        )
-    assert exc_sys_mig.value.code == "not_allowed"
-    assert coord1.device_data[CONF_SITE_ID] == "primary"
-
-    assert await hass.config_entries.async_unload(entry.entry_id) is True
-
-
-async def test_phase5_query_bus_site_isolation_and_ws_routing(
-    hass: Any,
-    setup_latter_hub: Any,
-    make_esphome_device: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verify QueryBus site isolation on partial/detail/survey queries and full Studio WS QueryBus routing."""
+    """Verify all 4 canonical WS endpoints route reads through QueryBus(`resource_snapshot`) and retired WS types fail."""
     entry, _sys_obj, coord1 = await setup_latter_hub(hass, with_device=True)
     assert coord1 is not None
 
-    esp2_dev, _esp2_mac = make_esphome_device(
-        hass,
-        slug="guest_panel_qry",
-        name="Guest Panel Qry",
-        mac="aa:bb:cc:dd:ee:29",
-    )
-    res_add = await async_execute_studio_command(
-        hass,
-        "add_latter_device",
-        {"esphome_device_id": esp2_dev.id},
-        scope="system",
-    )
-    sub1_id = coord1.subentry_id
-    sub2_id = res_add["adopted_subentry_id"]
-    await hass.async_block_till_done()
-    coord1 = next(c for c in iter_coordinators(hass) if c.subentry_id == sub1_id)
-    coord2 = next(c for c in iter_coordinators(hass) if c.subentry_id == sub2_id)
-
-    coord1.update_device_config(
-        {**coord1.device_data, CONF_SITE_ID: "primary"}, mark_applied=True
-    )
-    coord2.update_device_config(
-        {**coord2.device_data, CONF_SITE_ID: "guest_house"}, mark_applied=True
-    )
-
-    get_audit_store(hass, "primary").clear()
-    get_audit_store(hass, "guest_house").clear()
-    get_audit_store(hass, "primary").record(
-        action="primary_secret_act", message="primary-only audit detail"
-    )
-    get_audit_store(hass, "guest_house").record(
-        action="guest_visible_act", message="guest-only audit detail"
-    )
-
     qbus = get_query_bus(hass)
-    guest_admin = ActorContext(user_id="u_g", role="admin", site_scope="guest_house")
-
-    # 1) studio_partial_state scopes system_devices and internal_logs to actor.site_scope
-    partial = qbus.query(
-        "studio_partial_state",
-        {
-            "subentry_id": coord2.subentry_id,
-            "sections": ["system_devices", "internal_logs"],
-            "include_logs": True,
-        },
-        actor=guest_admin,
-    )
-    assert [d["subentry_id"] for d in partial["system_devices"]] == [coord2.subentry_id]
-    partial_msgs = [row["message"] for row in partial["internal_logs"]]
-    assert any("guest_visible_act" in m for m in partial_msgs)
-    assert not any("primary_secret_act" in m for m in partial_msgs)
-
-    # 2) studio_state with include_logs scopes both system_devices and audit logs
-    full_guest = qbus.query(
-        "studio_state",
-        {"subentry_id": coord2.subentry_id, "include_logs": True},
-        actor=guest_admin,
-    )
-    assert [d["subentry_id"] for d in full_guest["system_devices"]] == [coord2.subentry_id]
-    full_msgs = [row["message"] for row in full_guest["internal_logs"]]
-    assert any("guest_visible_act" in m for m in full_msgs)
-    assert not any("primary_secret_act" in m for m in full_msgs)
-
-    # 3) device_detail scopes system_devices via system_section_override (no cross-site leak)
-    detail = qbus.query(
-        "device_detail",
-        {"subentry_id": coord2.subentry_id},
-        actor=guest_admin,
-    )
-    assert detail["subentry_id"] == coord2.subentry_id
-    assert [d["subentry_id"] for d in detail["system_devices"]] == [coord2.subentry_id]
-
-    # 4) survey_subentry_id is authorized against actor.site_scope across queries
-    for qname, qparams in (
-        ("studio_state", {"survey_subentry_id": coord1.subentry_id}),
-        ("system", {"survey_subentry_id": coord1.subentry_id}),
-        (
-            "studio_state",
-            {
-                "subentry_id": coord2.subentry_id,
-                "survey_subentry_id": coord1.subentry_id,
-            },
-        ),
-    ):
-        with pytest.raises(StudioCommandError) as exc_survey:
-            qbus.query(qname, qparams, actor=guest_admin)
-        assert exc_survey.value.code == "not_allowed"
-
-    # Same-site survey_subentry_id is allowed
-    same_survey = qbus.query(
-        "studio_state",
-        {"survey_subentry_id": coord2.subentry_id},
-        actor=guest_admin,
-    )
-    assert [d["subentry_id"] for d in same_survey["system_devices"]] == [coord2.subentry_id]
-
-    # 5) All WS reads hit QueryBus
     queried_names: list[str] = []
     orig_query = qbus.query
 
@@ -1380,12 +1230,32 @@ async def test_phase5_query_bus_site_isolation_and_ws_routing(
     monkeypatch.setattr(qbus, "query", _spy_query)
     conn = make_ws_connection(hass)
 
+    # Retired 5 bespoke WS types are no longer registered
+    for idx, retired_ws in enumerate(
+        (
+            "latter/system/export",
+            "latter/device/export",
+            "latter/system/import",
+            "latter/device/import",
+            "latter/device/reset",
+        ),
+        start=1,
+    ):
+        await call_ws(hass, conn, idx, retired_ws, studio_rev=STUDIO_REV)
+        assert conn.errors[-1][:2] == (idx, "unknown_command")
+    conn.errors.clear()
+
     res_sub = await call_ws(
-        hass, conn, 10, "latter/system/subscribe", subentry_id=coord1.subentry_id, studio_rev=STUDIO_REV
+        hass,
+        conn,
+        10,
+        "latter/system/subscribe",
+        subentry_id=coord1.subentry_id,
+        site_id="primary",
+        studio_rev=STUDIO_REV,
     )
     assert res_sub and res_sub["success"] is True
     assert queried_names[-1] == "resource_snapshot"
-    # Clean up subscription
     if 10 in conn.subscriptions:
         conn.subscriptions.pop(10)()
 
@@ -1396,6 +1266,7 @@ async def test_phase5_query_bus_site_isolation_and_ws_routing(
         "latter/device/command",
         command="save_device_config",
         subentry_id=coord1.subentry_id,
+        site_id="primary",
         payload={"config": {"manual_brightness": 48}},
         studio_rev=STUDIO_REV,
     )
@@ -1407,9 +1278,10 @@ async def test_phase5_query_bus_site_isolation_and_ws_routing(
         hass,
         conn,
         12,
-        "latter/device/import",
+        "latter/device/command",
+        command="import_device_backup",
         subentry_id=coord1.subentry_id,
-        bundle=dev_bundle,
+        payload={"bundle": dev_bundle},
         studio_rev=STUDIO_REV,
     )
     assert res_dimp and res_dimp["success"] is True
@@ -1420,9 +1292,10 @@ async def test_phase5_query_bus_site_isolation_and_ws_routing(
         hass,
         conn,
         13,
-        "latter/system/import",
+        "latter/system/command",
+        command="import_system_backup",
         subentry_id=coord1.subentry_id,
-        bundle=sys_bundle,
+        payload={"bundle": sys_bundle},
         studio_rev=STUDIO_REV,
     )
     assert res_simp and res_simp["success"] is True
@@ -1432,10 +1305,10 @@ async def test_phase5_query_bus_site_isolation_and_ws_routing(
         hass,
         conn,
         14,
-        "latter/device/reset",
+        "latter/device/command",
+        command="reset_device",
         subentry_id=coord1.subentry_id,
-        device_settings=False,
-        latter_options=True,
+        payload={"device_settings": False, "latter_options": True},
         studio_rev=STUDIO_REV,
     )
     assert res_rst and res_rst["success"] is True
@@ -1449,8 +1322,15 @@ async def test_phase5_locale_domain_data_rollback_deepcopy_and_multisite_uninsta
     setup_latter_hub: Any,
 ) -> None:
     """Verify zero module locale globals, deep-copy rollback snapshots, and multi-site audit uninstall cleanup."""
+    from pathlib import Path
+
+    from homeassistant.helpers.storage import Store
+
     from custom_components.latter import async_remove_entry
-    from custom_components.latter.audit_log import audit_storage_key_for_site
+    from custom_components.latter.audit_log import (
+        AUDIT_STORAGE_VERSION,
+        audit_storage_key_for_site,
+    )
     from custom_components.latter.hub_registry import reset_domain_runtime_caches
     from custom_components.latter.studio.domains import common as common_mod
 
@@ -1494,7 +1374,6 @@ async def test_phase5_locale_domain_data_rollback_deepcopy_and_multisite_uninsta
     coord.prefs.applied_options_snapshot["nested_meta"] = {"items": ["orig"]}
     snap = coord.prefs.capture_rollback_snapshot()
 
-    # Mutate live nested structures in place after snapshot capture
     coord.device_data["dock_items"].append("corrupted")
     coord.prefs.applied_options_snapshot["nested_meta"]["items"].append("corrupted")
     assert snap["device_data"]["dock_items"] == ["home", "music"]
@@ -1505,11 +1384,7 @@ async def test_phase5_locale_domain_data_rollback_deepcopy_and_multisite_uninsta
     assert coord.device_data["dock_items"] == ["home", "music"]
     assert coord.prefs.applied_options_snapshot["nested_meta"]["items"] == ["orig"]
 
-    # 4) async_remove_entry removes ALL site-scoped audit log files (default, subentry site_id, and active SiteRuntime)
-    from homeassistant.helpers.storage import Store
-
-    from custom_components.latter.audit_log import AUDIT_STORAGE_VERSION
-
+    # 4) async_remove_entry removes ALL site-scoped audit log files (default, subentry site_id, active SiteRuntime, and disk orphan)
     for site_id in ("primary", "guest_house", "cabin"):
         st = get_audit_store(hass, site_id)
         st.record(action=f"evt_{site_id}", message=f"persisted {site_id}")
@@ -1527,134 +1402,45 @@ async def test_phase5_locale_domain_data_rollback_deepcopy_and_multisite_uninsta
             f"Expected persisted audit store for {site_id}"
         )
 
-    # Remove guest_house from active SiteRuntimes so we prove entry.subentries[CONF_SITE_ID] alone triggers removal,
-    # while cabin remains in iter_site_runtimes(hass) to prove active SiteRuntime cleanup too.
     get_domain_data(hass).sites.pop("guest_house", None)
+    orphan_site = "retired_annex"
+    orphan_key = audit_storage_key_for_site(orphan_site)
+    orphan_store = Store[dict[str, Any]](hass, AUDIT_STORAGE_VERSION, orphan_key)
+    await orphan_store.async_save(
+        {"version": 1, "site_id": orphan_site, "entries": [{"action": "old"}]}
+    )
+    storage_dir = Path(hass.config.path(".storage"))
+    orphan_file = storage_dir / orphan_key
 
-    assert await hass.config_entries.async_unload(entry.entry_id) is True
-    await hass.config_entries.async_remove(entry.entry_id)
-    # Also ensure direct async_remove_entry works cleanly when called idempotently
-    await async_remove_entry(hass, entry)
+    def _seed_orphan() -> None:
+        storage_dir.mkdir(parents=True, exist_ok=True)
+        orphan_file.write_text("{}", encoding="utf-8")
 
-    for site_id, st_probe in stores_by_site.items():
-        assert await st_probe.async_load() is None, (
-            f"Audit store for {site_id} was not removed on uninstall"
+    await hass.async_add_executor_job(_seed_orphan)
+    try:
+        assert await hass.config_entries.async_unload(entry.entry_id) is True
+        await hass.config_entries.async_remove(entry.entry_id)
+        await async_remove_entry(hass, entry)
+
+        for site_id, st_probe in stores_by_site.items():
+            assert await st_probe.async_load() is None, (
+                f"Audit store for {site_id} was not removed on uninstall"
+            )
+        assert await orphan_store.async_load() is None
+        assert get_domain_data(hass).sites == {}
+    finally:
+        await hass.async_add_executor_job(
+            lambda: orphan_file.unlink(missing_ok=True)
         )
-    assert get_domain_data(hass).sites == {}
 
 
-async def test_phase5_query_bus_log_rbac_and_site_scope_normalization(
-    hass: Any,
-    setup_latter_hub: Any,
-    make_esphome_device: Any,
-) -> None:
-    """Verify viewer/operator log RBAC enforcement and normalized empty/wildcard/explicit site_scope filters."""
-    entry, _sys_obj, coord1 = await setup_latter_hub(hass, with_device=True)
-    assert coord1 is not None
-
-    esp2_dev, _esp2_mac = make_esphome_device(
-        hass,
-        slug="guest_panel_norm",
-        name="Guest Panel Norm",
-        mac="aa:bb:cc:dd:ee:39",
-    )
-    res_add = await async_execute_studio_command(
-        hass,
-        "add_latter_device",
-        {"esphome_device_id": esp2_dev.id},
-        scope="system",
-    )
-    sub1_id = coord1.subentry_id
-    sub2_id = res_add["adopted_subentry_id"]
-    await hass.async_block_till_done()
-    coord1 = next(c for c in iter_coordinators(hass) if c.subentry_id == sub1_id)
-    coord2 = next(c for c in iter_coordinators(hass) if c.subentry_id == sub2_id)
-    coord1.update_device_config(
-        {**coord1.device_data, CONF_SITE_ID: "primary"}, mark_applied=True
-    )
-    coord2.update_device_config(
-        {**coord2.device_data, CONF_SITE_ID: "guest_house"}, mark_applied=True
-    )
-
-    get_audit_store(hass, "primary").clear()
-    get_audit_store(hass, "guest_house").clear()
-    get_audit_store(hass, "primary").record(
-        action="primary_only_evt", message="primary secret detail"
-    )
-    get_audit_store(hass, "guest_house").record(
-        action="guest_only_evt", message="guest secret detail"
-    )
-
-    qbus = get_query_bus(hass)
-
-    # 1) Empty / whitespace site_scope defaults strictly to primary and NEVER leaks guest_house logs
-    for blank_scope in ("", "   "):
-        blank_actor = ActorContext(user_id="u_blank", role="admin", site_scope=blank_scope)
-        for qname, qparams in (
-            ("logs", {}),
-            ("studio_state", {"include_logs": True}),
-            ("studio_partial_state", {"sections": ["internal_logs"]}),
-        ):
-            res = qbus.query(qname, qparams, actor=blank_actor)
-            msgs = [row["message"] for row in res["internal_logs"]]
-            assert any("primary_only_evt" in m for m in msgs)
-            assert not any("guest_only_evt" in m for m in msgs)
-
-    # 2) Padded wildcard " * " returns all sites; explicit site_id narrows wildcard queries
-    padded_wild = ActorContext(user_id="u_w", role="admin", site_scope=" * ")
-    all_msgs = [r["message"] for r in qbus.query("logs", actor=padded_wild)["internal_logs"]]
-    assert any("primary_only_evt" in m for m in all_msgs)
-    assert any("guest_only_evt" in m for m in all_msgs)
-
-    narrow_logs = qbus.query("logs", {"site_id": "guest_house"}, actor=padded_wild)
-    narrow_msgs = [r["message"] for r in narrow_logs["internal_logs"]]
-    assert any("guest_only_evt" in m for m in narrow_msgs)
-    assert not any("primary_only_evt" in m for m in narrow_msgs)
-
-    narrow_devs = qbus.query("devices", {"site_id": "guest_house"}, actor=padded_wild)
-    assert [d["subentry_id"] for d in narrow_devs["system_devices"]] == [coord2.subentry_id]
-
-    # 3) Non-admin roles (guest & member) cannot bypass admin-only logs via studio_state/partial/system
-    for non_admin_role in ("guest", "member"):
-        actor = ActorContext(user_id="u_low", role=non_admin_role, site_scope="primary")  # type: ignore[arg-type]
-        # Normal non-log reads remain allowed
-        ok_state = qbus.query("studio_state", {"include_logs": False}, actor=actor)
-        assert ok_state["internal_logs"] == []
-        ok_partial = qbus.query(
-            "studio_partial_state", {"sections": ["system_devices"]}, actor=actor
-        )
-        assert "internal_logs" not in ok_partial
-
-        for qname, qparams in (
-            ("studio_state", {"include_logs": True}),
-            ("studio_partial_state", {"sections": ["system_log"]}),
-            ("studio_partial_state", {"sections": ["internal_logs"]}),
-            ("studio_partial_state", {"sections": ["issues"], "include_logs": True}),
-            ("system", {"include_logs": True}),
-        ):
-            with pytest.raises(StudioCommandError) as exc_log:
-                qbus.query(qname, qparams, actor=actor)
-            assert exc_log.value.code == "not_allowed"
-
-    assert await hass.config_entries.async_unload(entry.entry_id) is True
-
-
-async def test_phase5_edge_cases_malformed_bundles_photo_target_and_subscribe_migration(
+async def test_wave4_malformed_bundles_photo_target_audit_and_locale_preload_cancel(
     hass: Any,
     setup_latter_hub: Any,
     make_esphome_device: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verify malformed backup errors, photo pool target isolation, subscribe migration, locale cancel, and orphan cleanup."""
-    from pathlib import Path
-
-    from homeassistant.helpers.storage import Store
-
-    from custom_components.latter import async_remove_entry
-    from custom_components.latter.audit_log import (
-        AUDIT_STORAGE_VERSION,
-        audit_storage_key_for_site,
-    )
+    """Verify malformed backup errors, photo pool target isolation, BLE survey coalescing, system audit target, and locale cancel."""
     from custom_components.latter.hub_registry import reset_domain_runtime_caches
     from custom_components.latter.studio import commands as studio_cmds
     from custom_components.latter.studio.domains import common as common_mod
@@ -1662,36 +1448,27 @@ async def test_phase5_edge_cases_malformed_bundles_photo_target_and_subscribe_mi
     entry, _sys_obj, coord1 = await setup_latter_hub(hass, with_device=True)
     assert coord1 is not None
 
-    # Adopt a secondary-site device whose slug is literally "wallpaper" to test target collision
     esp2_dev, _esp2_mac = make_esphome_device(
         hass,
         slug="wallpaper",
         name="Wallpaper",
         mac="aa:bb:cc:dd:ee:49",
     )
-    res_add = await async_execute_studio_command(
+    await async_execute_studio_command(
         hass,
         "add_latter_device",
         {"esphome_device_id": esp2_dev.id},
         scope="system",
     )
     sub1_id = coord1.subentry_id
-    sub2_id = res_add["adopted_subentry_id"]
     await hass.async_block_till_done()
     coord1 = next(c for c in iter_coordinators(hass) if c.subentry_id == sub1_id)
-    coord2 = next(c for c in iter_coordinators(hass) if c.subentry_id == sub2_id)
-    coord1.update_device_config(
-        {**coord1.device_data, CONF_SITE_ID: "primary"}, mark_applied=True
-    )
-    coord2.update_device_config(
-        {**coord2.device_data, CONF_SITE_ID: "guest_house"}, mark_applied=True
-    )
 
     bus = get_command_bus(hass)
     primary_admin = ActorContext(user_id="u_p", role="admin", site_scope="primary")
     wildcard_admin = ActorContext(user_id="u_w", role="admin", site_scope="*")
 
-    # 1) set_device_photo_pool(target="wallpaper") is NOT falsely denied by cross-site slug "wallpaper"
+    # 1) set_device_photo_pool(target="wallpaper") works cleanly even when a device slug is "wallpaper"
     await bus.async_execute(
         "set_device_photo_pool",
         {"target": "wallpaper", "mode": "off"},
@@ -1732,26 +1509,7 @@ async def test_phase5_edge_cases_malformed_bundles_photo_target_and_subscribe_mi
         )
     assert exc_bad_sys.value.code == "invalid_format"
 
-    # Mixed-case site_id in System backup is normalized and blocked for primary_admin
-    with pytest.raises(StudioCommandError) as exc_mixed_case:
-        await bus.async_execute(
-            "import_system_backup",
-            {
-                "bundle": {
-                    "schema": "latter.backup.v1",
-                    "scope": "system",
-                    "devices": {
-                        "bad_non_mapping": "ignored_by_extractor",
-                        "k1": {"device_config": {CONF_SITE_ID: "GUEST_HOUSE"}},
-                    },
-                }
-            },
-            actor=primary_admin,
-            scope="system",
-        )
-    assert exc_mixed_case.value.code == "not_allowed"
-
-    # 3) ws_handle_subscribe scopes coordinator watchers and stops 4 Hz BLE survey deltas after site migration
+    # 3) ws_handle_subscribe registers 4 Hz BLE survey listener and stops streaming if device is removed
     conn = make_ws_connection(hass)
     survey_cb_holder: list[Any] = []
 
@@ -1777,48 +1535,12 @@ async def test_phase5_edge_cases_malformed_bundles_photo_target_and_subscribe_mi
     )
     assert res_sub and res_sub["success"] is True
     assert len(survey_cb_holder) == 1
-    on_survey_delta, reg_sub_id = survey_cb_holder[0]
+    _on_survey_delta, reg_sub_id = survey_cb_holder[0]
     assert reg_sub_id == coord1.subentry_id
-
-    # Migrate coord1 to guest_house mid-subscription; survey delta & live push must drop coord1 cleanly
-    coord1.update_device_config(
-        {**coord1.device_data, CONF_SITE_ID: "guest_house"}, mark_applied=True
-    )
-    before_msgs = len(conn.messages)
-    fake_tracker = SimpleNamespace(
-        subentry_id=coord1.subentry_id,
-        device_slug=coord1.device_slug,
-        get_scanner_calibration_telemetry=lambda: [],
-        winning_rssi=-55,
-        winning_distance_m=1.2,
-        packets_seen=3,
-    )
-    on_survey_delta(fake_tracker)
-    await asyncio.sleep(0.3)
-    await hass.async_block_till_done()
-    assert not any(
-        m.get("event", {}).get("type") == "ble_survey_delta"
-        for m in conn.messages[before_msgs:]
-    )
-    # _live_spec_for_actor degrades both target and survey_subentry_id cleanly
-    from custom_components.latter.studio.state_gates import parse_subscription_resources
-
-    orig_spec = parse_subscription_resources(
-        ["system", f"device/{coord1.subentry_id}", "presence"]
-    )
-    degraded_spec, survey_after = studio_cmds._live_spec_for_actor(
-        hass, primary_admin, orig_spec, coord1.subentry_id
-    )
-    assert degraded_spec.device_subentry_id is None
-    assert survey_after == ""
-    assert studio_cmds._scoped_subscribe_coordinators(hass, primary_admin, None) == []
     if 21 in conn.subscriptions:
         conn.subscriptions.pop(21)()
 
     # 4) System WS command does not attribute audit target to an unrelated selected device
-    coord1.update_device_config(
-        {**coord1.device_data, CONF_SITE_ID: "primary"}, mark_applied=True
-    )
     get_audit_store(hass, "primary").clear()
     res_sys_cmd = await call_ws(
         hass,
@@ -1858,25 +1580,4 @@ async def test_phase5_edge_cases_malformed_bundles_photo_target_and_subscribe_mi
         await hass.async_block_till_done()
     assert dd.studio_locales_loaded is False
 
-    # 6) async_remove_entry discovers and removes orphaned .storage/latter.audit_log.<old_site> files
-    orphan_site = "retired_annex"
-    orphan_key = audit_storage_key_for_site(orphan_site)
-    orphan_store = Store[dict[str, Any]](hass, AUDIT_STORAGE_VERSION, orphan_key)
-    await orphan_store.async_save({"version": 1, "site_id": orphan_site, "entries": [{"action": "old"}]})
-    storage_dir = Path(hass.config.path(".storage"))
-    orphan_file = storage_dir / orphan_key
-
-    def _seed_orphan() -> None:
-        storage_dir.mkdir(parents=True, exist_ok=True)
-        orphan_file.write_text("{}", encoding="utf-8")
-
-    await hass.async_add_executor_job(_seed_orphan)
-    try:
-        assert await hass.config_entries.async_unload(entry.entry_id) is True
-        await hass.config_entries.async_remove(entry.entry_id)
-        await async_remove_entry(hass, entry)
-        assert await orphan_store.async_load() is None
-    finally:
-        await hass.async_add_executor_job(
-            lambda: orphan_file.unlink(missing_ok=True)
-        )
+    assert await hass.config_entries.async_unload(entry.entry_id) is True

@@ -36,7 +36,6 @@ from custom_components.latter.const import (
 from custom_components.latter.diagnostics import async_get_config_entry_diagnostics
 from custom_components.latter.feeds import async_fetch_calendar_window
 from custom_components.latter.hub_registry import get_global_config
-from custom_components.latter.hub_sync import async_refresh_hub_calendar
 from custom_components.latter.media.state_payload import (
     _CACHE_TTL_S as MEDIA_CACHE_TTL_S,
 )
@@ -210,7 +209,7 @@ async def test_wave_a_calendar_window_coalescing_inflight_and_hub_fanout(
 
         # 2) Hub fan-out across 2 Devices sharing the same window also executes only ONE fetch
         fetch_count = 0
-        await async_refresh_hub_calendar(sys_obj)
+        await sys_obj.async_refresh_calendar_agenda()
         await flush_debouncers(hass)
         assert fetch_count == 1
     finally:
@@ -416,7 +415,15 @@ async def test_wave_a_area_climate_priority_ws_backup_and_pruning(
         assert res_p1["humidity_entity"] == "disabled"
 
         # Backup export & import round-trips area_climate_config cleanly
-        await call_ws(hass, conn, 2, "latter/system/export", studio_rev=STUDIO_REV)
+        await call_ws(
+            hass,
+            conn,
+            2,
+            "latter/system/command",
+            command="export_system_backup",
+            payload={},
+            studio_rev=STUDIO_REV,
+        )
         exported_bundle = conn.results[-1][1]["bundle"]
         assert exported_bundle["global_config"]["area_climate_config"][area.id] == {
             "temperature_entity": "sensor.hallway_temp",
@@ -427,8 +434,9 @@ async def test_wave_a_area_climate_priority_ws_backup_and_pruning(
             hass,
             conn,
             3,
-            "latter/system/import",
-            bundle=exported_bundle,
+            "latter/system/command",
+            command="import_system_backup",
+            payload={"bundle": exported_bundle},
             studio_rev=STUDIO_REV,
         )
         assert not conn.errors
@@ -586,7 +594,7 @@ async def test_wave_b_photo_pagination_controls_gating_catalog_filter_and_rssi_d
         )
         assert [item["id"] for item in conn.results[-1][1]["items"]] == [uploaded["id"]]
 
-        # 2) Resource-scoped subscribe with "groups" includes system_controls; without omits it
+        # 2) Resource-scoped subscribe with "groups" includes device_groups + system_devices[*]["prefs"] and omits retired system_controls
         sub_conn = make_ws_connection(hass)
         await call_ws(
             hass,
@@ -596,7 +604,10 @@ async def test_wave_b_photo_pagination_controls_gating_catalog_filter_and_rssi_d
             resources=["system", f"device/{coord.subentry_id}", "groups"],
             studio_rev=STUDIO_REV,
         )
-        assert "system_controls" in sub_conn.messages[0]["event"]
+        evt = sub_conn.messages[0]["event"]
+        assert "device_groups" in evt
+        assert "system_controls" not in evt
+        assert isinstance(evt["system_devices"][0]["prefs"], dict)
 
         # 3) Catalog-relevant registry event filter ignores unrelated domains (update/sun/zone)
         assert is_catalog_relevant_registry_event(

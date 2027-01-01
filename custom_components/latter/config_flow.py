@@ -55,12 +55,12 @@ from .groups.device_groups import (
     get_device_groups,
 )
 from .hub_registry import (
+    async_save_global_config,
     get_area_state_index,
     get_system_config_lock,
     iter_coordinators,
     peek_domain_data,
 )
-from .hub_sync import async_save_global_config
 from .identity import (
     ble_unique_id,
     bound_elsewhere,

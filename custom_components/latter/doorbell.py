@@ -448,7 +448,7 @@ def bind_coordinator_doorbell_listener(coordinator: Any) -> None:
         # D-068: Critical doorbell rings break through Bedtime; explicit DND (D-076) still silences chime.
         chime_flag = not bool(coordinator.prefs.do_not_disturb)
 
-        coordinator.async_dispatch_notification(
+        coordinator.intercom.async_dispatch_notification(
             title=title,
             message=message,
             priority="critical",

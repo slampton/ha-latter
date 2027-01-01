@@ -1009,9 +1009,9 @@ async def test_rpc_dispatcher_perimeter_media_browse_area_and_palette_edges(
     with (
         patch.object(rpc_dispatcher_mod, "get_latter_system", return_value=None),
         patch.object(
-            coord,
+            coord.domain_cache,
             "async_refresh_calendar_agenda",
-            wraps=coord.async_refresh_calendar_agenda,
+            wraps=coord.domain_cache.async_refresh_calendar_agenda,
         ) as refresh_spy,
     ):
         await dispatcher.async_dispatch(coord, RPC_CALENDAR_FETCH, {"req_id": 12, "days": 14})

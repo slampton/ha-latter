@@ -114,26 +114,21 @@ function handleMockWsCall(hub: MockHubState, msg: Record<string, unknown>): unkn
     return { path: `${String(msg.path || "")}?authSig=signed_e2e` };
   }
   if (type === "latter/system/get_state") {
-    const sections = Array.isArray(msg.sections)
-      ? msg.sections.map((s) => String(s))
-      : undefined;
     return buildPayloadFromHub(hub, msg.subentry_id as string | null, {
       includeLogs: Boolean(msg.include_logs),
       includeCatalog: msg.include_catalog !== false,
       includeDiscoveredBle: msg.include_discovered_ble !== false,
-      ...(sections ? { sections } : {}),
     });
-  }
-  if (type === "latter/device/export" || type === "latter/system/export") {
-    return { bundle: { schema: "latter.backup.v1", version: "0.9.0" } };
-  }
-  if (type === "latter/device/reset") {
-    const subId = String(msg.subentry_id || "");
-    return buildPayloadFromHub(hub, subId);
   }
   if (type === "latter/device/command") {
     const subId = String(msg.subentry_id || "");
     const cmd = String(msg.command || "");
+    if (cmd === "export_device_backup") {
+      return { bundle: { schema: "latter.backup.v1", version: "0.9.0" } };
+    }
+    if (cmd === "reset_device" || cmd === "import_device_backup") {
+      return buildPayloadFromHub(hub, subId);
+    }
     const payload = (msg.payload || {}) as Record<string, unknown>;
     const rec = hub.devices[subId];
     if (rec) {
@@ -197,6 +192,9 @@ function handleMockWsCall(hub: MockHubState, msg: Record<string, unknown>): unkn
     const cmd = String(msg.command || "");
     const payload = (msg.payload || {}) as Record<string, unknown>;
     const selectedSub = (msg.subentry_id as string | null) || null;
+    if (cmd === "export_system_backup") {
+      return { bundle: { schema: "latter.backup.v1", version: "0.9.0" } };
+    }
 
     if (cmd === "mint_camera_preview_url") {
       const cam = String(payload.camera_entity || "camera.front_entry");

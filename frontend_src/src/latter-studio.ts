@@ -1,22 +1,16 @@
 /**
- * `<latter-studio>` Custom Element — Modular TypeScript + Stock `lit` Shell (`D-023`, `D-061`, `D-062`, `D-078`).
+ * `<latter-studio>` Custom Element — Modular TypeScript + Stock `lit` Shell (`D-023`, `D-061`, `D-062`, `D-078`, `D-111`).
  *
  * - Zero `window.*` property bindings; state is owned per element by `StudioStore`.
- * - `_applyRoute()` runs before `super.connectedCallback()` so `hostConnected` subscribes once.
- * - Sidebar `<a href="/latter/...">` links with `aria-current="page"` and SPA click interception.
- * - Promoted `<h1>` `#unified-page-title`, persistent polite/assertive live regions, sticky error toast,
- *   `.loading-state` skeleton during `store.deviceLoading`, and shared `renderConfirmDialog`.
+ * - Multi-Site `[ Devices | Sites | System ]` scope console & `/latter/sites/<site_id>/...` links.
+ * - Lean `EAGER_STUDIO_STYLES` initial CSS; heavy view/dialog styles adopt lazily on first open.
+ * - Unified `<latter-dialog>` owns top-layer modal `showModal()`/`close()` and focus return.
  */
 
 import { renderConfirmDialog } from "./components/controls/confirm-dialog.js";
-import {
-  getLoadedModalChunkSig,
-  renderStudioDialogs,
-  syncStudioDialogs,
-} from "./components/dialogs.js";
+import { renderStudioDialogs } from "./components/dialogs.js";
 import { DEVICE_VIEW_SLUGS, SYSTEM_VIEW_SLUGS } from "./constants.js";
 import type { StudioTranslationKey } from "./i18n/index.js";
-import { ContextProvider } from "./lib/context.js";
 import {
   html,
   LitElement,
@@ -25,8 +19,10 @@ import {
   type PropertyValues,
   type TemplateResult,
 } from "./lib/lit.js";
-import { StudioStore, studioStoreContext } from "./state/store.js";
-import { STUDIO_STYLES } from "./styles/studio-styles.js";
+import { CoreStudioStore } from "./state/core-store.js";
+import { buildSiteScopedPath } from "./state/routing.js";
+import type { StudioStore } from "./state/store.js";
+import { EAGER_STUDIO_STYLES } from "./styles/eager-styles.js";
 import type { DeviceViewId, HassRoute, HomeAssistant, SystemViewId } from "./types.js";
 import { renderActiveView } from "./views/index.js";
 
@@ -58,7 +54,7 @@ const DEVICE_NAV_ITEMS: ReadonlyArray<{
 ];
 
 export class LatterStudio extends LitElement {
-  static override styles = STUDIO_STYLES;
+  static override styles = EAGER_STUDIO_STYLES;
 
   readonly store: StudioStore;
 
@@ -70,13 +66,11 @@ export class LatterStudio extends LitElement {
   private _routeInitialized = false;
   private _lastRouteHeadingKey = "";
   private _lastLocaleSig = "";
-  private _lastModalOpenSig = "";
   private _lastToastSeq = 0;
 
   constructor() {
     super();
-    this.store = new StudioStore(this);
-    new ContextProvider(this, studioStoreContext, this.store);
+    this.store = new CoreStudioStore(this) as StudioStore;
     this.addController(this.store);
   }
 
@@ -86,7 +80,9 @@ export class LatterStudio extends LitElement {
     options?: unknown,
   ): void {
     super.requestUpdate(name, oldValue, options as never);
-    this.store?.notifySubscribers();
+    if (name === undefined && this.store?.hasSubscribers) {
+      this.store.notifySubscribers();
+    }
   }
 
   private _upgradeProperty(prop: "hass" | "narrow" | "route" | "panel"): void {
@@ -115,7 +111,6 @@ export class LatterStudio extends LitElement {
   }
 
   override disconnectedCallback(): void {
-    this._lastModalOpenSig = "";
     this._lastToastSeq = 0;
     super.disconnectedCallback();
   }
@@ -185,28 +180,8 @@ export class LatterStudio extends LitElement {
     this.store.applyRoute(this._route, options);
   }
 
-  private _computeModalOpenSig(): string {
-    const s = this.store;
-    return (
-      [
-        s.confirmModal.open,
-        s.resetModal.open,
-        s.addBleModal.open,
-        s.colorWheelModal.open,
-        s.saveGroupModal.open,
-        s.appConfigModal.open,
-        s.cameraConfigModal.open,
-        s.shortcutModal.open,
-        s.photoUploadModal.open,
-        s.photoEditModal.open,
-        s.mediaImportModal.open,
-        s.photoPickerModal.open,
-      ]
-        .map((open) => (open ? "1" : "0"))
-        .join("") +
-      "|" +
-      getLoadedModalChunkSig()
-    );
+  private _href(subpath: string): string {
+    return buildSiteScopedPath(this.store.activeSiteId, subpath);
   }
 
   private _onNavLinkClick(ev: MouseEvent, navigate: () => void): void {
@@ -244,7 +219,7 @@ export class LatterStudio extends LitElement {
     if (target.getAttribute("role") === "combobox") return;
     const tag = target.tagName.toUpperCase();
     if (tag === "TEXTAREA") {
-      void this.store.entity.flushAllPendingSettings();
+      void this.store.saves.flushAllPendingSettings();
       return;
     }
     if (tag === "INPUT") {
@@ -258,30 +233,19 @@ export class LatterStudio extends LitElement {
         type === "url" ||
         type === "email"
       ) {
-        void this.store.entity.flushAllPendingSettings();
+        void this.store.saves.flushAllPendingSettings();
       }
     }
   }
 
   protected override updated(_changedProperties: PropertyValues): void {
     const root = this.renderRoot as ShadowRoot;
-    const modalSig = this._computeModalOpenSig();
-    const modalSigChanged = modalSig !== this._lastModalOpenSig;
-    this._lastModalOpenSig = modalSig;
-    if (modalSigChanged || this.store.colorWheelModal.open) {
-      syncStudioDialogs(root, this.store, { syncOpenStates: modalSigChanged });
-    }
-
     const toastEl = root.getElementById("studio-toast") as HTMLElement | null;
     const toastSeqChanged = this.store.toastSeq !== this._lastToastSeq;
     this._lastToastSeq = this.store.toastSeq;
     if (toastEl && typeof toastEl.showPopover === "function") {
       try {
-        if (
-          (toastSeqChanged || modalSigChanged) &&
-          toastEl.matches(":popover-open") &&
-          typeof toastEl.hidePopover === "function"
-        ) {
+        if (toastSeqChanged && toastEl.matches(":popover-open") && typeof toastEl.hidePopover === "function") {
           toastEl.hidePopover();
         }
         if (!toastEl.matches(":popover-open")) {
@@ -300,7 +264,7 @@ export class LatterStudio extends LitElement {
       document.title = nextDocTitle;
     }
 
-    const routeKey = `${this.store.currentScope}|${this.store.currentViewId}|${this.store.activeSubentryId}`;
+    const routeKey = `${this.store.activeSiteId}|${this.store.currentScope}|${this.store.currentViewId}|${this.store.activeSubentryId}`;
     if (this._lastRouteHeadingKey && this._lastRouteHeadingKey !== routeKey) {
       this.store.recordPoliteAnnouncementSilent(titleText);
       const activeEl = root.activeElement as HTMLElement | null;
@@ -320,23 +284,11 @@ export class LatterStudio extends LitElement {
     }
     this._lastRouteHeadingKey = routeKey;
 
-    let politeTarget: Element | null = null;
-    let assertiveTarget: Element | null = null;
-    if (this.store.hasOpenModal) {
-      const openDialogs = root.querySelectorAll("dialog.studio-dialog[open]");
-      const topDialog =
-        openDialogs.length > 0 ? openDialogs[openDialogs.length - 1] : null;
-      if (topDialog) {
-        politeTarget = topDialog.querySelector("[data-dialog-live-polite]");
-        assertiveTarget = topDialog.querySelector("[data-dialog-live-assertive]");
+    if (!this.store.hasOpenModal) {
+      const politeEl = root.getElementById("studio-live-polite");
+      if (politeEl && politeEl.textContent !== this.store.politeAnnouncement) {
+        politeEl.textContent = this.store.politeAnnouncement;
       }
-    }
-    const politeEl = politeTarget ?? root.getElementById("studio-live-polite");
-    if (politeEl && politeEl.textContent !== this.store.politeAnnouncement) {
-      politeEl.textContent = this.store.politeAnnouncement;
-    }
-    if (assertiveTarget && assertiveTarget.textContent !== this.store.assertiveAnnouncement) {
-      assertiveTarget.textContent = this.store.assertiveAnnouncement;
     }
   }
 
@@ -354,7 +306,7 @@ export class LatterStudio extends LitElement {
     >
       <div class="nav-device-context">
         <a
-          href="/latter/devices"
+          href=${this._href("/devices")}
           aria-label=${this.store.t("nav.back_managed")}
           title=${this.store.t("nav.back_managed")}
           @click=${(ev: MouseEvent) =>
@@ -377,21 +329,18 @@ export class LatterStudio extends LitElement {
               }}
             >
               ${systemDevices.map(
-                (d) =>
-                  html`<option value=${d.subentry_id} .selected=${live(d.subentry_id === subId)}>
-                    ${d.title || d.device_slug || d.subentry_id}
-                  </option>`,
+                (d) => html`<option value=${d.subentry_id} .selected=${live(d.subentry_id === subId)}>
+                  ${d.title || d.device_slug || d.subentry_id}
+                </option>`,
               )}
             </select>`
-          : html`<div id="nav-selected-device-label" class="nav-device-title">
-              ${devTitle}
-            </div>`}
+          : html`<div id="nav-selected-device-label" class="nav-device-title">${devTitle}</div>`}
       </div>
       ${items.map((item) => {
         const active = this.store.currentViewId === item.viewId;
         const slug = DEVICE_VIEW_SLUGS[item.viewId];
         return html`<a
-          href="/latter/devices/${encodedSub}/${slug}"
+          href=${this._href(`/devices/${encodedSub}/${slug}`)}
           id=${item.id || nothing}
           data-view=${item.viewId}
           aria-current=${active ? "page" : nothing}
@@ -407,7 +356,10 @@ export class LatterStudio extends LitElement {
 
   private _renderSidebar(): TemplateResult {
     const isDeviceScope = this.store.currentScope === "device";
+    const isSitesScope = this.store.currentScope === "sites";
     const isSystemScope = this.store.currentScope === "system";
+    const sessionSites = this.store.state?.session?.sites || [];
+    const showSitesTab = sessionSites.length > 1 || isSitesScope;
     const deviceCount = (this.store.state?.system_devices || []).length;
     const discoveredLatterCount = (this.store.state?.discovered_latter_devices || []).length;
     const isDeviceListScope =
@@ -422,7 +374,7 @@ export class LatterStudio extends LitElement {
       <nav aria-label=${this.store.t("nav.scope_label")} class="scope-tabs">
         <a
           id="tab-scope-device"
-          href="/latter/devices"
+          href=${this._href("/devices")}
           aria-current=${isDeviceScope ? "page" : nothing}
           @click=${(ev: MouseEvent) =>
             this._onNavLinkClick(ev, () => this.store.openDevicesLanding())}
@@ -430,9 +382,21 @@ export class LatterStudio extends LitElement {
         >
           ${this.store.t("nav.devices")}
         </a>
+        ${showSitesTab
+          ? html`<a
+              id="tab-scope-sites"
+              href="/latter/sites"
+              aria-current=${isSitesScope ? "page" : nothing}
+              @click=${(ev: MouseEvent) =>
+                this._onNavLinkClick(ev, () => this.store.setScope("sites"))}
+              class="scope-tab ${isSitesScope ? "active" : ""}"
+            >
+              ${this.store.t("nav.sites")}
+            </a>`
+          : nothing}
         <a
           id="tab-scope-system"
-          href="/latter/system/overview"
+          href=${this._href("/system/overview")}
           aria-current=${isSystemScope ? "page" : nothing}
           @click=${(ev: MouseEvent) =>
             this._onNavLinkClick(ev, () => this.store.setScope("system"))}
@@ -442,63 +406,81 @@ export class LatterStudio extends LitElement {
         </a>
       </nav>
 
-      ${isSystemScope
+      ${isSitesScope
         ? html`<nav
-            id="nav-scope-system"
-            aria-label=${this.store.t("nav.system_pages_label")}
+            id="nav-scope-sites"
+            aria-label=${this.store.t("nav.sites_pages_label")}
             class="nav-list"
           >
-            ${SYSTEM_NAV_ITEMS.map((item) => {
-              const active = this.store.currentViewId === item.viewId;
-              const slug = SYSTEM_VIEW_SLUGS[item.viewId];
-              return html`<a
-                href="/latter/system/${slug}"
-                data-view=${item.viewId}
-                aria-current=${active ? "page" : nothing}
-                @click=${(ev: MouseEvent) =>
-                  this._onNavLinkClick(ev, () => this.store.switchView(item.viewId))}
-                class="nav-btn ${active ? "active" : ""}"
-              >
-                <span>${this.store.t(item.labelKey)}</span>
-              </a>`;
-            })}
+            <a
+              href="/latter/sites"
+              data-view="sites_overview"
+              aria-current="page"
+              @click=${(ev: MouseEvent) =>
+                this._onNavLinkClick(ev, () => this.store.setScope("sites"))}
+              class="nav-btn active"
+            >
+              <span>${this.store.t("view.sites_overview")}</span>
+              <span class="nav-badge">${String(sessionSites.length || 1)}</span>
+            </a>
           </nav>`
-        : !isDeviceListScope
-          ? this._renderDeviceNav()
-          : html`<nav
-              id="nav-scope-devices-list"
-              aria-label=${this.store.t("nav.devices_list_label")}
+        : isSystemScope
+          ? html`<nav
+              id="nav-scope-system"
+              aria-label=${this.store.t("nav.system_pages_label")}
               class="nav-list"
             >
-              <a
-                href="/latter/devices"
-                data-view="select_device_prompt"
-                aria-current=${managedActive ? "page" : nothing}
-                @click=${(ev: MouseEvent) =>
-                  this._onNavLinkClick(ev, () => this.store.openDevicesLanding())}
-                class="nav-btn ${managedActive ? "active" : ""}"
+              ${SYSTEM_NAV_ITEMS.map((item) => {
+                const active = this.store.currentViewId === item.viewId;
+                const slug = SYSTEM_VIEW_SLUGS[item.viewId];
+                return html`<a
+                  href=${this._href(`/system/${slug}`)}
+                  data-view=${item.viewId}
+                  aria-current=${active ? "page" : nothing}
+                  @click=${(ev: MouseEvent) =>
+                    this._onNavLinkClick(ev, () => this.store.switchView(item.viewId))}
+                  class="nav-btn ${active ? "active" : ""}"
+                >
+                  <span>${this.store.t(item.labelKey)}</span>
+                </a>`;
+              })}
+            </nav>`
+          : !isDeviceListScope
+            ? this._renderDeviceNav()
+            : html`<nav
+                id="nav-scope-devices-list"
+                aria-label=${this.store.t("nav.devices_list_label")}
+                class="nav-list"
               >
-                <span>${this.store.t("nav.managed")}</span>
-                <span id="nav-system-count" class="nav-badge">
-                  ${this.store.state ? String(deviceCount) : this.store.t("common.unknown")}
-                </span>
-              </a>
-              <a
-                href="/latter/devices/discovered"
-                data-view="discovered_devices"
-                aria-current=${discoveredActive ? "page" : nothing}
-                @click=${(ev: MouseEvent) =>
-                  this._onNavLinkClick(ev, () => this.store.openDiscoveredDevices())}
-                class="nav-btn ${discoveredActive ? "active" : ""}"
-              >
-                <span>${this.store.t("nav.discovered")}</span>
-                ${discoveredLatterCount > 0
-                  ? html`<span id="nav-discovered-count" class="nav-badge">
-                      ${String(discoveredLatterCount)}
-                    </span>`
-                  : nothing}
-              </a>
-            </nav>`}
+                <a
+                  href=${this._href("/devices")}
+                  data-view="select_device_prompt"
+                  aria-current=${managedActive ? "page" : nothing}
+                  @click=${(ev: MouseEvent) =>
+                    this._onNavLinkClick(ev, () => this.store.openDevicesLanding())}
+                  class="nav-btn ${managedActive ? "active" : ""}"
+                >
+                  <span>${this.store.t("nav.managed")}</span>
+                  <span id="nav-system-count" class="nav-badge">
+                    ${this.store.state ? String(deviceCount) : this.store.t("common.unknown")}
+                  </span>
+                </a>
+                <a
+                  href=${this._href("/devices/discovered")}
+                  data-view="discovered_devices"
+                  aria-current=${discoveredActive ? "page" : nothing}
+                  @click=${(ev: MouseEvent) =>
+                    this._onNavLinkClick(ev, () => this.store.openDiscoveredDevices())}
+                  class="nav-btn ${discoveredActive ? "active" : ""}"
+                >
+                  <span>${this.store.t("nav.discovered")}</span>
+                  ${discoveredLatterCount > 0
+                    ? html`<span id="nav-discovered-count" class="nav-badge">
+                        ${String(discoveredLatterCount)}
+                      </span>`
+                    : nothing}
+                </a>
+              </nav>`}
     </aside>`;
   }
 
@@ -552,10 +534,7 @@ export class LatterStudio extends LitElement {
         @click=${(ev: Event) => {
           ev.preventDefault();
           const root = this.renderRoot as ShadowRoot;
-          (
-            root.getElementById("unified-page-title") ??
-            root.getElementById("main-content")
-          )?.focus();
+          (root.getElementById("unified-page-title") ?? root.getElementById("main-content"))?.focus();
         }}
       >
         ${this.store.t("shell.skip_to_main")}
@@ -706,6 +685,8 @@ export class LatterStudio extends LitElement {
         danger: cm.danger,
         busy: cm.busy,
         errorMessage: this.store.modalError || undefined,
+        politeText: this.store.politeAnnouncement,
+        assertiveText: this.store.assertiveAnnouncement,
         confirmButtonId: "btn-confirm-modal-accept",
         onConfirm: () => void this.store.runConfirmedAction(),
         onCancel: () => this.store.closeConfirm(),

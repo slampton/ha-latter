@@ -14,7 +14,7 @@ import path from "node:path";
 import ts from "typescript";
 import { brotliDeterministic } from "./assets.mjs";
 
-const MAX_EAGER_INITIAL_BROTLI_BYTES = 128 * 1024;
+export const MAX_EAGER_INITIAL_BROTLI_BYTES = 80 * 1024;
 
 const LEAF_EXACT_MODULES = new Set([
   "src/types.ts",
@@ -1094,7 +1094,12 @@ function checkRequiresRevCoverage(frontendDir, sourceEntries, errors) {
  * byte budget and never hoists lazy-only modules (`src/mdi-catalog.ts`) into eager chunks
  * (`[STUDIO BUNDLE BUDGET]`).
  */
-function checkInitialBundleBudget(metafile, allBuiltBundles, errors) {
+export function checkInitialBundleBudget(
+  metafile,
+  allBuiltBundles,
+  errors,
+  budgetBytes = MAX_EAGER_INITIAL_BROTLI_BYTES,
+) {
   const outputs = metafile?.outputs;
   if (!outputs || typeof outputs !== "object" || !Array.isArray(allBuiltBundles)) return;
   const entryKey = Object.keys(outputs).find((k) => path.basename(k) === "latter-studio.js");
@@ -1132,11 +1137,12 @@ function checkInitialBundleBudget(metafile, allBuiltBundles, errors) {
     }
   }
 
-  if (totalBrotli > MAX_EAGER_INITIAL_BROTLI_BYTES) {
+  if (totalBrotli > budgetBytes) {
     errors.push(
-      `[STUDIO BUNDLE BUDGET] Initial eager Brotli download (${(totalBrotli / 1024).toFixed(1)} KB) exceeds ${(MAX_EAGER_INITIAL_BROTLI_BYTES / 1024).toFixed(1)} KB budget`,
+      `[STUDIO BUNDLE BUDGET] Initial eager Brotli download (${(totalBrotli / 1024).toFixed(1)} KB) exceeds ${(budgetBytes / 1024).toFixed(1)} KB budget`,
     );
   }
+  return totalBrotli;
 }
 
 export function runStaticGuardrails(

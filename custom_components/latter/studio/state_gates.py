@@ -1,4 +1,4 @@
-"""Pure-stdlib Studio resource subscriptions, RBAC session permissions, and target guards."""
+"""Pure-stdlib Studio resource subscriptions, 4-tier RBAC permissions, Privacy Shield, and target guards."""
 
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ from ..protocol_specs import (
     COMMAND_POLICIES_RAW,
     DEVICE_COMMANDS as DEVICE_COMMANDS,
     DEVICE_ENTITY_VERBS as DEVICE_ENTITY_VERBS,
-    LIFECYCLE_COMMANDS as LIFECYCLE_COMMANDS,
     SYSTEM_COMMANDS as SYSTEM_COMMANDS,
 )
 from ..setting_specs import (
@@ -40,7 +39,6 @@ _DIFF_TRACKED_TOP_KEYS: Final[tuple[str, ...]] = (
     "has_security_pin",
     "wallpaper_token",
     "device_groups",
-    "system_controls",
     "discovered_latter_devices",
     "ignored_latter_devices",
     "discovered_ble_devices",
@@ -70,7 +68,6 @@ _METADATA_ENVELOPE_KEYS: Final[frozenset[str]] = frozenset(
         "system_config_rev",
         "device_config_rev",
         "subscribed_resources",
-        "partial_sections",
     }
 )
 
@@ -313,7 +310,7 @@ class ResourceChangeGate:
 
 
 # ---------------------------------------------------------------------------
-# Studio Command Scopes, Policies, ActorContext, Authorizer & Target Checks
+# Studio Command Scopes, Policies, Orthogonal 4-Tier ActorContext & Authorizer
 # ---------------------------------------------------------------------------
 
 Scope = Literal["system", "device"]
@@ -334,31 +331,45 @@ _ROLE_RANK: Final[dict[ActorRole, int]] = {
 }
 
 QUERY_MIN_ROLES: Final[dict[str, ActorRole]] = {
-    "studio_state": "guest",
-    "studio_partial_state": "guest",
     "resource_snapshot": "guest",
-    "system": "guest",
-    "devices": "guest",
-    "device_detail": "guest",
-    "groups": "guest",
-    "presence": "guest",
-    "photos": "guest",
-    "catalog": "guest",
-    "issues": "guest",
-    "logs": "admin",
-    "backup_export": "admin",
+}
+
+_DOMAIN_CAPABILITY_MAP: Final[dict[CommandDomain, str]] = {
+    "system": "system.write",
+    "devices": "devices.write",
+    "groups": "groups.write",
+    "presence": "presence.write",
+    "photos": "photos.write",
+    "security": "security.admin",
+    "intercom": "intercom.test",
+    "backup": "backup.manage",
 }
 
 
 @dataclass(frozen=True, slots=True)
 class ActorContext:
-    """Explicit identity, RBAC role, site scope, origin, and optimistic rev for bus execution."""
+    """Orthogonal 4-tier RBAC identity, capabilities, Privacy Shield gate, and Site/Area scope."""
 
     user_id: str | None = None
     role: ActorRole = "admin"
     site_scope: str = DEFAULT_SITE_ID
     origin: ActorOrigin = "studio"
     expected_rev: int | None = None
+    capabilities: frozenset[str] | None = None
+    privacy_shield_blocked: bool | None = None
+    area_scope: frozenset[str] | None = None
+
+    @property
+    def is_privacy_shield_blocked(self) -> bool:
+        """Return True when Privacy Shield blocks camera/calendar/intercom secrets for this actor."""
+        if self.privacy_shield_blocked is not None:
+            return bool(self.privacy_shield_blocked)
+        return not (self.role == "admin" and self.origin != "mcp")
+
+    @property
+    def can_access_privacy_shielded(self) -> bool:
+        """Return True when the actor may read/invoke Privacy Shielded surfaces."""
+        return not self.is_privacy_shield_blocked
 
     @property
     def is_interactive_admin(self) -> bool:
@@ -369,6 +380,18 @@ class ActorContext:
     def can_modify_perimeter(self) -> bool:
         """Return True when the actor may modify perimeter security settings."""
         return self.role in ("admin", "msp_admin") and self.origin != "mcp"
+
+    def allows_area(self, area_id: str | None) -> bool:
+        """Return True when `self.area_scope` is unrestricted (`None`) or includes `area_id`."""
+        if self.area_scope is None:
+            return True
+        clean = str(area_id or "").strip()
+        return bool(clean and clean in self.area_scope)
+
+    @property
+    def effective_capabilities(self) -> frozenset[str]:
+        """Return effective permission tokens granted to this actor."""
+        return frozenset(compute_actor_permissions(self))
 
 
 DEFAULT_STUDIO_ACTOR: Final[ActorContext] = ActorContext()
@@ -498,8 +521,18 @@ def actor_allows_site(actor: ActorContext, site_id: str | None) -> bool:
     return norm_target == actor_site
 
 
+def _required_capability_for_policy(policy: CommandPolicy) -> str:
+    if policy.privacy_scope == "privacy_shielded":
+        return "privacy.shielded"
+    if policy.name in ("device_action", "esphome_entity_action"):
+        return "devices.operate"
+    if policy.read_only:
+        return "backup.manage" if policy.domain == "backup" else "system.read"
+    return _DOMAIN_CAPABILITY_MAP.get(policy.domain, "system.write")
+
+
 class Authorizer:
-    """Declarative RBAC, site-scope, and Privacy Shield policy gate for CommandBus and QueryBus."""
+    """Declarative RBAC, capability, Area/Site-scope, and Privacy Shield gate."""
 
     def authorize_command(
         self,
@@ -514,21 +547,31 @@ class Authorizer:
             raise TargetNotAllowed(
                 f"Role '{actor.role}' cannot execute '{policy.name}' (requires '{policy.min_role}')"
             )
+        if actor.capabilities is not None:
+            req_cap = _required_capability_for_policy(policy)
+            if req_cap not in actor.capabilities:
+                raise TargetNotAllowed(
+                    f"Actor lacks required capability '{req_cap}' for '{policy.name}'"
+                )
         if target_site_id is not None and not actor_allows_site(actor, target_site_id):
             actor_site = normalize_actor_site_scope(actor)
             norm_target = str(target_site_id or DEFAULT_SITE_ID).strip().lower() or DEFAULT_SITE_ID
             raise TargetNotAllowed(
                 f"Actor site scope '{actor_site}' cannot target site '{norm_target}'"
             )
+        if actor.area_scope is not None and isinstance(payload, Mapping):
+            raw_area = payload.get("area_id")
+            if raw_area is not None and not actor.allows_area(str(raw_area)):
+                raise TargetNotAllowed(
+                    f"Actor area scope does not permit targeting Area '{raw_area}'"
+                )
         if actor.origin == "mcp" and not policy.mcp_exposed:
             raise TargetNotAllowed(
                 f"Command '{policy.name}' is restricted to interactive admin sessions"
             )
-        if policy.privacy_scope == "privacy_shielded" and not (
-            actor.role == "admin" and actor.origin != "mcp"
-        ):
+        if policy.privacy_scope == "privacy_shielded" and not actor.can_access_privacy_shielded:
             raise TargetNotAllowed(
-                f"Studio command '{policy.name}' is restricted to interactive local admin sessions"
+                f"Studio command '{policy.name}' is protected by Site Owner Privacy Shield"
             )
         if policy.privacy_scope == "sensitive_admin" and not actor.is_interactive_admin:
             raise TargetNotAllowed(
@@ -549,6 +592,7 @@ class Authorizer:
         query_name: str,
         *,
         target_site_id: str | None = None,
+        include_logs: bool = False,
     ) -> None:
         """Raise `TargetNotAllowed` when `actor` is not authorized to read `query_name`."""
         min_role = QUERY_MIN_ROLES.get(query_name)
@@ -558,18 +602,25 @@ class Authorizer:
             raise TargetNotAllowed(
                 f"Role '{actor.role}' cannot query '{query_name}' (requires '{min_role}')"
             )
+        if actor.capabilities is not None and "system.read" not in actor.capabilities:
+            raise TargetNotAllowed("Actor lacks 'system.read' capability")
         if target_site_id is not None and not actor_allows_site(actor, target_site_id):
             actor_site = normalize_actor_site_scope(actor)
             norm_target = str(target_site_id or DEFAULT_SITE_ID).strip().lower() or DEFAULT_SITE_ID
             raise TargetNotAllowed(
                 f"Actor site scope '{actor_site}' cannot query site '{norm_target}'"
             )
+        if include_logs:
+            if _ROLE_RANK.get(actor.role, 0) < _ROLE_RANK["admin"]:
+                raise TargetNotAllowed("Role cannot query diagnostic or security logs")
+            if actor.capabilities is not None and "logs.read" not in actor.capabilities:
+                raise TargetNotAllowed("Actor lacks 'logs.read' capability")
 
 
 _PERMISSION_PROBES: Final[tuple[tuple[str, str], ...]] = (
-    ("system.read", "query:studio_state"),
-    ("logs.read", "query:logs"),
-    ("backup.manage", "query:backup_export"),
+    ("system.read", "query:resource_snapshot"),
+    ("logs.read", "query_logs:resource_snapshot"),
+    ("backup.manage", "cmd:export_system_backup"),
     ("devices.operate", "cmd:device_action"),
     ("system.write", "cmd:save_system_config"),
     ("devices.write", "cmd:save_device_config"),
@@ -594,6 +645,8 @@ def compute_actor_permissions(
         try:
             if kind == "query":
                 auth.authorize_query(actor, name)
+            elif kind == "query_logs":
+                auth.authorize_query(actor, name, include_logs=True)
             else:
                 pol = COMMAND_POLICIES.get(name)
                 if pol is None:

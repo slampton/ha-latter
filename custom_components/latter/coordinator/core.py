@@ -68,7 +68,6 @@ from ..media.playback import bind_coordinator_speaker_listener
 from ..protocol_specs import (
     MAX_GRID_COLS,
     MAX_GRID_ROWS,
-    PROTOCOL_LIMITS,
     resolve_device_pref_value,
     tile_grid_dims_for_screen,
 )
@@ -80,18 +79,15 @@ from ..repairs_keys import (
 from .ble_presence import CoordinatorPresence
 from .device_sync import (
     init_startup_speaker_and_area,
-    on_ha_device_area_updated,
-    on_ha_entity_renamed,
     reconcile_capability_entities,
     sync_ha_device_areas,
-    sync_ha_device_name,
 )
 from .domain_cache import DomainCacheStore
 from .hello_manifest import (
     SUBENTRY_VERSION_META_KEYS,
     sync_outdated_firmware_issue,
 )
-from .hello_prefs import CoordinatorPrefs
+from .hello_prefs import CoordinatorPrefs, DeviceConfigSnapshot
 from .intercom_state import IntercomSession
 from .media_state import CoordinatorMedia
 from .protocol_transport import CoordinatorTransport, esphome_runtime_entry_data
@@ -109,7 +105,6 @@ _MAC_COLON_COUNT: Final = 5
 _MIN_MEDIA_DIM: Final = 64
 _MAX_MEDIA_DIM: Final = 1920
 _MAX_SLOT_CAPACITY: Final = 20
-_DEFAULT_ALERT_DURATION_S: Final = PROTOCOL_LIMITS["notify_duration_default_s"]
 _DISPLAY_SHAPE_MAP: Final[dict[str, str]] = {
     "circle": "circle",
     "square": "square",
@@ -195,6 +190,11 @@ class LatterCoordinator:
     def live_subentry_data(self) -> Mapping[str, Any]:
         """Return the read-only live subentry data mapping."""
         return self.live_subentry().data
+
+    @property
+    def cfg(self) -> DeviceConfigSnapshot:
+        """Return the cached immutable pre-cleaned `DeviceConfigSnapshot`."""
+        return self.prefs.cfg
 
     @property
     def device_data(self) -> dict[str, Any]:
@@ -726,6 +726,11 @@ class LatterCoordinator:
         """Bump packer epoch, invalidate cached frames, and schedule a full Protocol v1 republish."""
         self.domain_cache.force_republish_all()
 
+    @callback
+    def rebind_speaker_listener(self) -> None:
+        """Rebind the active speaker + Music Assistant counterpart listener (Domain callback hook)."""
+        bind_coordinator_speaker_listener(self)
+
     async def async_flush_runtime_state(self) -> None:
         """Immediately persist runtime state to disk."""
         self.media.sync_persisted_media_position()
@@ -738,11 +743,6 @@ class LatterCoordinator:
             await self.runtime.async_flush_if_dirty(
                 build_persisted_snapshot(self)
             )
-
-    @callback
-    async def async_remove_runtime_store(self) -> None:
-        """Close and delete `.storage/latter.runtime.<subentry_id>` when this subentry is removed."""
-        await self.runtime.async_remove()
 
     # -----------------------------------------------------------------------
     # Concise Top-Level Delegation Entrypoints
@@ -761,23 +761,6 @@ class LatterCoordinator:
             bump_prefs_seq=bump_prefs_seq,
             preserve_group=preserve_group,
             mark_applied=mark_applied,
-        )
-
-    async def async_mutate_device_config(
-        self,
-        mutator: Callable[[dict[str, Any]], dict[str, Any] | None],
-        *,
-        bump_prefs_seq: bool = True,
-        preserve_group: bool = False,
-        mark_applied: bool = False,
-        apply_options: bool = False,
-    ) -> bool:
-        return await self.prefs.async_mutate_device_config(
-            mutator,
-            bump_prefs_seq=bump_prefs_seq,
-            preserve_group=preserve_group,
-            mark_applied=mark_applied,
-            apply_options=apply_options,
         )
 
     async def async_update_device_prefs(
@@ -813,63 +796,17 @@ class LatterCoordinator:
             client_seq=client_seq,
         )
 
-    async def async_handle_set_device_prefs(
-        self,
-        base_seq: int,
-        changes_raw: Mapping[str, Any] | None = None,
-        *,
-        boot_id: str = "",
-        client_seq: int = 0,
-    ) -> None:
-        await self.prefs.async_handle_set_device_prefs(
-            base_seq, changes_raw, boot_id=boot_id, client_seq=client_seq
-        )
-
-    def has_structural_changes(self) -> bool:
-        return self.prefs.has_structural_changes()
-
-    def has_option_changes(self) -> bool:
-        return self.prefs.has_option_changes()
-
     async def async_apply_options(self) -> None:
         await self.prefs.async_apply_options()
 
-    async def async_on_global_config_updated(
-        self,
-        changed_keys: set[str] | None = None,
-        *,
-        skip_shared_feed_refresh: bool = False,
-    ) -> None:
-        await self.prefs.async_on_global_config_updated(
-            changed_keys, skip_shared_feed_refresh=skip_shared_feed_refresh
-        )
-
-    @property
-    def is_online(self) -> bool:
-        return self.transport.is_online
-
-    @property
-    def radio_connected(self) -> bool:
-        return self.transport.radio_connected
-
     def is_transport_unavailable(self) -> bool:
         return self.transport.is_transport_unavailable()
-
-    def is_device_online(self) -> bool:
-        return self.transport.is_device_online()
-
-    def is_ble_sleep_expected(self) -> bool:
-        return self.presence.is_ble_sleep_expected()
 
     def is_device_away(self) -> bool:
         return self.presence.is_device_away()
 
     def get_current_area_and_distance(self) -> tuple[str, dict[str, Any]]:
         return self.presence.get_current_area_and_distance()
-
-    @callback
-    def sync_ble_tracker(self) -> None:
-        self.presence.sync_ble_tracker()
 
     @callback
     def async_set_active_area(
@@ -904,132 +841,12 @@ class LatterCoordinator:
             persist=persist,
         )
 
-    @callback
-    def async_set_active_speaker(
-        self, speaker_entity_id: str, transfer_queue: bool = True
-    ) -> None:
-        self.media.async_set_active_speaker(
-            speaker_entity_id, transfer_queue=transfer_queue
-        )
-
-    @callback
-    def rebind_speaker_listener(self) -> None:
-        self.media.rebind_speaker_listener()
-
-    async def async_execute_media_command(
-        self,
-        command: str,
-        speaker: str | None = None,
-        seek_position: float | None = None,
-        media_id: str | None = None,
-        media_type: str | None = None,
-        enqueue: str | None = None,
-        group_members: list[str] | str | None = None,
-        *,
-        radio_mode: bool = False,
-        queue_item_id: str | None = None,
-        pos_shift: int | str | None = None,
-    ) -> None:
-        await self.media.async_execute_media_command(
-            command,
-            speaker,
-            seek_position,
-            media_id,
-            media_type,
-            enqueue,
-            group_members,
-            radio_mode=radio_mode,
-            queue_item_id=queue_item_id,
-            pos_shift=pos_shift,
-        )
-
     async def async_send_device_command(
         self, command: str, *, raise_if_offline: bool = False
     ) -> bool:
         return await self.transport.async_send_device_command(
             command, raise_if_offline=raise_if_offline
         )
-
-    async def async_set_screen_light(
-        self, *, turn_on: bool, brightness_pct: int | None = None
-    ) -> None:
-        await self.prefs.async_set_screen_light(
-            turn_on=turn_on, brightness_pct=brightness_pct
-        )
-
-    async def async_set_screensaver(self, active: bool) -> None:
-        await self.prefs.async_set_screensaver(active)
-
-    async def async_dismiss_alert(self) -> None:
-        await self.intercom.async_dismiss_alert()
-
-    @callback
-    def async_dispatch_notification(
-        self,
-        title: str,
-        message: str,
-        priority: str = "normal",
-        duration: int = _DEFAULT_ALERT_DURATION_S,
-        chime: bool = True,
-        camera_entity: str | None = None,
-    ) -> None:
-        self.intercom.async_dispatch_notification(
-            title,
-            message,
-            priority=priority,
-            duration=duration,
-            chime=chime,
-            camera_entity=camera_entity,
-        )
-
-    @callback
-    def async_sync_ha_device_name(self) -> bool:
-        return sync_ha_device_name(self)
-
-    @callback
-    def async_on_ha_entity_renamed(
-        self,
-        old_entity_id: str,
-        new_entity_id: str,
-        entity_device_id: str | None = None,
-    ) -> bool:
-        return on_ha_entity_renamed(
-            self, old_entity_id, new_entity_id, entity_device_id
-        )
-
-    @callback
-    def async_sync_ha_device_areas(self) -> None:
-        sync_ha_device_areas(self)
-
-    @callback
-    def async_on_ha_device_area_updated(
-        self, updated_device_id: str, new_area_id: str
-    ) -> None:
-        on_ha_device_area_updated(self, updated_device_id, new_area_id)
-
-    @callback
-    def apply_calendar_snapshot(
-        self, records: list[dict[str, Any]], raw_rows: list[dict[str, Any]]
-    ) -> None:
-        self.domain_cache.apply_calendar_snapshot(records, raw_rows)
-
-    async def async_refresh_calendar_agenda(
-        self, days: int = 30, *, exclude_subentry_id: str | None = None
-    ) -> None:
-        await self.domain_cache.async_refresh_calendar_agenda(
-            days=days, exclude_subentry_id=exclude_subentry_id
-        )
-
-    @callback
-    def apply_weather_snapshot(
-        self,
-        weather_ent: str | None,
-        snap: tuple[list[dict[str, Any]], dict[str, Any]] | None,
-    ) -> None:
-        self.domain_cache.apply_weather_snapshot(weather_ent, snap)
-
-    async def async_refresh_weather_forecast(self) -> None:
-        await self.domain_cache.async_refresh_weather_forecast()
 
     # -----------------------------------------------------------------------
     # Startup, Listener Binding & Teardown

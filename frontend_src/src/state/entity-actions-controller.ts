@@ -1,6 +1,6 @@
 /**
  * `store.entity` Controller (`EntityController`, `D-062`, `D-064`, `D-065`):
- * - Delegates serialized System & per-Device settings persistence to `SettingsSaveController`
+ * - Shares `CoreStudioStore.saves` (`SettingsSaveController`) for serialized System & Device saves
  * - Optimistic ESPHome entity actions, unified `tokenListOps`, shortcuts, photos, & 600 s camera signing
  */
 
@@ -150,7 +150,9 @@ export class EntityController implements EntityControllerContract {
 
   constructor(store: StudioStoreContext) {
     this.store = store;
-    this.saves = new SettingsSaveController(store);
+    this.saves =
+      (store as unknown as { saves?: SettingsSaveController }).saves ??
+      new SettingsSaveController(store);
     this.tokenLists = {
       area_categories: createTokenListOps(store, TOKEN_LIST_SPECS.area_categories),
       home_categories: createTokenListOps(store, TOKEN_LIST_SPECS.home_categories),
@@ -164,18 +166,40 @@ export class EntityController implements EntityControllerContract {
     return isCatalogItemSupported(item, caps ?? this.store.state?.capabilities);
   }
 
-  // ---------- Settings Staging & Flushing Delegation ----------
-
   getEffectiveSystemPatch(): Record<string, unknown> {
     return this.saves.getEffectiveSystemPatch();
   }
-
   getEffectiveDevicePatch(subentryId: string): Record<string, unknown> {
     return this.saves.getEffectiveDevicePatch(subentryId);
   }
-
   getAllEffectiveDevicePatches(): Map<string, Record<string, unknown>> {
     return this.saves.getAllEffectiveDevicePatches();
+  }
+  discardDeviceBucket(subentryId: string): void {
+    this.saves.discardDeviceBucket(subentryId);
+  }
+  enqueueDeviceTask<T>(subentryId: string, fn: () => Promise<T>): Promise<T> {
+    return this.saves.enqueueDeviceTask(subentryId, fn);
+  }
+  stageDeviceSetting(key: string, value: unknown, controlDomId?: string, debounceMs?: number): void {
+    this.saves.stageDeviceSetting(key, value, controlDomId, debounceMs);
+  }
+  flushDeviceBucket(targetSubentryId: string, opts?: { fromModal?: boolean }): Promise<void> {
+    return this.saves.flushDeviceBucket(targetSubentryId, opts);
+  }
+  stageSystemSetting<K extends keyof SystemConfig>(
+    key: K,
+    value: SystemConfig[K],
+    controlDomId?: string,
+    debounceMs?: number,
+  ): void {
+    this.saves.stageSystemSetting(key, value, controlDomId, debounceMs);
+  }
+  flushSystemSettings(opts?: { fromModal?: boolean }): Promise<void> {
+    return this.saves.flushSystemSettings(opts);
+  }
+  flushAllPendingSettings(): Promise<void> {
+    return this.saves.flushAllPendingSettings();
   }
 
   clearPendingEntityStates(subentryId?: string): void {
@@ -191,9 +215,7 @@ export class EntityController implements EntityControllerContract {
     }
     const prefix = `${subentryId}:`;
     for (const key of Array.from(this.store.pendingEntityStates.keys())) {
-      if (key.startsWith(prefix)) {
-        this.store.pendingEntityStates.delete(key);
-      }
+      if (key.startsWith(prefix)) this.store.pendingEntityStates.delete(key);
     }
     for (const [k, queued] of this.queuedEntityActions.entries()) {
       if (k.startsWith(prefix)) {
@@ -202,56 +224,11 @@ export class EntityController implements EntityControllerContract {
       }
     }
     for (const k of Array.from(this.activeEntityKeys.keys())) {
-      if (k.startsWith(prefix)) {
-        this.activeEntityKeys.delete(k);
-      }
+      if (k.startsWith(prefix)) this.activeEntityKeys.delete(k);
     }
     for (const k of Array.from(this.entityLatestSeq.keys())) {
-      if (k.startsWith(prefix)) {
-        this.entityLatestSeq.delete(k);
-      }
+      if (k.startsWith(prefix)) this.entityLatestSeq.delete(k);
     }
-  }
-
-  discardDeviceBucket(subentryId: string): void {
-    this.saves.discardDeviceBucket(subentryId);
-  }
-
-  enqueueDeviceTask<T>(subentryId: string, fn: () => Promise<T>): Promise<T> {
-    return this.saves.enqueueDeviceTask(subentryId, fn);
-  }
-
-  stageDeviceSetting(
-    key: string,
-    value: unknown,
-    controlDomId?: string,
-    debounceMs?: number,
-  ): void {
-    this.saves.stageDeviceSetting(key, value, controlDomId, debounceMs);
-  }
-
-  flushDeviceBucket(
-    targetSubentryId: string,
-    opts?: { fromModal?: boolean },
-  ): Promise<void> {
-    return this.saves.flushDeviceBucket(targetSubentryId, opts);
-  }
-
-  stageSystemSetting<K extends keyof SystemConfig>(
-    key: K,
-    value: SystemConfig[K],
-    controlDomId?: string,
-    debounceMs?: number,
-  ): void {
-    this.saves.stageSystemSetting(key, value, controlDomId, debounceMs);
-  }
-
-  flushSystemSettings(opts?: { fromModal?: boolean }): Promise<void> {
-    return this.saves.flushSystemSettings(opts);
-  }
-
-  flushAllPendingSettings(): Promise<void> {
-    return this.saves.flushAllPendingSettings();
   }
 
   isDevicePrefManagedByGroup(prefKey: string): string | null {
@@ -262,9 +239,7 @@ export class EntityController implements EntityControllerContract {
     const grp = (this.store.state?.device_groups || []).find((g) => g.id === grpId);
     if (!grp) return null;
     const grpName = grp.name || grp.id;
-    const spec = this.getPrefSpec(cleanKey);
-    const pref = this.getPref(cleanKey);
-    const tier = spec?.group_tier ?? pref?.group_tier ?? null;
+    const tier = this.getPrefSpec(cleanKey)?.group_tier ?? this.getPref(cleanKey)?.group_tier ?? null;
     if (tier === "behavior") return grpName;
     if (tier === "display") return grp.include_display ? grpName : null;
     if (tier === "interface") return grp.include_interface ? grpName : null;
@@ -277,9 +252,7 @@ export class EntityController implements EntityControllerContract {
     const targetSubentryId = this.store.activeSubentryId;
     if (!targetSubentryId || !restartButton?.entity_id) return;
     const name =
-      this.store.pageSubtitle ||
-      this.store.state?.title ||
-      this.store.t("devices.col_device");
+      this.store.pageSubtitle || this.store.state?.title || this.store.t("devices.col_device");
     const toastMsg = this.store.t("sync.restarting_device");
     this.store.openConfirm({
       kind: "restart_device",
@@ -299,17 +272,12 @@ export class EntityController implements EntityControllerContract {
     });
   }
 
-  // ---------- Device Preferences & ESPHome Entity Actions ----------
-
   getPref(key: string): DevicePrefItem | undefined {
     const prefs = this.store.state?.device_prefs;
     if (!prefs || prefs.length === 0) return undefined;
     let index = this.devicePrefsIndex.get(prefs);
     if (!index) {
-      index = new Map<string, DevicePrefItem>();
-      for (const p of prefs) {
-        index.set(p.key, p);
-      }
+      index = new Map(prefs.map((p) => [p.key, p]));
       this.devicePrefsIndex.set(prefs, index);
     }
     return index.get(key);
@@ -327,8 +295,7 @@ export class EntityController implements EntityControllerContract {
   }
 
   getSectionItems(sectionId: EspHomeSectionId): EspHomeEntityItem[] {
-    const sec = (this.store.state?.esphome?.sections || []).find((s) => s.id === sectionId);
-    return sec?.items || [];
+    return (this.store.state?.esphome?.sections || []).find((s) => s.id === sectionId)?.items || [];
   }
 
   private currentEntityState(entityId: string): string {
@@ -377,21 +344,14 @@ export class EntityController implements EntityControllerContract {
   private scheduleOptimisticEntityExpiry(): void {
     let earliest = Infinity;
     for (const entry of this.store.pendingEntityStates.values()) {
-      if (entry.inFlightCount === 0 && entry.expires < earliest) {
-        earliest = entry.expires;
-      }
+      if (entry.inFlightCount === 0 && entry.expires < earliest) earliest = entry.expires;
     }
     if (!Number.isFinite(earliest)) {
       this.store.cancelTransientTimer("entity_optimistic_ttl");
       return;
     }
-    const delayMs = Math.max(20, earliest - Date.now());
-    const timer = setTimeout(() => {
-      this.expireStaleOptimisticEntities();
-    }, delayMs);
-    this.store.registerTransientTimer("entity_optimistic_ttl", () => {
-      clearTimeout(timer);
-    });
+    const timer = setTimeout(() => this.expireStaleOptimisticEntities(), Math.max(20, earliest - Date.now()));
+    this.store.registerTransientTimer("entity_optimistic_ttl", () => clearTimeout(timer));
   }
 
   private expireStaleOptimisticEntities(): void {
@@ -427,9 +387,7 @@ export class EntityController implements EntityControllerContract {
     const curState = this.store.state;
     if (curState && curState.subentry_id === targetSubentryId) {
       const nextState = patchEntityItemState(curState, entityId, confirmedPrev);
-      if (nextState !== curState) {
-        this.store.state = nextState;
-      }
+      if (nextState !== curState) this.store.state = nextState;
     }
     this.store.host.requestUpdate();
   }
@@ -453,16 +411,9 @@ export class EntityController implements EntityControllerContract {
         const res = await this.store.ws.runDeviceCommand(
           targetSubentryId,
           "esphome_entity_action",
-          {
-            entity_id: entityId,
-            ...body,
-          },
+          { entity_id: entityId, ...body },
         );
-        if (
-          res &&
-          this.store.host.isConnected !== false &&
-          this.entityLatestSeq.get(actionKey) === seq
-        ) {
+        if (res && this.store.host.isConnected !== false && this.entityLatestSeq.get(actionKey) === seq) {
           this.store.ingestPayload(res, false);
         }
         return true;
@@ -473,9 +424,7 @@ export class EntityController implements EntityControllerContract {
         }
         return false;
       } finally {
-        if (this.activeEntityKeys.get(actionKey) === seq) {
-          this.activeEntityKeys.delete(actionKey);
-        }
+        if (this.activeEntityKeys.get(actionKey) === seq) this.activeEntityKeys.delete(actionKey);
       }
     }
 
@@ -491,8 +440,7 @@ export class EntityController implements EntityControllerContract {
     );
 
     if (alreadyActive) {
-      const prevQueued = this.queuedEntityActions.get(actionKey);
-      const carriedResolvers = prevQueued ? prevQueued.resolvers : [];
+      const carriedResolvers = this.queuedEntityActions.get(actionKey)?.resolvers || [];
       return new Promise<boolean>((resolve) => {
         this.queuedEntityActions.set(actionKey, {
           body: { ...body },
@@ -506,18 +454,11 @@ export class EntityController implements EntityControllerContract {
 
     this.activeEntityKeys.set(actionKey, seq);
     return new Promise<boolean>((resolve) => {
-      const firstAction: QueuedEntityAction = {
-        body: { ...body },
-        optimisticState,
-        errorPrefix,
-        seq,
-        resolvers: [resolve],
-      };
       void this.drainEntityActionQueue(
         actionKey,
         targetSubentryId,
         entityId,
-        firstAction,
+        { body: { ...body }, optimisticState, errorPrefix, seq, resolvers: [resolve] },
         confirmedPrev,
         seq,
       );
@@ -537,17 +478,12 @@ export class EntityController implements EntityControllerContract {
     try {
       while (true) {
         const liveBefore = this.store.pendingEntityStates.get(actionKey);
-        if (liveBefore) {
-          liveBefore.inFlightCount = this.queuedEntityActions.has(actionKey) ? 2 : 1;
-        }
+        if (liveBefore) liveBefore.inFlightCount = this.queuedEntityActions.has(actionKey) ? 2 : 1;
         try {
           const res = await this.store.ws.runDeviceCommand(
             targetSubentryId,
             "esphome_entity_action",
-            {
-              entity_id: entityId,
-              ...current.body,
-            },
+            { entity_id: entityId, ...current.body },
           );
           if (this.activeEntityKeys.get(actionKey) !== drainToken) {
             for (const r of current.resolvers) r(false);
@@ -555,15 +491,11 @@ export class EntityController implements EntityControllerContract {
           }
           lastConfirmedValue = current.optimisticState;
           const curPendingAfter = this.store.pendingEntityStates.get(actionKey);
-          if (curPendingAfter) {
-            curPendingAfter.previousValue = lastConfirmedValue;
-          }
+          if (curPendingAfter) curPendingAfter.previousValue = lastConfirmedValue;
           const nextQueued = this.queuedEntityActions.get(actionKey);
           if (nextQueued) {
             this.queuedEntityActions.delete(actionKey);
-            if (res && this.store.host.isConnected !== false) {
-              this.store.ingestPayload(res, false);
-            }
+            if (res && this.store.host.isConnected !== false) this.store.ingestPayload(res, false);
             for (const r of current.resolvers) r(true);
             current = nextQueued;
             continue;
@@ -572,22 +504,18 @@ export class EntityController implements EntityControllerContract {
             curPendingAfter.inFlightCount = 0;
             curPendingAfter.expires = Date.now() + ENTITY_OPTIMISTIC_TTL_MS;
           }
-          if (
-            res &&
-            this.store.host.isConnected !== false &&
-            this.entityLatestSeq.get(actionKey) === current.seq
-          ) {
+          if (res && this.store.host.isConnected !== false && this.entityLatestSeq.get(actionKey) === current.seq) {
             this.store.ingestPayload(res, false);
           }
           this.scheduleOptimisticEntityExpiry();
           for (const r of current.resolvers) r(true);
           break;
         } catch (err) {
-          if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) {
-            for (const r of current.resolvers) r(false);
-            break;
-          }
-          if (this.activeEntityKeys.get(actionKey) !== drainToken) {
+          if (
+            isStudioRevMismatchError(err) ||
+            this.store.studioRevMismatch ||
+            this.activeEntityKeys.get(actionKey) !== drainToken
+          ) {
             for (const r of current.resolvers) r(false);
             break;
           }
@@ -629,43 +557,32 @@ export class EntityController implements EntityControllerContract {
       entityId,
       optimisticState,
       { action },
-      "Device action failed",
+      this.store.t("dev_actions.action_failed"),
     );
     if (ok) {
-      if (toastMessage) {
-        this.store.showToast(toastMessage);
-      } else if (optimisticState !== undefined) {
-        this.store.showSavedToast();
-      }
+      if (toastMessage) this.store.showToast(toastMessage);
+      else if (optimisticState !== undefined) this.store.showSavedToast();
     }
     return ok;
   }
 
   async espSelect(entityId: string, option: string): Promise<void> {
-    if (await this.executeEntityAction(entityId, option, { option }, "Could not update option")) {
+    if (await this.executeEntityAction(entityId, option, { option }, this.store.t("dev_actions.action_failed"))) {
       this.store.showSavedToast();
     }
   }
 
   async espNumber(entityId: string, level: number): Promise<void> {
     if (!Number.isFinite(level)) return;
-    if (
-      await this.executeEntityAction(
-        entityId,
-        String(level),
-        { level },
-        "Could not update level",
-      )
-    ) {
+    if (await this.executeEntityAction(entityId, String(level), { level }, this.store.t("dev_actions.action_failed"))) {
       this.store.showSavedToast();
     }
   }
 
   isDeviceActionPending(action: string): boolean {
-    const targetSubentryId = this.store.activeSubentryId;
-    const cleanAction = String(action || "").trim().toLowerCase();
-    if (!targetSubentryId || !cleanAction) return false;
-    return this.pendingDeviceActions.has(`${targetSubentryId}:${cleanAction}`);
+    const subId = this.store.activeSubentryId;
+    const clean = String(action || "").trim().toLowerCase();
+    return Boolean(subId && clean && this.pendingDeviceActions.has(`${subId}:${clean}`));
   }
 
   async runDeviceAction(action: string, toastMessage?: string): Promise<boolean> {
@@ -690,9 +607,7 @@ export class EntityController implements EntityControllerContract {
       if (res && this.store.activeSubentryId === targetSubentryId) {
         this.store.ingestPayload(res, false);
       }
-      if (toastMessage) {
-        this.store.showToast(toastMessage);
-      }
+      if (toastMessage) this.store.showToast(toastMessage);
       return true;
     } catch (err) {
       if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return false;
@@ -706,25 +621,9 @@ export class EntityController implements EntityControllerContract {
 
   async triggerHeaderFirmwareUpdate(): Promise<void> {
     const updEntity = this.store.state?.live?.fw_update_entity || "";
-    if (!updEntity) return;
-    if (await this.espAction(updEntity, "install")) {
+    if (updEntity && (await this.espAction(updEntity, "install"))) {
       this.store.showToast(this.store.t("dev_actions.firmware_update_started"));
     }
-  }
-
-  // ---------- Token Lists ----------
-
-  getEnabledAreaCategories(): string[] {
-    return this.tokenLists.area_categories.getEnabled();
-  }
-  toggleAreaCategoryToken(token: string, forceEnabled?: boolean): void {
-    this.tokenLists.area_categories.toggle(token, forceEnabled);
-  }
-  moveAreaCategoryToken(token: string, delta: -1 | 1): void {
-    this.tokenLists.area_categories.move(token, delta);
-  }
-  reorderAreaCategories(fromIndex: number, toIndex: number): void {
-    this.tokenLists.area_categories.reorder(fromIndex, toIndex);
   }
 
   private stageAreaPinnedEntitiesMap(areaId: string, nextList: string[]): void {
@@ -733,19 +632,13 @@ export class EntityController implements EntityControllerContract {
     const cur = this.store.state?.system_config?.area_pinned_entities || {};
     const next: Record<string, string[]> = {};
     for (const [k, v] of Object.entries(cur)) {
-      if (Array.isArray(v) && v.length > 0) {
-        next[k] = [...v];
-      }
+      if (Array.isArray(v) && v.length > 0) next[k] = [...v];
     }
-    const deduped = Array.from(new Set(nextList.map((e) => String(e || "").trim()).filter(Boolean))).slice(
-      0,
-      STUDIO_LIMITS.area_pinned_entities_max,
-    );
-    if (deduped.length > 0) {
-      next[cleanArea] = deduped;
-    } else {
-      delete next[cleanArea];
-    }
+    const deduped = Array.from(
+      new Set(nextList.map((e) => String(e || "").trim()).filter(Boolean)),
+    ).slice(0, STUDIO_LIMITS.area_pinned_entities_max);
+    if (deduped.length > 0) next[cleanArea] = deduped;
+    else delete next[cleanArea];
     this.stageSystemSetting("area_pinned_entities", next);
   }
 
@@ -761,8 +654,7 @@ export class EntityController implements EntityControllerContract {
   removeAreaPinnedEntity(areaId: string, idx: number): void {
     const cur = this.store.state?.system_config?.area_pinned_entities?.[areaId] || [];
     if (idx < 0 || idx >= cur.length) return;
-    const next = cur.filter((_, i) => i !== idx);
-    this.stageAreaPinnedEntitiesMap(areaId, next);
+    this.stageAreaPinnedEntitiesMap(areaId, cur.filter((_, i) => i !== idx));
   }
 
   reorderAreaPinnedEntities(areaId: string, fromIdx: number, toIdx: number): void {
@@ -777,100 +669,44 @@ export class EntityController implements EntityControllerContract {
     this.stageAreaPinnedEntitiesMap(areaId, next);
   }
 
-  getEnabledHomeCategories(): string[] {
-    return this.tokenLists.home_categories.getEnabled();
-  }
-  toggleHomeCategoryToken(token: string, forceEnabled?: boolean): void {
-    this.tokenLists.home_categories.toggle(token, forceEnabled);
-  }
-  moveHomeCategoryToken(token: string, delta: -1 | 1): void {
-    this.tokenLists.home_categories.move(token, delta);
-  }
-  reorderHomeCategories(fromIndex: number, toIndex: number): void {
-    this.tokenLists.home_categories.reorder(fromIndex, toIndex);
-  }
+  getEnabledAreaCategories(): string[] { return this.tokenLists.area_categories.getEnabled(); }
+  toggleAreaCategoryToken(t: string, f?: boolean): void { this.tokenLists.area_categories.toggle(t, f); }
+  moveAreaCategoryToken(t: string, d: -1 | 1): void { this.tokenLists.area_categories.move(t, d); }
+  reorderAreaCategories(from: number, to: number): void { this.tokenLists.area_categories.reorder(from, to); }
 
-  getEnabledToolsItems(): string[] {
-    return this.tokenLists.tools_items.getEnabled();
-  }
-  toggleToolItemToken(token: string, forceEnabled?: boolean): void {
-    this.tokenLists.tools_items.toggle(token, forceEnabled);
-  }
-  moveToolItemToken(token: string, delta: -1 | 1): void {
-    this.tokenLists.tools_items.move(token, delta);
-  }
-  reorderToolsItems(fromIndex: number, toIndex: number): void {
-    this.tokenLists.tools_items.reorder(fromIndex, toIndex);
-  }
+  getEnabledHomeCategories(): string[] { return this.tokenLists.home_categories.getEnabled(); }
+  toggleHomeCategoryToken(t: string, f?: boolean): void { this.tokenLists.home_categories.toggle(t, f); }
+  moveHomeCategoryToken(t: string, d: -1 | 1): void { this.tokenLists.home_categories.move(t, d); }
+  reorderHomeCategories(from: number, to: number): void { this.tokenLists.home_categories.reorder(from, to); }
 
-  getEnabledGamesItems(): string[] {
-    return this.tokenLists.games_items.getEnabled();
-  }
-  toggleGameItemToken(token: string, forceEnabled?: boolean): void {
-    this.tokenLists.games_items.toggle(token, forceEnabled);
-  }
-  moveGameItemToken(token: string, delta: -1 | 1): void {
-    this.tokenLists.games_items.move(token, delta);
-  }
-  reorderGamesItems(fromIndex: number, toIndex: number): void {
-    this.tokenLists.games_items.reorder(fromIndex, toIndex);
-  }
+  getEnabledToolsItems(): string[] { return this.tokenLists.tools_items.getEnabled(); }
+  toggleToolItemToken(t: string, f?: boolean): void { this.tokenLists.tools_items.toggle(t, f); }
+  moveToolItemToken(t: string, d: -1 | 1): void { this.tokenLists.tools_items.move(t, d); }
+  reorderToolsItems(from: number, to: number): void { this.tokenLists.tools_items.reorder(from, to); }
 
-  getEnabledActivitySources(): string[] {
-    return this.tokenLists.activity_sources.getEnabled();
-  }
-  toggleActivitySource(sourceId: string, forceEnabled?: boolean): void {
-    this.tokenLists.activity_sources.toggle(sourceId, forceEnabled);
-  }
-  reorderActivitySources(fromIndex: number, toIndex: number): void {
-    this.tokenLists.activity_sources.reorder(fromIndex, toIndex);
-  }
+  getEnabledGamesItems(): string[] { return this.tokenLists.games_items.getEnabled(); }
+  toggleGameItemToken(t: string, f?: boolean): void { this.tokenLists.games_items.toggle(t, f); }
+  moveGameItemToken(t: string, d: -1 | 1): void { this.tokenLists.games_items.move(t, d); }
+  reorderGamesItems(from: number, to: number): void { this.tokenLists.games_items.reorder(from, to); }
 
-  // ---------- Per-Device Broadcast Speakers & Cameras ----------
+  getEnabledActivitySources(): string[] { return this.tokenLists.activity_sources.getEnabled(); }
+  toggleActivitySource(t: string, f?: boolean): void { this.tokenLists.activity_sources.toggle(t, f); }
+  reorderActivitySources(from: number, to: number): void { this.tokenLists.activity_sources.reorder(from, to); }
 
-  getSystemBroadcastSpeakers(): string[] {
-    return getSystemBroadcastSpeakersOp(this.store);
-  }
-  getBroadcastSpeakers(): string[] {
-    return getBroadcastSpeakersOp(this.store);
-  }
-  toggleBroadcastSpeaker(entityId: string, forceEnabled?: boolean): void {
-    toggleBroadcastSpeakerOp(this.store, entityId, forceEnabled);
-  }
-  reorderBroadcastSpeakers(fromIndex: number, toIndex: number): void {
-    reorderBroadcastSpeakersOp(this.store, fromIndex, toIndex);
-  }
+  getSystemBroadcastSpeakers(): string[] { return getSystemBroadcastSpeakersOp(this.store); }
+  getBroadcastSpeakers(): string[] { return getBroadcastSpeakersOp(this.store); }
+  toggleBroadcastSpeaker(id: string, f?: boolean): void { toggleBroadcastSpeakerOp(this.store, id, f); }
+  reorderBroadcastSpeakers(from: number, to: number): void { reorderBroadcastSpeakersOp(this.store, from, to); }
 
-  getSystemCameraEntities(): string[] {
-    return getSystemCameraEntitiesOp(this.store);
-  }
-  getVisibleCameras(): string[] {
-    return getVisibleCamerasOp(this.store);
-  }
-  toggleVisibleCamera(entityId: string, forceEnabled?: boolean): void {
-    toggleVisibleCameraOp(this.store, entityId, forceEnabled);
-  }
-  reorderVisibleCameras(fromIndex: number, toIndex: number): void {
-    reorderVisibleCamerasOp(this.store, fromIndex, toIndex);
-  }
-
-  getCarouselCameras(): string[] {
-    return getCarouselCamerasOp(this.store);
-  }
-  toggleCarouselCamera(entityId: string, forceEnabled?: boolean): void {
-    toggleCarouselCameraOp(this.store, entityId, forceEnabled);
-  }
-  reorderCarouselCameras(fromIndex: number, toIndex: number): void {
-    reorderCarouselCamerasOp(this.store, fromIndex, toIndex);
-  }
-  getPinnedCamera(): string {
-    return getPinnedCameraOp(this.store);
-  }
-  setPinnedCamera(entityId: string): void {
-    setPinnedCameraOp(this.store, entityId);
-  }
-
-  // ---------- Shortcuts & App Config Modal ----------
+  getSystemCameraEntities(): string[] { return getSystemCameraEntitiesOp(this.store); }
+  getVisibleCameras(): string[] { return getVisibleCamerasOp(this.store); }
+  toggleVisibleCamera(id: string, f?: boolean): void { toggleVisibleCameraOp(this.store, id, f); }
+  reorderVisibleCameras(from: number, to: number): void { reorderVisibleCamerasOp(this.store, from, to); }
+  getCarouselCameras(): string[] { return getCarouselCamerasOp(this.store); }
+  toggleCarouselCamera(id: string, f?: boolean): void { toggleCarouselCameraOp(this.store, id, f); }
+  reorderCarouselCameras(from: number, to: number): void { reorderCarouselCamerasOp(this.store, from, to); }
+  getPinnedCamera(): string { return getPinnedCameraOp(this.store); }
+  setPinnedCamera(id: string): void { setPinnedCameraOp(this.store, id); }
 
   getDockItems(): ShortcutItem[] {
     const raw = this.store.state?.config?.dock_items;
@@ -878,36 +714,28 @@ export class EntityController implements EntityControllerContract {
       ? defaultDockShortcutItems()
       : normalizeShortcutArray(raw, true);
   }
-
   getPinnedItems(): ShortcutItem[] {
     const raw = this.store.state?.config?.pinned_items;
     return raw === undefined || raw === null ? [] : normalizeShortcutArray(raw, false);
   }
-
   getPinnedPageTitles(): Record<string, string> {
     return normalizePinnedPageTitles(this.store.state?.config?.pinned_page_titles);
   }
-
   savePinnedPageTitles(nextTitles: Record<string, string>): void {
     savePinnedPageTitlesOp(this.store, nextTitles);
   }
-
   savePinnedGridState(nextItems: ShortcutItem[], nextTitles?: Record<string, string>): void {
     savePinnedGridStateOp(this.store, nextItems, nextTitles);
   }
-
   deletePinnedPage(pageIdx: number): void {
     deletePinnedPageOp(this.store, pageIdx);
   }
-
   duplicatePinnedTile(tileIdx: number): void {
     duplicatePinnedTileOp(this.store, tileIdx);
   }
-
   reorderPinnedPage(fromPage: number, toPage: number): void {
     reorderPinnedPageOp(this.store, fromPage, toPage);
   }
-
   movePinnedTileToPage(tileIdx: number, targetPage: number): number | null {
     return movePinnedTileToPageOp(this.store, tileIdx, targetPage);
   }
@@ -915,31 +743,23 @@ export class EntityController implements EntityControllerContract {
   async copyPinnedFromDevice(sourceSubentryId: string): Promise<boolean> {
     const targetSubentryId = this.store.activeSubentryId;
     const cleanSource = String(sourceSubentryId || "").trim();
-    if (!targetSubentryId || !cleanSource || cleanSource === targetSubentryId) {
-      return false;
-    }
+    if (!targetSubentryId || !cleanSource || cleanSource === targetSubentryId) return false;
     const sourceTitle =
       this.store.state?.system_devices?.find((d) => d.subentry_id === cleanSource)?.title ||
       cleanSource;
     await this.flushDeviceBucket(targetSubentryId);
     const expectedRev = this.store.getKnownDeviceConfigRev(targetSubentryId);
     try {
-      const res = await this.store.ws.runDeviceCommand(
-        targetSubentryId,
-        "copy_pinned_from_device",
-        {
-          source_subentry_id: cleanSource,
-          ...(expectedRev > 0 ? { expected_config_rev: expectedRev } : {}),
-        },
-      );
+      const res = await this.store.ws.runDeviceCommand(targetSubentryId, "copy_pinned_from_device", {
+        source_subentry_id: cleanSource,
+        ...(expectedRev > 0 ? { expected_config_rev: expectedRev } : {}),
+      });
       if (this.store.host.isConnected === false) return true;
       if (this.store.activeSubentryId === targetSubentryId) {
         this.store.pinnedActivePage = 0;
         this.store.pinnedExtraPages = 0;
         this.store.pinnedSelectedIndex = null;
-        if (res) {
-          this.store.ingestPayload(res, false);
-        }
+        if (res) this.store.ingestPayload(res, false);
       }
       const msg = this.store.t("dialogs.pinned_copied_status", { device: sourceTitle });
       this.store.announcePolite(msg);
@@ -967,13 +787,7 @@ export class EntityController implements EntityControllerContract {
     toIndex: number,
   ): void {
     const current = listKey === "dock_items" ? this.getDockItems() : this.getPinnedItems();
-    if (
-      fromIndex < 0 ||
-      toIndex < 0 ||
-      fromIndex >= current.length ||
-      toIndex >= current.length ||
-      fromIndex === toIndex
-    ) {
+    if (fromIndex < 0 || toIndex < 0 || fromIndex >= current.length || toIndex >= current.length || fromIndex === toIndex) {
       return;
     }
     const next = current.map((it) => ({ ...it }));
@@ -986,8 +800,10 @@ export class EntityController implements EntityControllerContract {
   removeShortcutItem(listKey: "dock_items" | "pinned_items", idx: number): void {
     const current = listKey === "dock_items" ? this.getDockItems() : this.getPinnedItems();
     if (idx < 0 || idx >= current.length) return;
-    const next = current.filter((_, i) => i !== idx).map((it) => ({ ...it }));
-    this.stageDeviceSetting(listKey, next);
+    this.stageDeviceSetting(
+      listKey,
+      current.filter((_, i) => i !== idx).map((it) => ({ ...it })),
+    );
   }
 
   resetDockItemsToDefault(): void {
@@ -1006,8 +822,7 @@ export class EntityController implements EntityControllerContract {
       danger: true,
       blastRadiusCount: 1,
       onConfirm: () => {
-        if (this.store.activeSubentryId !== targetSubentryId) return;
-        this.resetDockItemsToDefault();
+        if (this.store.activeSubentryId === targetSubentryId) this.resetDockItemsToDefault();
       },
     });
   }
@@ -1017,18 +832,15 @@ export class EntityController implements EntityControllerContract {
     if (!NATIVE_DOCK_APP_TOKENS.includes(target)) return;
     const current = this.getDockItems().map((it) => ({ ...it }));
     if (!enabled) {
-      const next = current.filter((it) => !(it.kind === "route" && it.target === target));
-      this.stageDeviceSetting("dock_items", next);
-      return;
-    }
-    if (current.some((it) => it.kind === "route" && it.target === target)) {
-      return;
-    }
-    if (current.length >= MAX_DOCK_ITEMS) {
-      this.store.showToast(
-        this.store.t("dev_interface.dock_max_shortcuts", { max: MAX_DOCK_ITEMS }),
-        true,
+      this.stageDeviceSetting(
+        "dock_items",
+        current.filter((it) => !(it.kind === "route" && it.target === target)),
       );
+      return;
+    }
+    if (current.some((it) => it.kind === "route" && it.target === target)) return;
+    if (current.length >= MAX_DOCK_ITEMS) {
+      this.store.showToast(this.store.t("dev_interface.dock_max_shortcuts", { max: MAX_DOCK_ITEMS }), true);
       return;
     }
     current.push({
@@ -1086,24 +898,16 @@ export class EntityController implements EntityControllerContract {
     const reopenPinned = this.store.returnToPinnedModal;
     this.store.returnToPinnedModal = false;
     this.store.shortcutModal = { ...this.store.shortcutModal, open: false };
-    if (reopenPinned) {
-      this.store.appConfigModal = { open: true, app: "pinned" };
-    }
+    if (reopenPinned) this.store.appConfigModal = { open: true, app: "pinned" };
     this.store.host.requestUpdate();
   }
 
-  saveShortcutModal(): void {
-    saveShortcutModalOp(this.store);
-  }
-
-  // ---------- Colors, Photo Library, Media Import & Device Photo Pools ----------
+  saveShortcutModal(): void { saveShortcutModalOp(this.store); }
 
   applyDeviceCustomColor(hex: string, switchAccentColor = true): void {
     if (!isValidHexColor(hex)) return;
     this.stageDeviceSetting("theme_color_hex", hex.toUpperCase());
-    if (switchAccentColor) {
-      this.stageDeviceSetting("accent_color", "custom");
-    }
+    if (switchAccentColor) this.stageDeviceSetting("accent_color", "custom");
   }
 
   deleteCustomColor(hex: string): void {
@@ -1114,82 +918,36 @@ export class EntityController implements EntityControllerContract {
     this.stageSystemSetting("custom_colors", next);
   }
 
-  openPhotoUploadModal(options?: {
+  openPhotoUploadModal(opts?: {
     defaultCollectionId?: string;
     onComplete?: (uploadedIds: string[]) => void;
-  }): void {
-    openPhotoUploadModalOp(this.store, options);
-  }
-  closePhotoUploadModal(): void {
-    closePhotoUploadModalOp(this.store);
-  }
-  stageUploadFiles(fileList: FileList | readonly File[]): void {
-    stageUploadFilesOp(this.store, fileList);
-  }
-  removeStagedUpload(index: number): void {
-    removeStagedUploadOp(this.store, index);
-  }
-  async uploadAllStagedPhotos(): Promise<void> {
-    await uploadAllStagedPhotosOp(this.store);
-  }
-  openPhotoEditModal(photo: PhotoItem): void {
-    openPhotoEditModalOp(this.store, photo);
-  }
-  closePhotoEditModal(): void {
-    closePhotoEditModalOp(this.store);
-  }
-  async savePhotoEditModal(): Promise<void> {
-    await savePhotoEditModalOp(this.store);
-  }
-  async createPhotoCollection(name: string): Promise<string | null> {
-    return createPhotoCollectionOp(this.store, name);
-  }
-  async createUploadCollection(): Promise<string | null> {
-    return createUploadCollectionOp(this.store);
-  }
-  async renamePhotoCollection(collectionId: string, name: string): Promise<void> {
-    await renamePhotoCollectionOp(this.store, collectionId, name);
-  }
-  requestDeletePhotoCollection(collectionId: string, name: string): void {
-    requestDeletePhotoCollectionOp(this.store, collectionId, name);
-  }
-  async deletePhoto(photoId: string): Promise<void> {
-    await deletePhotoOp(this.store, photoId);
-  }
-  requestDeletePhoto(photoId: string, name?: string): void {
-    requestDeletePhotoOp(this.store, photoId, name);
-  }
-  async bulkUpdatePhotos(options: {
+  }): void { openPhotoUploadModalOp(this.store, opts); }
+  closePhotoUploadModal(): void { closePhotoUploadModalOp(this.store); }
+  stageUploadFiles(fileList: FileList | readonly File[]): void { stageUploadFilesOp(this.store, fileList); }
+  removeStagedUpload(index: number): void { removeStagedUploadOp(this.store, index); }
+  async uploadAllStagedPhotos(): Promise<void> { await uploadAllStagedPhotosOp(this.store); }
+  openPhotoEditModal(photo: PhotoItem): void { openPhotoEditModalOp(this.store, photo); }
+  closePhotoEditModal(): void { closePhotoEditModalOp(this.store); }
+  async savePhotoEditModal(): Promise<void> { await savePhotoEditModalOp(this.store); }
+  async createPhotoCollection(name: string): Promise<string | null> { return createPhotoCollectionOp(this.store, name); }
+  async createUploadCollection(): Promise<string | null> { return createUploadCollectionOp(this.store); }
+  async renamePhotoCollection(id: string, name: string): Promise<void> { await renamePhotoCollectionOp(this.store, id, name); }
+  requestDeletePhotoCollection(id: string, name: string): void { requestDeletePhotoCollectionOp(this.store, id, name); }
+  async deletePhoto(photoId: string): Promise<void> { await deletePhotoOp(this.store, photoId); }
+  requestDeletePhoto(photoId: string, name?: string): void { requestDeletePhotoOp(this.store, photoId, name); }
+  async bulkUpdatePhotos(opts: {
     addCollection?: string;
     removeCollection?: string;
     deletePhotos?: boolean;
-  }): Promise<void> {
-    await bulkUpdatePhotosOp(this.store, options);
-  }
-  requestBulkDeletePhotos(): void {
-    requestBulkDeletePhotosOp(this.store);
-  }
-  openMediaImportModal(): void {
-    openMediaImportModalOp(this.store);
-  }
-  closeMediaImportModal(): void {
-    closeMediaImportModalOp(this.store);
-  }
-  async browseMediaFolder(root?: string, subpath?: string): Promise<void> {
-    await browseMediaFolderOp(this.store, root, subpath);
-  }
-  async importSelectedMedia(): Promise<void> {
-    await importSelectedMediaOp(this.store);
-  }
-  async loadPhotosPage(force = false): Promise<void> {
-    await loadPhotosPageOp(this.store, force);
-  }
-  async loadPhotoPickerPage(force = false): Promise<void> {
-    await loadPhotoPickerPageOp(this.store, force);
-  }
-  async resolvePhotoMetaByIds(ids: readonly string[]): Promise<void> {
-    await resolvePhotoMetaByIdsOp(this.store, ids);
-  }
+  }): Promise<void> { await bulkUpdatePhotosOp(this.store, opts); }
+  requestBulkDeletePhotos(): void { requestBulkDeletePhotosOp(this.store); }
+  openMediaImportModal(): void { openMediaImportModalOp(this.store); }
+  closeMediaImportModal(): void { closeMediaImportModalOp(this.store); }
+  async browseMediaFolder(root?: string, subpath?: string): Promise<void> { await browseMediaFolderOp(this.store, root, subpath); }
+  async importSelectedMedia(): Promise<void> { await importSelectedMediaOp(this.store); }
+  async loadPhotosPage(force = false): Promise<void> { await loadPhotosPageOp(this.store, force); }
+  async loadPhotoPickerPage(force = false): Promise<void> { await loadPhotoPickerPageOp(this.store, force); }
+  async resolvePhotoMetaByIds(ids: readonly string[]): Promise<void> { await resolvePhotoMetaByIdsOp(this.store, ids); }
   openPhotoPickerModal(
     target: PhotoPoolTarget,
     options?: {
@@ -1200,15 +958,9 @@ export class EntityController implements EntityControllerContract {
       singleOnly?: boolean;
       batchKey?: string;
     },
-  ): void {
-    openPhotoPickerModalOp(this.store, target, options);
-  }
-  closePhotoPickerModal(): void {
-    closePhotoPickerModalOp(this.store);
-  }
-  async applyPhotoPickerModal(): Promise<void> {
-    await applyPhotoPickerModalOp(this.store);
-  }
+  ): void { openPhotoPickerModalOp(this.store, target, options); }
+  closePhotoPickerModal(): void { closePhotoPickerModalOp(this.store); }
+  async applyPhotoPickerModal(): Promise<void> { await applyPhotoPickerModalOp(this.store); }
   async setDevicePhotoPool(
     options: {
       target: PhotoPoolTarget;
@@ -1220,83 +972,49 @@ export class EntityController implements EntityControllerContract {
       shuffle?: boolean;
     },
     toastMessage?: string,
-  ): Promise<boolean> {
-    return setDevicePhotoPoolOp(this.store, options, toastMessage);
-  }
+  ): Promise<boolean> { return setDevicePhotoPoolOp(this.store, options, toastMessage); }
 
   async setWallpaperRotation(minutes: number): Promise<void> {
     const cfg = this.store.state?.config || {};
-    const cleanMins = Math.max(0, Math.round(Number(minutes) || 0));
-    const mode = String(cfg.wallpaper_mode || "off") as PhotoPoolMode;
     await setDevicePhotoPoolOp(this.store, {
       target: "wallpaper",
-      mode,
+      mode: String(cfg.wallpaper_mode || "off") as PhotoPoolMode,
       sourceId: String(cfg.wallpaper_source || ""),
       collectionId: String(cfg.wallpaper_collection || ""),
       photoIds: Array.isArray(cfg.wallpaper_favorites) ? cfg.wallpaper_favorites : [],
-      cycleMinutes: cleanMins,
+      cycleMinutes: Math.max(0, Math.round(Number(minutes) || 0)),
     });
   }
 
   async setScreensaverRotation(minutes: number, shuffle?: boolean): Promise<void> {
     const cfg = this.store.state?.config || {};
-    const cleanMins = Math.max(0, Math.round(Number(minutes) || 0));
-    const mode = String(cfg.screensaver_photo_mode || "off") as PhotoPoolMode;
     await setDevicePhotoPoolOp(this.store, {
       target: "screensaver",
-      mode,
+      mode: String(cfg.screensaver_photo_mode || "off") as PhotoPoolMode,
       sourceId: String(cfg.screensaver_photo_source || ""),
       collectionId: String(cfg.screensaver_photo_collection || ""),
       photoIds: Array.isArray(cfg.screensaver_photo_ids) ? cfg.screensaver_photo_ids : [],
-      cycleMinutes: cleanMins,
+      cycleMinutes: Math.max(0, Math.round(Number(minutes) || 0)),
       shuffle: shuffle !== undefined ? shuffle : Boolean(cfg.screensaver_shuffle),
     });
   }
 
-  // ---------- System String Lists, Volume Overrides, Remote Groups & Camera Preview ----------
+  updateStringListRow(k: StringListKey, i: number, v: string): void { updateStringListRowOp(this.store, k, i, v); }
+  addStringListRow(k: StringListKey, d = "", max?: number): void { addStringListRowOp(this.store, k, d, max); }
+  removeStringListRow(k: StringListKey, i: number): void { removeStringListRowOp(this.store, k, i); }
+  moveStringListRow(k: StringListKey, i: number, dir: -1 | 1): void { reorderStringListRowsOp(this.store, k, i, i + dir); }
+  reorderStringListRows(k: StringListKey, from: number, to: number): void { reorderStringListRowsOp(this.store, k, from, to); }
 
-  updateStringListRow(key: StringListKey, index: number, value: string): void {
-    updateStringListRowOp(this.store, key, index, value);
-  }
-  addStringListRow(key: StringListKey, defaultEntity = "", maxLen?: number): void {
-    addStringListRowOp(this.store, key, defaultEntity, maxLen);
-  }
-  removeStringListRow(key: StringListKey, index: number): void {
-    removeStringListRowOp(this.store, key, index);
-  }
-  moveStringListRow(key: StringListKey, index: number, direction: -1 | 1): void {
-    reorderStringListRowsOp(this.store, key, index, index + direction);
-  }
-  reorderStringListRows(key: StringListKey, fromIndex: number, toIndex: number): void {
-    reorderStringListRowsOp(this.store, key, fromIndex, toIndex);
-  }
+  addVolumeOverrideRow(): void { addVolumeOverrideRowOp(this.store); }
+  updateVolumeOverrideRow(i: number, f: "speaker" | "target", v: string): void { updateVolumeOverrideRowOp(this.store, i, f, v); }
+  removeVolumeOverrideRow(i: number): void { removeVolumeOverrideRowOp(this.store, i); }
 
-  addVolumeOverrideRow(): void {
-    addVolumeOverrideRowOp(this.store);
-  }
-  updateVolumeOverrideRow(index: number, field: "speaker" | "target", value: string): void {
-    updateVolumeOverrideRowOp(this.store, index, field, value);
-  }
-  removeVolumeOverrideRow(index: number): void {
-    removeVolumeOverrideRowOp(this.store, index);
-  }
+  addRemoteGroupRow(): void { addRemoteGroupRowOp(this.store); }
+  updateRemoteGroupField(id: string, f: "name" | "area_id", v: string): void { updateRemoteGroupFieldOp(this.store, id, f, v); }
+  toggleRemoteInGroup(id: string, ent: string): void { toggleRemoteInGroupOp(this.store, id, ent); }
+  removeRemoteGroupRow(id: string): void { removeRemoteGroupRowOp(this.store, id); }
 
-  addRemoteGroupRow(): void {
-    addRemoteGroupRowOp(this.store);
-  }
-  updateRemoteGroupField(groupId: string, field: "name" | "area_id", value: string): void {
-    updateRemoteGroupFieldOp(this.store, groupId, field, value);
-  }
-  toggleRemoteInGroup(groupId: string, remoteEntity: string): void {
-    toggleRemoteInGroupOp(this.store, groupId, remoteEntity);
-  }
-  removeRemoteGroupRow(groupId: string): void {
-    removeRemoteGroupRowOp(this.store, groupId);
-  }
-
-  clearCameraPreviewCache(): void {
-    this.cameraPreviewCache.clear();
-  }
+  clearCameraPreviewCache(): void { this.cameraPreviewCache.clear(); }
 
   async previewCamera(cameraEntity: string, bustCache = false): Promise<void> {
     const cleanEntity = String(cameraEntity || "").trim();
@@ -1338,10 +1056,9 @@ export class EntityController implements EntityControllerContract {
   }
 
   async testDoorbellSpeaker(): Promise<void> {
-    const cams = (this.store.state?.system_config?.camera_entities || [])
+    const firstCam = (this.store.state?.system_config?.camera_entities || [])
       .map((c) => String(c || "").trim())
-      .filter(Boolean);
-    const firstCam = cams[0];
+      .find(Boolean);
     if (!firstCam) {
       this.store.showToast(this.store.t("tools.doorbell_add_camera_first"), true);
       return;

@@ -33,10 +33,10 @@ from custom_components.latter import (
     config_defaults,
     feeds as feeds_mod,
     hub_registry,
-    hub_sync,
     identity as identity_mod,
     protocol_codec as protocol_codec_mod,
     sensor as sensor_mod,
+    system_hub,
 )
 from custom_components.latter.const import (
     CONF_AREA_FOLLOW_DWELL_S,
@@ -106,32 +106,25 @@ from tests.helpers.service_mocks import mock_service
 async def test_hub_sync_helpers_rotation_listeners_and_fallbacks(
     hass: Any, setup_latter_hub: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Cover hub_sync helpers, HMAC rotation, sky/weather listeners, periodic timers, and error paths."""
+    """Cover system_hub helpers, HMAC rotation, sky/weather listeners, periodic timers, and error paths."""
     monkeypatch.setattr(hass.config, "config_dir", str(tmp_path))
 
-    # Pure helper edge cases (lines 62, 65-66, 96, 98)
-    assert hub_sync._safe_hour(True, 22) == 22
-    assert hub_sync._safe_hour(None, 22) == 22
-    assert hub_sync._safe_hour("bad_hour", 7) == 7
-    assert hub_sync._safe_hour(object(), 7) == 7
-    assert hub_sync._safe_hour(25, 7) == 1
-    assert hub_sync._is_hour_in_bedtime_window(5, 8, 8) is False
-    assert hub_sync._is_hour_in_bedtime_window(10, 8, 12) is True
-    assert hub_sync._is_hour_in_bedtime_window(14, 8, 12) is False
+    # Pure helper edge cases
+    assert system_hub._safe_hour(True, 22) == 22
+    assert system_hub._safe_hour(None, 22) == 22
+    assert system_hub._safe_hour("bad_hour", 7) == 7
+    assert system_hub._safe_hour(object(), 7) == 7
+    assert system_hub._safe_hour(25, 7) == 1
+    assert system_hub._is_hour_in_bedtime_window(5, 8, 8) is False
+    assert system_hub._is_hour_in_bedtime_window(10, 8, 12) is True
+    assert system_hub._is_hour_in_bedtime_window(14, 8, 12) is False
 
     entry, sys_obj, coord = await setup_latter_hub(hass, with_device=True, with_ble_tag=True)
     assert coord is not None
-    rt = hub_sync._get_feed_runtime(sys_obj)
 
-    # Lazy UrlSigner creation inside _get_feed_runtime when both _url_signer and factory are None (line 129)
-    orig_factory = sys_obj.hooks.url_signer_factory
-    try:
-        sys_obj.url_signer = None
-        sys_obj.hooks.url_signer_factory = None
-        hub_sync._get_feed_runtime(sys_obj)
-        assert sys_obj.url_signer is not None
-    finally:
-        sys_obj.hooks.url_signer_factory = orig_factory
+    # Lazy UrlSigner creation when _url_signer is cleared to None
+    sys_obj.url_signer = None
+    assert sys_obj.url_signer is not None
 
     # Rotate hub HMAC secret
     old_secret = sys_obj.hmac_secret
@@ -140,34 +133,34 @@ async def test_hub_sync_helpers_rotation_listeners_and_fallbacks(
     assert hub_registry.get_domain_data(hass).hmac_secret == sys_obj.hmac_secret
     assert sys_obj.config["hmac_secret_hex"] == sys_obj.hmac_secret.hex()
 
-    # Seed bedtime trackers across display + BLE tag coordinators, then verify idempotent skip (lines 167-179)
-    rt.bedtime_sched_trackers.clear()
-    hub_sync._seed_bedtime_schedule_trackers(sys_obj, rt)
-    assert coord.subentry_id in rt.bedtime_sched_trackers
-    assert "sub_tag" not in rt.bedtime_sched_trackers
-    seeded_snapshot = rt.bedtime_sched_trackers[coord.subentry_id]
-    hub_sync._seed_bedtime_schedule_trackers(sys_obj, rt)
-    assert rt.bedtime_sched_trackers[coord.subentry_id] == seeded_snapshot
+    # Seed bedtime trackers across display + BLE tag coordinators, then verify idempotent skip
+    sys_obj._bedtime_sched_trackers.clear()
+    sys_obj.seed_bedtime_schedule_trackers()
+    assert coord.subentry_id in sys_obj._bedtime_sched_trackers
+    assert "sub_tag" not in sys_obj._bedtime_sched_trackers
+    seeded_snapshot = sys_obj._bedtime_sched_trackers[coord.subentry_id]
+    sys_obj.seed_bedtime_schedule_trackers()
+    assert sys_obj._bedtime_sched_trackers[coord.subentry_id] == seeded_snapshot
 
-    # Stale bedtime tracker pruning (line 363)
-    rt.bedtime_sched_trackers["stale_removed_sub"] = (True, 22, 7, False)
-    await hub_sync.async_evaluate_hub_bedtime_schedules(sys_obj)
-    assert "stale_removed_sub" not in rt.bedtime_sched_trackers
+    # Stale bedtime tracker pruning
+    sys_obj._bedtime_sched_trackers["stale_removed_sub"] = (True, 22, 7, False)
+    await sys_obj.async_evaluate_bedtime_schedules()
+    assert "stale_removed_sub" not in sys_obj._bedtime_sched_trackers
 
-    # Core config update event invalidates LAN URL caches (lines 189-192, 250)
+    # Core config update event invalidates LAN URL caches
     hass.bus.async_fire(EVENT_CORE_CONFIG_UPDATE, {})
     await hass.async_block_till_done()
 
-    # Weather listener bind, state change trigger, and rebind/unsubscribe (lines 223-224, 230)
+    # Weather listener bind, state change trigger, and rebind/unsubscribe
     sys_obj.config[CONF_WEATHER_ENTITY] = "weather.home"
-    hub_sync.bind_hub_feed_listeners(sys_obj)
-    assert rt.tracked_weather_entity == "weather.home"
+    sys_obj.bind_feed_listeners()
+    assert sys_obj._tracked_weather_entity == "weather.home"
     hass.states.async_set("weather.home", "cloudy", {"temperature": 66, "humidity": 55})
     await hass.async_block_till_done()
     assert sys_obj.weather_loaded is True
 
-    # Sky state change with existing weather_snapshot: unchanged early return, then mutated fanout (lines 198-207)
-    hub_sync._handle_sky_state_change(sys_obj)
+    # Sky state change with existing weather_snapshot: unchanged early return, then mutated fanout
+    sys_obj._handle_sky_state_change()
     hass.states.async_set(
         "sun.sun",
         "below_horizon",
@@ -178,57 +171,57 @@ async def test_hub_sync_helpers_rotation_listeners_and_fallbacks(
     assert sys_obj.weather_snapshot[1]["sun_state"] == "below_horizon"
     assert coord.domain_cache.weather_attributes["sun_state"] == "below_horizon"
 
-    # Rebind to nonexistent weather entity -> unsubscribes previous listener (223-224),
-    # then sky-only fallback when snap is None (383-401), then coalesce early return (379)
+    # Rebind to nonexistent weather entity -> unsubscribes previous listener,
+    # then sky-only fallback when snap is None, then coalesce early return
     sys_obj.config[CONF_WEATHER_ENTITY] = "weather.missing_station"
-    hub_sync.bind_hub_feed_listeners(sys_obj)
-    assert rt.tracked_weather_entity == "weather.missing_station"
-    await hub_sync.async_refresh_hub_weather(sys_obj)
+    sys_obj.bind_feed_listeners()
+    assert sys_obj._tracked_weather_entity == "weather.missing_station"
+    await sys_obj.async_refresh_weather_forecast()
     assert sys_obj.weather_snapshot is not None
     assert sys_obj.weather_snapshot[1]["condition"] == ""
     assert coord.domain_cache.weather_attributes["weather_entity"] == ""
-    await hub_sync.async_refresh_hub_weather(sys_obj, coalesce=True)
+    await sys_obj.async_refresh_weather_forecast(coalesce=True)
 
-    # Calendar refresh error path restores calendar_last_fetch_mono and re-raises (lines 435-438)
+    # Calendar refresh error path restores _calendar_last_fetch_mono and re-raises
     prev_cal_mono = 123.45
-    rt.calendar_last_fetch_mono = prev_cal_mono
+    sys_obj._calendar_last_fetch_mono = prev_cal_mono
 
     async def _raise_cal(*_args: Any, **_kwargs: Any) -> Any:
         raise RuntimeError("calendar fetch failure")
 
     with monkeypatch.context() as mp:
-        mp.setattr(hub_sync, "async_fetch_raw_calendar_events", _raise_cal)
+        mp.setattr(system_hub, "async_fetch_raw_calendar_events", _raise_cal)
         with pytest.raises(RuntimeError, match="calendar fetch failure"):
-            await hub_sync.async_refresh_hub_calendar(sys_obj, days=30, coalesce=False)
-    assert rt.calendar_last_fetch_mono == prev_cal_mono
+            await sys_obj.async_refresh_calendar_agenda(days=30, coalesce=False)
+    assert sys_obj._calendar_last_fetch_mono == prev_cal_mono
 
     # Empty updates short-circuit in async_save_global_config
     rev_before = hub_registry.get_system_config_rev(hass)
-    same_cfg, changed_empty = await hub_sync.async_save_global_config(hass, {})
+    same_cfg, changed_empty = await hub_registry.async_save_global_config(hass, {})
     assert same_cfg is sys_obj.config
     assert changed_empty == set()
     assert hub_registry.get_system_config_rev(hass) == rev_before
 
-    # Cleanup cancels in-flight hub background task (line 304)
+    # Cleanup cancels in-flight hub background task
     pending_coro = asyncio.sleep(60)
-    hub_sync._spawn_hub_task(sys_obj, pending_coro, "latter_test_cancel_task")
-    assert rt.background_tasks
-    spawned_tasks = list(rt.background_tasks)
-    hub_sync.async_cleanup_hub_feeds(sys_obj)
+    sys_obj._spawn_task(pending_coro, "latter_test_cancel_task")
+    assert sys_obj._background_tasks
+    spawned_tasks = list(sys_obj._background_tasks)
+    sys_obj.async_cleanup_feeds()
     await asyncio.sleep(0)
     assert all(t.cancelled() or t.done() for t in spawned_tasks)
 
-    # Rebind while capturing periodic timer callbacks and execute all 3 coroutines (lines 268, 278, 288)
+    # Rebind while capturing periodic timer callbacks and execute coroutine
     captured_timers: list[Any] = []
-    real_track_interval = hub_sync.async_track_time_interval
+    real_track_interval = system_hub.async_track_time_interval
 
     def _capture_interval(h: Any, action: Any, interval: timedelta) -> Any:
         captured_timers.append(action)
         return real_track_interval(h, action, interval)
 
     with monkeypatch.context() as mp:
-        mp.setattr(hub_sync, "async_track_time_interval", _capture_interval)
-        hub_sync.bind_hub_feed_listeners(sys_obj)
+        mp.setattr(system_hub, "async_track_time_interval", _capture_interval)
+        sys_obj.bind_feed_listeners()
     assert len(captured_timers) == 1
     now_dt = dt_util.utcnow()
     for cb in captured_timers:
@@ -1277,20 +1270,11 @@ async def test_hub_registry_and_identity_edge_cases(
     sys_obj.config[CONF_SYSTEM_CONFIG_REV] = "corrupt_rev"
     assert hub_registry.get_system_config_rev(hass) == 1
 
-    # Unhooked fallback paths on LatterSystemHub
-    orig_cleanup_hook = sys_obj.hooks.cleanup_feeds
-    orig_cal_hook = sys_obj.hooks.refresh_calendar
-    try:
-        sys_obj.hooks.refresh_calendar = None
-        cal_recs, cal_rows = await sys_obj.async_refresh_calendar_agenda()
-        assert cal_recs == sys_obj.calendar_records
-        assert cal_rows == sys_obj.calendar_raw_rows
-
-        sys_obj.hooks.cleanup_feeds = None
-        sys_obj.async_cleanup_feeds()
-    finally:
-        sys_obj.hooks.cleanup_feeds = orig_cleanup_hook
-        sys_obj.hooks.refresh_calendar = orig_cal_hook
+    # Direct feed refresh & cleanup methods on LatterSystemHub
+    cal_recs, cal_rows = await sys_obj.async_refresh_calendar_agenda()
+    assert cal_recs == sys_obj.calendar_records
+    assert cal_rows == sys_obj.calendar_raw_rows
+    sys_obj.async_cleanup_feeds()
 
     # hub_registry & identity.py registry/discovery helpers
     ent_reg = er.async_get(hass)
@@ -1525,7 +1509,7 @@ async def test_init_lifecycle_discovery_and_rollback_edge_cases(
         ],
     )
     with monkeypatch.context() as mp:
-        mp.setattr(latter_init, "get_latter_system", lambda _h: None)
+        mp.setattr(latter_init, "ensure_latter_system", lambda _h, **_kw: None)
         assert await latter_init.async_setup_entry(hass, entry) is False
 
     # 6) _async_init_entry_coordinators: fallback LatterRpcReceiver attach (461) & rollback on 2nd coord error (468-471, 480-485)
@@ -1542,7 +1526,6 @@ async def test_init_lifecycle_discovery_and_rollback_edge_cases(
         await real_coord_setup(self)
 
     with monkeypatch.context() as mp:
-        mp.setattr(domain_data, "rpc_receiver_factory", None)
         mp.setattr(latter_init.LatterCoordinator, "async_setup", _fail_on_second_setup)
         with pytest.raises(RuntimeError, match="boom on second subentry"):
             await latter_init._async_init_entry_coordinators(
@@ -1735,8 +1718,9 @@ async def test_weather_forecast_subscription_and_calendar_state_listener(
         CONF_CAMERA_ENTITIES,
         CONF_WEATHER_ENTITY,
     )
-    from custom_components.latter.hub_sync import async_broadcast_global_config, async_save_global_config
+    from custom_components.latter.hub_registry import async_save_global_config
     from custom_components.latter.studio.commands import async_execute_studio_command
+    from custom_components.latter.system_hub import async_broadcast_global_config
 
     forecast_cbs: list[tuple[str, Any]] = []
     unsub_called = 0

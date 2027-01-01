@@ -18,12 +18,13 @@ from .entity import (
     LatterEntity,
     register_subentry_platform_entities,
 )
-from .hub_registry import LatterSystemHub, get_domain_data
+from .hub_registry import get_domain_data
 from .presence.area_fusion import get_sensor_presence_area_ids
 from .presence.ble_registry import (
     get_ble_proxy_area_ids,
     get_ble_signature_area_ids,
 )
+from .system_hub import LatterSystemHub
 
 PARALLEL_UPDATES = 0
 

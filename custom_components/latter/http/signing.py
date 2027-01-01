@@ -481,3 +481,19 @@ class UrlSigner:
             f"{base_url}/api/latter/artwork/{device_slug}"
             f"?w={width}&h={height}&shape={shape}&sig={sig}&v={digest}"
         )
+
+    def build_va_asset_url(
+        self,
+        device_slug: str,
+        asset_id: str = "jazzy",
+    ) -> str:
+        """Build the 48h signed LAN HTTP URL for an on-demand LPK2 voice character pack (`va_asset:<asset_id>`)."""
+        clean_id = str(asset_id or "").strip().lower()
+        if not clean_id:
+            return ""
+        base_url = self.get_lan_base_url()
+        sig = self.sign_payload_resource(f"va_asset:{clean_id}")
+        return (
+            f"{base_url}/api/latter/va_asset/{quote(device_slug, safe='._-')}"
+            f"?id={quote(clean_id, safe='._-')}&sig={sig}"
+        )

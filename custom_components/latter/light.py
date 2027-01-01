@@ -13,7 +13,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import LatterCoordinator
 from .entity import LatterEntity, register_subentry_platform_entities
-from .hub_registry import LatterSystemHub
+from .system_hub import LatterSystemHub
 
 PARALLEL_UPDATES = 0
 _MAX_HA_BRIGHTNESS = 255
@@ -53,7 +53,7 @@ class LatterScreenLight(LatterEntity, LightEntity):
     @property
     def available(self) -> bool:
         """Return True while the bound ESPHome device has a live radio connection."""
-        return self.coordinator.radio_connected
+        return self.coordinator.transport.radio_connected
 
     @property
     def is_on(self) -> bool:
@@ -90,11 +90,11 @@ class LatterScreenLight(LatterEntity, LightEntity):
                     ),
                 ),
             )
-        await self.coordinator.async_set_screen_light(
+        await self.coordinator.prefs.async_set_screen_light(
             turn_on=True, brightness_pct=pct
         )
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn off the display backlight."""
         _ = kwargs
-        await self.coordinator.async_set_screen_light(turn_on=False)
+        await self.coordinator.prefs.async_set_screen_light(turn_on=False)

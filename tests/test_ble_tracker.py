@@ -724,9 +724,9 @@ async def test_derive_device_beacon_uuid_rotation_and_override_precedence(
     calls_p2 = mock_service(hass, "esphome", "pocket_two_latter_set_beacon_uuid")
 
     get_global_config(hass)[CONF_SYSTEM_BLE_UUID] = sys_uuid_a
-    await c1.async_on_global_config_updated({CONF_SYSTEM_BLE_UUID})
-    await c2.async_on_global_config_updated({CONF_SYSTEM_BLE_UUID})
-    await c3.async_on_global_config_updated({CONF_SYSTEM_BLE_UUID})
+    await c1.prefs.async_on_global_config_updated({CONF_SYSTEM_BLE_UUID})
+    await c2.prefs.async_on_global_config_updated({CONF_SYSTEM_BLE_UUID})
+    await c3.prefs.async_on_global_config_updated({CONF_SYSTEM_BLE_UUID})
 
     assert c1.presence.ble_beacon_uuid == derive_device_beacon_uuid(sys_uuid_a, mac_1)
     assert c2.presence.ble_beacon_uuid == derive_device_beacon_uuid(sys_uuid_a, mac_2)
@@ -824,9 +824,9 @@ async def test_derive_device_beacon_uuid_rotation_and_override_precedence(
 
     # Rotating CONF_SYSTEM_BLE_UUID rotates unpinned derived UUIDs & trackers while keeping explicit override untouched
     get_global_config(hass)[CONF_SYSTEM_BLE_UUID] = sys_uuid_b
-    await c1.async_on_global_config_updated({CONF_SYSTEM_BLE_UUID})
-    await c2.async_on_global_config_updated({CONF_SYSTEM_BLE_UUID})
-    await c3.async_on_global_config_updated({CONF_SYSTEM_BLE_UUID})
+    await c1.prefs.async_on_global_config_updated({CONF_SYSTEM_BLE_UUID})
+    await c2.prefs.async_on_global_config_updated({CONF_SYSTEM_BLE_UUID})
+    await c3.prefs.async_on_global_config_updated({CONF_SYSTEM_BLE_UUID})
     assert c1.presence.ble_beacon_uuid == derive_device_beacon_uuid(sys_uuid_b, mac_1)
     assert c2.presence.ble_beacon_uuid == derive_device_beacon_uuid(sys_uuid_b, mac_2)
     assert c1.presence.ble_tracker is not None and c1.presence.ble_tracker.beacon_uuid == c1.presence.ble_beacon_uuid
@@ -1106,8 +1106,8 @@ async def test_identical_p4_c6_devices_isolated_by_derived_uuid_and_suppressed_f
     c1 = entry.runtime_data.coordinators["sub_r1"]
     c2 = entry.runtime_data.coordinators["sub_r2"]
     get_global_config(hass)[CONF_SYSTEM_BLE_UUID] = sys_uuid
-    await c1.async_on_global_config_updated({CONF_SYSTEM_BLE_UUID})
-    await c2.async_on_global_config_updated({CONF_SYSTEM_BLE_UUID})
+    await c1.prefs.async_on_global_config_updated({CONF_SYSTEM_BLE_UUID})
+    await c2.prefs.async_on_global_config_updated({CONF_SYSTEM_BLE_UUID})
 
     uuid_1 = c1.presence.ble_beacon_uuid
     uuid_2 = c2.presence.ble_beacon_uuid

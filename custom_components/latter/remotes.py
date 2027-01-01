@@ -660,7 +660,7 @@ def build_remote_catalog_payload(
     }
     res = (state_str, attrs)
     coordinator.domain_cache.set_payload(
-        "remote_catalog", (time.monotonic(), res), rev=cat_rev
+        "remote_catalog", (time.monotonic(), res)
     )
     return res
 
@@ -736,7 +736,7 @@ def build_remote_live_payload(
     }
     res = (state_str, attrs)
     coordinator.domain_cache.set_payload(
-        "remote_live", (time.monotonic(), res), rev=rem_rev
+        "remote_live", (time.monotonic(), res)
     )
     return res
 

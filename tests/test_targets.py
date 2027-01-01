@@ -11,14 +11,14 @@ from custom_components.latter import (
     button,
     const as targets,
     coordinator,
-    hub_registry as hub,
     light,
     number,
     select,
     sensor,
     switch,
+    system_hub as hub,
 )
-from custom_components.latter.http import camera_views, wallpaper_views
+from custom_components.latter.http import camera_views, proxy_views, wallpaper_views
 from custom_components.latter.media import (
     lyrics as media_lyrics,
     playback as media_playback,
@@ -117,8 +117,9 @@ class TargetKindTests(unittest.TestCase):
 class BleDeviceTrackerAndPersonTests(unittest.TestCase):
     def test_canonical_module_exports(self) -> None:
         self.assertTrue(callable(coordinator.LatterCoordinator.bind_all_listeners))
-        self.assertTrue(callable(coordinator.LatterCoordinator.apply_weather_snapshot))
-        self.assertTrue(callable(coordinator.LatterCoordinator.apply_calendar_snapshot))
+        self.assertTrue(callable(coordinator.DomainCacheStore.apply_weather_snapshot))
+        self.assertTrue(callable(coordinator.DomainCacheStore.apply_calendar_snapshot))
+        self.assertTrue(hasattr(coordinator, "DeviceConfigSnapshot"))
         self.assertTrue(callable(hub.LatterSystemHub.bind_feed_listeners))
         self.assertTrue(callable(hub.LatterSystemHub.async_cleanup_feeds))
         self.assertTrue(callable(hub.LatterSystemHub.async_refresh_weather_forecast))
@@ -133,6 +134,7 @@ class BleDeviceTrackerAndPersonTests(unittest.TestCase):
         self.assertTrue(callable(media_playback.async_play_media_with_ma_fallback))
         self.assertEqual(presence.RSSI_HYSTERESIS_DEADBAND_DBM, 3.0)
         self.assertTrue(issubclass(wallpaper_views.LatterWallpaperUploadView, object))
+        self.assertTrue(issubclass(proxy_views.LatterVaAssetView, object))
         self.assertTrue(callable(camera_views.async_shutdown_camera_feeds))
         self.assertIn(targets.CONF_AREA_FOLLOW_DWELL_S, backup.DEVICE_CONFIG_EXPORT_KEYS)
         self.assertIn(targets.CONF_MA_PLAYER_ENTITY, backup.DEVICE_CONFIG_EXPORT_KEYS)

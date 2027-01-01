@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 import math
 from typing import Any, Final
 
@@ -51,14 +52,11 @@ from ...groups.device_groups import (
 )
 from ...hub_registry import (
     async_persist_global_config_snapshot,
+    async_save_global_config,
     get_global_config,
     get_system_config_lock,
     get_system_config_rev,
     iter_coordinators,
-)
-from ...hub_sync import (
-    async_broadcast_global_config,
-    async_save_global_config,
 )
 from ...identity import (
     bound_elsewhere,
@@ -80,6 +78,7 @@ from ...protocol_specs import (
     normalize_pinned_page_titles,
 )
 from ...repairs import async_audit_coordinator_health
+from ...system_hub import async_broadcast_global_config
 from ...wallpapers.models import VIRTUAL_COLLECTION_IDS
 from ...wallpapers.pools import known_collection_ids, known_wallpaper_ids
 from ..schema_helpers import (
@@ -484,110 +483,116 @@ def _validate_photo_pool_selection(
     return source_id, collection_id, cleaned_ids
 
 
-def _apply_wallpaper_pool_locked(
+@dataclass(frozen=True, slots=True)
+class _PhotoPoolTargetSpec:
+    mode_key: str
+    source_key: str
+    collection_key: str
+    ids_key: str
+    cycle_key: str
+    mode_attr: str
+    col_attr: str
+    ids_attr: str
+    current_attr: str
+    timer_method: str
+    reset_cycle_on_off_or_single: bool
+    supports_shuffle: bool
+
+
+_PHOTO_POOL_TARGET_SPECS: Final[dict[str, _PhotoPoolTargetSpec]] = {
+    "wallpaper": _PhotoPoolTargetSpec(
+        mode_key=CONF_WALLPAPER_MODE,
+        source_key=CONF_WALLPAPER_SOURCE,
+        collection_key=CONF_WALLPAPER_COLLECTION,
+        ids_key=CONF_WALLPAPER_FAVORITES,
+        cycle_key=CONF_WALLPAPER_CYCLE_MINUTES,
+        mode_attr="wallpaper_mode",
+        col_attr="wallpaper_collection",
+        ids_attr="wallpaper_favorites",
+        current_attr="current_wallpaper",
+        timer_method="bind_wallpaper_cycle_timer",
+        reset_cycle_on_off_or_single=True,
+        supports_shuffle=False,
+    ),
+    "screensaver": _PhotoPoolTargetSpec(
+        mode_key=CONF_SCREENSAVER_PHOTO_MODE,
+        source_key=CONF_SCREENSAVER_PHOTO_SOURCE,
+        collection_key=CONF_SCREENSAVER_PHOTO_COLLECTION,
+        ids_key=CONF_SCREENSAVER_PHOTO_IDS,
+        cycle_key=CONF_SCREENSAVER_CYCLE_MINUTES,
+        mode_attr="screensaver_photo_mode",
+        col_attr="screensaver_photo_collection",
+        ids_attr="screensaver_photo_ids",
+        current_attr="current_screensaver_photo",
+        timer_method="bind_screensaver_cycle_timer",
+        reset_cycle_on_off_or_single=False,
+        supports_shuffle=True,
+    ),
+}
+
+
+def _apply_photo_pool_locked(
     coordinator: LatterCoordinator,
+    target: str,
     merged: dict[str, Any],
     mode: str,
     selection: tuple[str, str, list[str]],
     cycle_minutes: Any,
+    shuffle: Any,
 ) -> bool:
-    """Mutate `merged` and coordinator runtime state for `target == 'wallpaper'`; return `did_change`."""
+    """Mutate `merged` and coordinator visuals runtime state for `wallpaper` or `screensaver`."""
+    spec = _PHOTO_POOL_TARGET_SPECS[target]
+    visuals = coordinator.visuals
     prev_data = dict(merged)
-    prev_mode = coordinator.visuals.wallpaper_mode
-    prev_col = coordinator.visuals.wallpaper_collection
-    prev_favs = coordinator.visuals.wallpaper_favorites
-    prev_current = coordinator.visuals.current_wallpaper
+    prev_mode = getattr(visuals, spec.mode_attr)
+    prev_col = getattr(visuals, spec.col_attr)
+    prev_ids = getattr(visuals, spec.ids_attr)
+    prev_current = getattr(visuals, spec.current_attr)
 
     source_id, collection_id, cleaned_ids = selection
-    merged[CONF_WALLPAPER_MODE] = mode
+    merged[spec.mode_key] = mode
     next_current = prev_current
     reset_source = False
     if mode == "off":
-        merged[CONF_WALLPAPER_SOURCE] = ""
-        merged[CONF_WALLPAPER_COLLECTION] = ""
-        merged[CONF_WALLPAPER_CYCLE_MINUTES] = 0
+        merged[spec.source_key] = ""
+        merged[spec.collection_key] = ""
+        if spec.reset_cycle_on_off_or_single:
+            merged[spec.cycle_key] = 0
         next_current = ""
         reset_source = True
     elif mode == "single":
-        merged[CONF_WALLPAPER_SOURCE] = source_id
-        merged[CONF_WALLPAPER_COLLECTION] = ""
+        merged[spec.source_key] = source_id
+        merged[spec.collection_key] = ""
         next_current = source_id
         reset_source = True
-        if cycle_minutes is None:
-            merged[CONF_WALLPAPER_CYCLE_MINUTES] = 0
+        if spec.reset_cycle_on_off_or_single and cycle_minutes is None:
+            merged[spec.cycle_key] = 0
     elif mode == "collection":
-        merged[CONF_WALLPAPER_COLLECTION] = collection_id
-        merged[CONF_WALLPAPER_SOURCE] = ""
+        merged[spec.collection_key] = collection_id
+        merged[spec.source_key] = ""
         if prev_mode != "collection" or prev_col != collection_id:
             next_current = ""
             reset_source = True
     elif mode == "custom":
-        merged[CONF_WALLPAPER_FAVORITES] = list(cleaned_ids)
-        merged[CONF_WALLPAPER_COLLECTION] = ""
-        merged[CONF_WALLPAPER_SOURCE] = ""
-        if prev_mode != "custom" or prev_favs != list(cleaned_ids):
-            next_current = ""
-            reset_source = True
-    if cycle_minutes is not None:
-        merged[CONF_WALLPAPER_CYCLE_MINUTES] = max(0, int(cycle_minutes))
-
-    if merged == prev_data and next_current == prev_current:
-        return False
-    if reset_source:
-        coordinator.visuals.current_wallpaper = next_current
-        coordinator.visuals.set_configured_wallpaper_source(next_current)
-    coordinator.update_device_config(merged, mark_applied=True)
-    coordinator.visuals.bind_wallpaper_cycle_timer()
-    return True
-
-
-def _apply_screensaver_pool_locked(
-    coordinator: LatterCoordinator,
-    merged: dict[str, Any],
-    mode: str,
-    selection: tuple[str, str, list[str]],
-    timing: tuple[Any, Any],
-) -> bool:
-    """Mutate `merged` and coordinator runtime state for `target == 'screensaver'`; return `did_change`."""
-    prev_data = dict(merged)
-    prev_mode = coordinator.visuals.screensaver_photo_mode
-    prev_col = coordinator.visuals.screensaver_photo_collection
-    prev_ids = coordinator.visuals.screensaver_photo_ids
-    prev_current = coordinator.visuals.current_screensaver_photo
-
-    source_id, collection_id, cleaned_ids = selection
-    cycle_minutes, shuffle = timing
-    merged[CONF_SCREENSAVER_PHOTO_MODE] = mode
-    next_current = prev_current
-    if mode == "off":
-        merged[CONF_SCREENSAVER_PHOTO_SOURCE] = ""
-        merged[CONF_SCREENSAVER_PHOTO_COLLECTION] = ""
-        next_current = ""
-    elif mode == "single":
-        merged[CONF_SCREENSAVER_PHOTO_SOURCE] = source_id
-        merged[CONF_SCREENSAVER_PHOTO_COLLECTION] = ""
-        next_current = source_id
-    elif mode == "collection":
-        merged[CONF_SCREENSAVER_PHOTO_COLLECTION] = collection_id
-        merged[CONF_SCREENSAVER_PHOTO_SOURCE] = ""
-        if prev_mode != "collection" or prev_col != collection_id:
-            next_current = ""
-    elif mode == "custom":
-        merged[CONF_SCREENSAVER_PHOTO_IDS] = list(cleaned_ids)
-        merged[CONF_SCREENSAVER_PHOTO_COLLECTION] = ""
-        merged[CONF_SCREENSAVER_PHOTO_SOURCE] = ""
+        merged[spec.ids_key] = list(cleaned_ids)
+        merged[spec.collection_key] = ""
+        merged[spec.source_key] = ""
         if prev_mode != "custom" or prev_ids != list(cleaned_ids):
             next_current = ""
+            reset_source = True
     if cycle_minutes is not None:
-        merged[CONF_SCREENSAVER_CYCLE_MINUTES] = max(0, int(cycle_minutes))
-    if shuffle is not None:
+        merged[spec.cycle_key] = max(0, int(cycle_minutes))
+    if spec.supports_shuffle and shuffle is not None:
         merged[CONF_SCREENSAVER_SHUFFLE] = bool(shuffle)
 
     if merged == prev_data and next_current == prev_current:
         return False
-    coordinator.visuals.current_screensaver_photo = next_current
+    if reset_source or spec.supports_shuffle:
+        setattr(visuals, spec.current_attr, next_current)
+        if not spec.supports_shuffle and reset_source:
+            visuals.set_configured_wallpaper_source(next_current)
     coordinator.update_device_config(merged, mark_applied=True)
-    coordinator.visuals.bind_screensaver_cycle_timer()
+    getattr(visuals, spec.timer_method)()
     return True
 
 
@@ -631,14 +636,15 @@ async def _cmd_set_device_photo_pool(
             )
         selection = _validate_photo_pool_selection(hass, body, target=target, mode=mode)
         merged = dict(coordinator.device_data)
-        if target == "wallpaper":
-            did_change = _apply_wallpaper_pool_locked(
-                coordinator, merged, mode, selection, cycle_minutes
-            )
-        else:
-            did_change = _apply_screensaver_pool_locked(
-                coordinator, merged, mode, selection, (cycle_minutes, shuffle)
-            )
+        did_change = _apply_photo_pool_locked(
+            coordinator,
+            target,
+            merged,
+            mode,
+            selection,
+            cycle_minutes,
+            shuffle,
+        )
         if did_change:
             coordinator.schedule_persist_runtime_state()
             coordinator.async_notify_listeners()
@@ -980,6 +986,11 @@ DEVICES_DEVICE_COMMAND_SCHEMAS: dict[str, vol.Schema] = {
         vol.Optional("source_subentry_id"): vol.Any(_str_cap(128), None),
         vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
     }),
+    "reset_device": _schema({
+        vol.Optional("device_settings", default=True): bool,
+        vol.Optional("latter_options", default=True): bool,
+        vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
+    }),
 }
 
 DEVICES_DEVICE_COMMAND_HANDLERS: dict[str, CommandHandler] = {
@@ -988,6 +999,7 @@ DEVICES_DEVICE_COMMAND_HANDLERS: dict[str, CommandHandler] = {
     "esphome_entity_action": _cmd_esphome_entity_action,
     "set_device_photo_pool": _cmd_set_device_photo_pool,
     "copy_pinned_from_device": _cmd_copy_pinned_from_device,
+    "reset_device": _cmd_reset_device,
 }
 
 DEVICES_SYSTEM_COMMAND_SCHEMAS: dict[str, vol.Schema] = {
@@ -1018,28 +1030,14 @@ DEVICES_SYSTEM_COMMAND_HANDLERS: dict[str, CommandHandler] = {
     "add_latter_device": _cmd_add_latter_device,
 }
 
-DEVICES_LIFECYCLE_COMMAND_SCHEMAS: dict[str, vol.Schema] = {
-    "reset_device": _schema({
-        vol.Optional("device_settings", default=True): bool,
-        vol.Optional("latter_options", default=True): bool,
-        vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
-    }),
-}
-
-DEVICES_LIFECYCLE_COMMAND_HANDLERS: dict[str, CommandHandler] = {
-    "reset_device": _cmd_reset_device,
-}
-
 DEVICES_COMMAND_SCHEMAS: dict[str, vol.Schema] = {
     **DEVICES_DEVICE_COMMAND_SCHEMAS,
     **DEVICES_SYSTEM_COMMAND_SCHEMAS,
-    **DEVICES_LIFECYCLE_COMMAND_SCHEMAS,
 }
 
 DEVICES_COMMAND_HANDLERS: dict[str, CommandHandler] = {
     **DEVICES_DEVICE_COMMAND_HANDLERS,
     **DEVICES_SYSTEM_COMMAND_HANDLERS,
-    **DEVICES_LIFECYCLE_COMMAND_HANDLERS,
 }
 
 __all__ = [
@@ -1047,8 +1045,6 @@ __all__ = [
     "DEVICES_COMMAND_SCHEMAS",
     "DEVICES_DEVICE_COMMAND_HANDLERS",
     "DEVICES_DEVICE_COMMAND_SCHEMAS",
-    "DEVICES_LIFECYCLE_COMMAND_HANDLERS",
-    "DEVICES_LIFECYCLE_COMMAND_SCHEMAS",
     "DEVICES_SYSTEM_COMMAND_HANDLERS",
     "DEVICES_SYSTEM_COMMAND_SCHEMAS",
     "MAX_PHOTO_POOL_IDS",

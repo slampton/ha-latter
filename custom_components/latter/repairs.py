@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.repairs import ConfirmRepairFlow, RepairsFlow
 from homeassistant.components.repairs.models import RepairsFlowResult
@@ -40,42 +40,8 @@ from .repairs_keys import (
     missing_mapped_entity_issue_id,
 )
 
-
-class _BleTrackerLike(Protocol):
-    @property
-    def packets_seen(self) -> int: ...
-
-
-class _PresenceHealthLike(Protocol):
-    @property
-    def ble_tracker(self) -> _BleTrackerLike | None: ...
-
-    @property
-    def ble_scanner_offsets(self) -> dict[str, float]: ...
-
-    @property
-    def ble_area_signatures(self) -> dict[str, dict[str, Any]]: ...
-
-    @property
-    def native_ble_tracking_enabled(self) -> bool: ...
-
-
-class CoordinatorHealthTarget(Protocol):
-    """Structural interface audited by `async_audit_coordinator_health` (avoids `coordinator` cycle)."""
-
-    entry: ConfigEntry[Any]
-    subentry_id: str
-
-    @property
-    def device_slug(self) -> str: ...
-
-    @property
-    def presence(self) -> _PresenceHealthLike: ...
-
-    @property
-    def is_roaming_device(self) -> bool: ...
-
-    def get_opt(self, key: str, default: Any = None) -> Any: ...
+if TYPE_CHECKING:
+    from .coordinator import LatterCoordinator
 
 
 def _entity_exists_in_ha(hass: HomeAssistant, entity_id: str) -> bool:
@@ -158,7 +124,7 @@ def async_audit_system_health(hass: HomeAssistant) -> list[dict[str, str]]:
 
 @callback
 def async_audit_coordinator_health(
-    hass: HomeAssistant, coordinator: CoordinatorHealthTarget
+    hass: HomeAssistant, coordinator: LatterCoordinator
 ) -> list[dict[str, str]]:
     """Audit Device-scoped mapped entities and BLE proxy availability, updating HA Repairs."""
     sub_id = coordinator.subentry_id
@@ -338,7 +304,6 @@ async def async_create_fix_flow(
 
 
 __all__ = [
-    "CoordinatorHealthTarget",
     "LinkMaPlayerRepairFlow",
     "async_audit_all_health",
     "async_audit_coordinator_health",

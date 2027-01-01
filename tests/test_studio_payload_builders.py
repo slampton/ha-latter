@@ -838,20 +838,14 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
     assert prefs_by_key["clock_face"]["value"] == "chronograph"
     assert "chronograph" in prefs_by_key["clock_face"]["options"]
 
-    clock_shared = next(
-        c for c in wall_payload["system_controls"] if c["pref_key"] == "clock_face"
+    wall_sys_row = next(
+        d for d in wall_payload["system_devices"] if d["subentry_id"] == "sub_square"
     )
-    wall_shared_target = next(
-        t for t in clock_shared["targets"] if t["device_slug"] == "wall_panel"
-    )
-    assert wall_shared_target["state"] == "chronograph"
+    assert wall_sys_row["prefs"]["clock_face"] == "chronograph"
 
     action_keys = [a["key"] for a in wall_payload["quick_actions"]]
     assert "deactivate_screensaver" in action_keys
 
-    wall_sys_row = next(
-        d for d in wall_payload["system_devices"] if d["subentry_id"] == "sub_square"
-    )
     assert wall_sys_row["battery_level"] is None
     assert wall_sys_row["status_code"] == "update"
 

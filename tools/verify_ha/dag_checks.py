@@ -74,7 +74,6 @@ ORCHESTRATION_TIER_EXACT: Final[frozenset[str]] = frozenset(
     {
         "entity.py",
         "system_hub.py",
-        "hub_sync.py",
         "repairs.py",
         "diagnostics.py",
         "studio/bus.py",

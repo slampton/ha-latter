@@ -1,111 +1,21 @@
 /**
- * `STUDIO_REV = 92` `StudioStatePayload` Builder for Playwright E2E.
+ * `STUDIO_REV = 94` `StudioStatePayload` Builder for Playwright E2E & QueryBus Golden Parity.
  *
- * Separated from `studio-fixtures.ts` to keep fixture definitions and payload assembly modular.
+ * Emits per-device `prefs` on `system_devices` items (`{}` on `ble_tag`) matching Wave 4
+ * client-derived Batch Controls (`groups_controls.py` & `system_controls` deleted).
  */
 
-import type {
-  SharedControlItem,
-  StudioStatePayload,
-} from "../src/types.js";
+import type { StudioStatePayload } from "../src/types.js";
 import {
   buildDevicePrefsForRecord,
   type MockDeviceRecord,
   type MockHubState,
 } from "./studio-fixtures.js";
 
-function buildSystemControls(hub: MockHubState): SharedControlItem[] {
-  const hwDevices = hub.deviceOrder
-    .map((id) => hub.devices[id])
-    .filter((d): d is MockDeviceRecord => Boolean(d && d.entry.kind !== "ble_tag"));
-
-  const makeTargets = (prefKey: string) =>
-    hwDevices.map((d) => {
-      const raw = d.config[prefKey];
-      const state = typeof raw === "boolean" ? (raw ? "on" : "off") : String(raw ?? "");
-      return {
-        device_slug: d.entry.device_slug,
-        device_group: d.entry.device_group,
-        is_online: d.entry.is_online,
-        is_roaming: d.entry.is_roaming,
-        pref_key: prefKey,
-        state,
-      };
-    });
-
-  return [
-    {
-      key: "power:switch:do_not_disturb",
-      pref_key: "do_not_disturb",
-      section: "power",
-      section_title: "Power",
-      subgroup: "notifications",
-      name: "Do not disturb",
-      domain: "switch",
-      state: "off",
-      targets: makeTargets("do_not_disturb"),
-    },
-    {
-      key: "voice:select:wake_word_mode",
-      pref_key: "wake_word_mode",
-      section: "audio",
-      section_title: "Audio",
-      subgroup: "voice",
-      name: "Wake word mode",
-      domain: "select",
-      options: ["always_on", "docked_only", "disabled"],
-      targets: makeTargets("wake_word_mode"),
-    },
-    {
-      key: "display:select:auto_brightness_mode",
-      pref_key: "auto_brightness_mode",
-      section: "display",
-      section_title: "Display",
-      subgroup: "brightness",
-      name: "Auto brightness mode",
-      domain: "select",
-      options: ["disabled", "sun_synchronized", "time_schedule", "ambient_light"],
-      targets: makeTargets("auto_brightness_mode"),
-    },
-    {
-      key: "display:select:glass_style",
-      pref_key: "glass_style",
-      section: "display",
-      section_title: "Display",
-      subgroup: "colors",
-      name: "Glass style",
-      domain: "select",
-      options: ["auto", "clear", "dark"],
-      targets: makeTargets("glass_style"),
-    },
-    {
-      key: "interface:pills:area_categories",
-      pref_key: "area_categories",
-      section: "interface",
-      section_title: "Interface",
-      subgroup: "interface",
-      name: "Area control categories",
-      domain: "pills",
-      min: 1,
-      options: ["scene", "light", "cover", "climate", "media", "all"],
-      option_labels: {
-        scene: "Scenes",
-        light: "Lights",
-        cover: "Shades",
-        climate: "Climate",
-        media: "Media",
-        all: "All entities",
-      },
-      targets: makeTargets("area_categories"),
-    },
-  ];
-}
-
 export interface BuildPayloadOptions {
   includeLogs?: boolean;
   includeCatalog?: boolean;
   includeDiscoveredBle?: boolean;
-  sections?: readonly string[];
 }
 
 export function buildPayloadFromHub(
@@ -117,7 +27,7 @@ export function buildPayloadFromHub(
     typeof includeLogsOrOpts === "boolean"
       ? { includeLogs: includeLogsOrOpts }
       : includeLogsOrOpts;
-  const includeLogs = Boolean(opts.includeLogs || opts.sections?.includes("system_log"));
+  const includeLogs = Boolean(opts.includeLogs);
   const includeCatalog = opts.includeCatalog !== false;
   const includeDiscoveredBle = opts.includeDiscoveredBle !== false;
   const activeId =
@@ -136,10 +46,13 @@ export function buildPayloadFromHub(
           : Array.isArray(d.config.pinned_items)
             ? d.config.pinned_items.length
             : 0;
+      const prefs: Record<string, unknown> =
+        d.entry.kind === "ble_tag" ? {} : structuredClone(d.config);
       return {
         ...structuredClone(d.entry),
         device_config_rev: d.deviceConfigRev,
         pinned_count: pinnedCount,
+        prefs,
         ble_winning_rssi:
           winRow && typeof winRow.effective_rssi === "number"
             ? Math.round(winRow.effective_rssi)
@@ -163,8 +76,8 @@ export function buildPayloadFromHub(
     system_info: {
       ha_version: "2026.12.2",
       integration_version: "0.9.0",
-      min_protocol_rev: 1,
-      supported_protocol_rev: 1,
+      min_protocol_rev: 3,
+      supported_protocol_rev: 3,
       studio_rev: hub.studioRev,
     },
     internal_logs: includeLogs
@@ -193,7 +106,6 @@ export function buildPayloadFromHub(
         area_name: "Entryway",
       },
     ],
-    system_controls: buildSystemControls(hub),
     device_groups: structuredClone(hub.deviceGroups),
     system_config: structuredClone(hub.systemConfig),
     has_security_pin: hub.hasSecurityPin,
@@ -273,18 +185,10 @@ export function buildPayloadFromHub(
       ],
       climates: [{ id: "climate.main_zone", name: "Main Zone", area_name: "Harbor Studio" }],
       locks: [
-        {
-          id: "lock.front_entry",
-          name: "Front Entry Lock (lock.front_entry)",
-          area_name: "Entryway",
-        },
+        { id: "lock.front_entry", name: "Front Entry Lock (lock.front_entry)", area_name: "Entryway" },
       ],
       garages: [
-        {
-          id: "cover.main_garage",
-          name: "Main Garage (cover.main_garage)",
-          area_name: "Entryway",
-        },
+        { id: "cover.main_garage", name: "Main Garage (cover.main_garage)", area_name: "Entryway" },
       ],
       vacuums: [{ id: "vacuum.studio_bot", name: "Studio Bot", area_name: "Harbor Studio" }],
       weathers: [{ id: "weather.harbor", name: "Harbor Weather" }],
@@ -489,30 +393,6 @@ export function buildPayloadFromHub(
           area_presence_grid: structuredClone(hub.areaPresence),
         },
   };
-
-  if (opts.sections && opts.sections.length > 0) {
-    const partial: Record<string, unknown> = {
-      type: "state",
-      partial_sections: true,
-      subentry_id: fullPayload.subentry_id,
-      version: fullPayload.version,
-      studio_rev: fullPayload.studio_rev,
-      system_config_rev: fullPayload.system_config_rev,
-      device_config_rev: fullPayload.device_config_rev,
-    };
-    const secSet = new Set(opts.sections);
-    if (secSet.has("system_log")) partial.internal_logs = fullPayload.internal_logs;
-    if (secSet.has("discovered_ble_devices")) {
-      partial.discovered_ble_devices = fullPayload.discovered_ble_devices ?? [];
-    }
-    if (secSet.has("discovered_latter_devices")) {
-      partial.discovered_latter_devices = fullPayload.discovered_latter_devices;
-    }
-    if (secSet.has("ignored_latter_devices")) {
-      partial.ignored_latter_devices = fullPayload.ignored_latter_devices;
-    }
-    return partial as unknown as StudioStatePayload;
-  }
 
   if (!includeCatalog) {
     delete (fullPayload as unknown as Record<string, unknown>).catalog;

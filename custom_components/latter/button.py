@@ -11,7 +11,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import LatterCoordinator
 from .entity import LatterEntity, register_subentry_platform_entities
-from .hub_registry import LatterSystemHub
+from .system_hub import LatterSystemHub
 
 PARALLEL_UPDATES = 0
 
@@ -41,7 +41,7 @@ class _BaseLatterButton(LatterEntity, ButtonEntity):
     @property
     def available(self) -> bool:
         """Return True while the bound ESPHome device has a live radio connection."""
-        return self.coordinator.radio_connected
+        return self.coordinator.transport.radio_connected
 
 
 class LatterFindMyDeviceButton(_BaseLatterButton):
@@ -70,4 +70,4 @@ class LatterDismissAlertButton(_BaseLatterButton):
 
     async def async_press(self) -> None:
         """Dismiss any active notification banner or ringing timer/alarm alert."""
-        await self.coordinator.async_dismiss_alert()
+        await self.coordinator.intercom.async_dismiss_alert()

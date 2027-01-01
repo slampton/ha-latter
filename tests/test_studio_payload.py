@@ -397,7 +397,6 @@ async def test_studio_payload_skip_sections_and_single_pass_optimizations(
         "ignored_latter_devices",
         "ble_area_signatures",
         "photo_collections",
-        "system_controls",
         "locale_strings",
         "device_photo_previews",
     )
@@ -456,24 +455,23 @@ async def test_studio_payload_skip_sections_and_single_pass_optimizations(
         hass, coord, include_catalog=False
     )
     assert wall_payload["capabilities"]["has_battery"] is False
-    pin_ctrl = next(
-        c
-        for c in wall_payload["system_controls"]
-        if c.get("pref_key") == "security_pin_policy"
+    assert "system_controls" not in wall_payload
+    assert wall_payload["config"]["security_pin_policy"] == "auto"
+    wall_row = next(
+        d for d in wall_payload["system_devices"] if d["subentry_id"] == coord.subentry_id
     )
-    assert pin_ctrl["name"] == "Perimeter security policy"
-    assert "option_labels" not in pin_ctrl
+    assert wall_row["prefs"]["security_pin_policy"] == "auto"
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 
-async def test_system_shared_controls_subgroup_layout_and_ordering(
+async def test_system_devices_prefs_map_covers_batchable_controls(
     hass: Any, setup_latter_hub: Any
 ) -> None:
-    """Verify every `system_controls` entry emits a canonical subgroup in deterministic section order (D-096)."""
+    """Verify `system_devices[*]['prefs']` resolves batchable device prefs while BLE tags emit `{}`."""
     from custom_components.latter.studio.domains.system import build_studio_state_payload
 
-    entry, _sys_obj, coord = await setup_latter_hub(hass, with_device=True)
+    entry, _sys_obj, coord = await setup_latter_hub(hass, with_device=True, with_ble_tag=True)
     assert coord is not None
     coord.runtime.hello_manifest = {
         "display": 1,
@@ -489,54 +487,21 @@ async def test_system_shared_controls_subgroup_layout_and_ordering(
     }
 
     payload = build_studio_state_payload(hass, coord, include_catalog=False)
-    controls = payload["system_controls"]
-    assert controls
-
-    # Every control has a non-empty subgroup string
-    for ctrl in controls:
-        assert isinstance(ctrl.get("subgroup"), str) and ctrl["subgroup"], ctrl
-
-    # Sections appear strictly in canonical order without interleaving
-    expected_sections = ["display", "interface", "audio", "power", "presence", "system"]
-    seen_sections: list[str] = []
-    for ctrl in controls:
-        sec = ctrl["section"]
-        if not seen_sections or seen_sections[-1] != sec:
-            seen_sections.append(sec)
-    assert seen_sections == expected_sections
-
-    # Within each section, subgroups are contiguous (no subgroup split across non-adjacent blocks)
-    for sec in expected_sections:
-        sec_ctrls = [c for c in controls if c["section"] == sec]
-        seen_subs: list[str] = []
-        for ctrl in sec_ctrls:
-            sub = ctrl["subgroup"]
-            if not seen_subs or seen_subs[-1] != sub:
-                assert sub not in seen_subs, f"Subgroup {sub!r} split in section {sec!r}"
-                seen_subs.append(sub)
-
-    # Audio section mirrors Device -> Audio: voice_assistant -> wake_word_sensitivity -> sound_playback,
-    # with each ww_cutoff_<m> immediately following ww_sens_<m>
-    audio_ctrls = [c for c in controls if c["section"] == "audio"]
-    audio_subs: list[str] = []
-    for ctrl in audio_ctrls:
-        if not audio_subs or audio_subs[-1] != ctrl["subgroup"]:
-            audio_subs.append(ctrl["subgroup"])
-    assert audio_subs == ["voice_assistant", "wake_word_sensitivity", "sound_playback"]
-
-    ww_keys = [
-        c["pref_key"]
-        for c in audio_ctrls
-        if c["subgroup"] == "wake_word_sensitivity"
-    ]
-    assert ww_keys == [
-        "ww_sens_okay_nabu",
-        "ww_cutoff_okay_nabu",
-        "ww_sens_hey_jarvis",
-        "ww_cutoff_hey_jarvis",
-        "ww_sens_hey_mycroft",
-        "ww_cutoff_hey_mycroft",
-    ]
+    assert "system_controls" not in payload
+    devs_by_sub = {d["subentry_id"]: d for d in payload["system_devices"]}
+    disp_prefs = devs_by_sub[coord.subentry_id]["prefs"]
+    assert isinstance(disp_prefs, dict) and disp_prefs
+    for expected_key in (
+        "clock_face",
+        "wake_word_mode",
+        "alert_volume",
+        "ble_beacon_enabled",
+        "tools_items",
+        "games_items",
+        "do_not_disturb",
+    ):
+        assert expected_key in disp_prefs
+    assert devs_by_sub["sub_tag"]["prefs"] == {}
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 

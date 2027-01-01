@@ -1,35 +1,37 @@
 /**
  * Hybrid typed Studio i18n runtime (`D-061`):
- * - Compile-time typed `t()` lookup against `EN_STRINGS` with runtime `<lang>.json` overlay support
+ * - Compile-time typed `t()` lookup against `StudioTranslationKey` with eager `EN_SHELL_STRINGS`
+ *   and lazy full catalog hydration (`registerStudioEnCatalog`) + runtime `<lang>.json` overlay
  * - Preference label & canonical wire option localization (`tPrefLabel`, `tPrefOption`)
  * - Home Assistant Repairs `hass.localize` bridge (`localizeRepairIssue`)
  * - Home Assistant entity state formatter bridge (`formatHaEntityState`)
  */
 
-import { DEVICE_PREF_SPECS_MAP } from "../protocol-schema.js";
-import type {
-  HassEntityState,
-  HomeAssistant,
-  SecurityPinPolicy,
-  StudioViewId,
-} from "../types.js";
-import {
-  buildStudioEnLocaleCatalog,
-  EN_STRINGS,
-  NON_PREF_LABELS,
-  PREF_OPTION_LABELS,
-  type StudioTranslationKey,
-} from "./en.js";
+import type { HassEntityState, HomeAssistant, SecurityPinPolicy, StudioViewId } from "../types.js";
+import type { StudioTranslationKey } from "./en.js";
+import { EN_SHELL_STRINGS } from "./en-shell.js";
 
-export {
-  buildStudioEnLocaleCatalog,
-  EN_STRINGS,
-  NON_PREF_LABELS,
-  PREF_OPTION_LABELS,
-  type StudioTranslationKey,
-};
+export type { StudioTranslationKey };
+
+let activeStrings: Readonly<Record<string, string>> = EN_SHELL_STRINGS;
+let activeNonPrefLabels: Readonly<Record<string, string>> = {};
+let activePrefSpecMap: Readonly<Record<string, { readonly label?: string }>> = {};
+let activePrefOptionLabels: Readonly<Record<string, string>> = {};
+
+export function registerStudioEnCatalog(catalog: {
+  strings: Readonly<Record<string, string>>;
+  nonPrefLabels: Readonly<Record<string, string>>;
+  prefSpecMap: Readonly<Record<string, { readonly label?: string }>>;
+  prefOptionLabels: Readonly<Record<string, string>>;
+}): void {
+  activeStrings = catalog.strings;
+  activeNonPrefLabels = catalog.nonPrefLabels;
+  activePrefSpecMap = catalog.prefSpecMap;
+  activePrefOptionLabels = catalog.prefOptionLabels;
+}
 
 export const VIEW_TITLE_KEYS: Readonly<Record<StudioViewId, StudioTranslationKey>> = {
+  sites_overview: "view.sites_overview",
   system_overview: "view.system_overview",
   shared_entities: "view.shared_entities",
   photos: "view.photos",
@@ -49,23 +51,9 @@ export const VIEW_TITLE_KEYS: Readonly<Record<StudioViewId, StudioTranslationKey
 };
 
 export type CalendarLookaheadOption = "7" | "14" | "30" | "60";
-
-export const CALENDAR_LOOKAHEAD_VALUES: ReadonlyArray<CalendarLookaheadOption> = [
-  "7",
-  "14",
-  "30",
-  "60",
-];
-
-export const SECURITY_PIN_POLICY_VALUES: ReadonlyArray<SecurityPinPolicy> = [
-  "auto",
-  "allow",
-  "require_pin",
-  "block",
-];
-
+export const CALENDAR_LOOKAHEAD_VALUES: ReadonlyArray<CalendarLookaheadOption> = ["7", "14", "30", "60"];
+export const SECURITY_PIN_POLICY_VALUES: ReadonlyArray<SecurityPinPolicy> = ["auto", "allow", "require_pin", "block"];
 export const WALLPAPER_ROTATION_VALUES: ReadonlyArray<number> = [0, 5, 15, 30, 60, 360, 1440];
-
 export const SCREENSAVER_ROTATION_VALUES: ReadonlyArray<number> = [0, 1, 5, 15, 30, 60, 360, 1440];
 
 export function localizedRotationLabel(
@@ -74,19 +62,13 @@ export function localizedRotationLabel(
   fallback?: string,
 ): string {
   const key = `dev_display.rot_${minutes}` as StudioTranslationKey;
-  if (key in EN_STRINGS) {
-    return translate(key);
-  }
-  return fallback ?? translate("dev_display.rot_custom_minutes", { minutes });
+  return key in activeStrings ? translate(key) : (fallback ?? translate("dev_display.rot_custom_minutes", { minutes }));
 }
 
 export function localizedCalendarLookaheadOptions(
   translate: (key: StudioTranslationKey, vars?: Readonly<Record<string, string | number>>) => string,
 ): ReadonlyArray<{ value: CalendarLookaheadOption; label: string }> {
-  return CALENDAR_LOOKAHEAD_VALUES.map((days) => ({
-    value: days,
-    label: translate("dev_display.cal_days", { days }),
-  }));
+  return CALENDAR_LOOKAHEAD_VALUES.map((days) => ({ value: days, label: translate("dev_display.cal_days", { days }) }));
 }
 
 export function localizedSecurityPinPolicyOptions(
@@ -104,10 +86,7 @@ export function localizedRotationOptions(
   translate: (key: StudioTranslationKey, vars?: Readonly<Record<string, string | number>>) => string,
   values: ReadonlyArray<number>,
 ): ReadonlyArray<{ value: number; label: string }> {
-  return values.map((minutes) => ({
-    value: minutes,
-    label: localizedRotationLabel(translate, minutes),
-  }));
+  return values.map((minutes) => ({ value: minutes, label: localizedRotationLabel(translate, minutes) }));
 }
 
 type HassI18nCapable = HomeAssistant & {
@@ -117,10 +96,7 @@ type HassI18nCapable = HomeAssistant & {
 
 const PLACEHOLDER_RE = /\{([A-Za-z0-9_]+)\}/g;
 
-function interpolate(
-  template: string,
-  vars?: Readonly<Record<string, string | number>>,
-): string {
+function interpolate(template: string, vars?: Readonly<Record<string, string | number>>): string {
   if (!vars) return template;
   return template.replace(PLACEHOLDER_RE, (match, name: string) => {
     const val = vars[name];
@@ -133,8 +109,7 @@ export function t(
   vars?: Readonly<Record<string, string | number>>,
   overlay?: Readonly<Record<string, string>> | null,
 ): string {
-  const raw = (overlay && overlay[key]) || EN_STRINGS[key] || key;
-  return interpolate(raw, vars);
+  return interpolate((overlay && overlay[key]) || activeStrings[key] || key, vars);
 }
 
 export function tPrefLabel(
@@ -146,9 +121,9 @@ export function tPrefLabel(
   if (!cleanKey) return fallback || "—";
   const overlayVal = overlay?.[`pref.${cleanKey}`];
   if (overlayVal) return overlayVal;
-  const known = NON_PREF_LABELS[cleanKey] ?? DEVICE_PREF_SPECS_MAP[cleanKey]?.label;
+  const known = activeNonPrefLabels[cleanKey] ?? activePrefSpecMap[cleanKey]?.label;
   if (known) return known;
-  if (fallback && fallback.trim()) return fallback.trim();
+  if (fallback?.trim()) return fallback.trim();
   const humanized = cleanKey.replace(/_/g, " ").trim();
   return humanized ? humanized.charAt(0).toUpperCase() + humanized.slice(1) : "—";
 }
@@ -167,9 +142,9 @@ export function tPrefOption(
     if (generic) return generic;
   }
   if (prefKey === "security_pin_policy" && opt === "auto") {
-    return EN_STRINGS["security.pin_policy_auto"];
+    return activeStrings["security.pin_policy_auto"] ?? "Auto (require PIN on roaming Devices)";
   }
-  return PREF_OPTION_LABELS[opt] ?? opt;
+  return activePrefOptionLabels[opt] ?? opt;
 }
 
 export function localizeRepairIssue(
@@ -186,9 +161,7 @@ export function localizeRepairIssue(
       const haKey = `component.latter.issues.${cleanKey}${suffix}`;
       try {
         const localized = h.localize(haKey, params);
-        if (localized && localized !== haKey && !localized.startsWith("component.latter.")) {
-          return localized;
-        }
+        if (localized && localized !== haKey && !localized.startsWith("component.latter.")) return localized;
       } catch {
         // Fall through to Studio catalog / fallback string.
       }
@@ -198,31 +171,20 @@ export function localizeRepairIssue(
   if (!cleanKey) return t("issue.generic", { label: t("common.noun_issue") });
   const detail = placeholders?.detail !== undefined ? String(placeholders.detail) : "";
   if (cleanKey === "missing_mapped_entity") {
-    return detail
-      ? t("issue.missing_mapped_entity_detail", { detail })
-      : t("issue.missing_mapped_entity");
+    return detail ? t("issue.missing_mapped_entity_detail", { detail }) : t("issue.missing_mapped_entity");
   }
   if (cleanKey === "device_crashed") {
     if (detail === "stall") return t("issue.device_crashed_stall");
-    return detail
-      ? t("issue.device_crashed_detail", { detail })
-      : t("issue.device_crashed");
+    return detail ? t("issue.device_crashed_detail", { detail }) : t("issue.device_crashed");
   }
   if (cleanKey === "outdated_firmware") {
-    return detail
-      ? t("issue.outdated_firmware_detail", { detail })
-      : t("issue.outdated_firmware");
+    return detail ? t("issue.outdated_firmware_detail", { detail }) : t("issue.outdated_firmware");
   }
   if (cleanKey === "integration_update_recommended") {
-    return detail
-      ? t("issue.integration_update_recommended_detail", { detail })
-      : t("issue.integration_update_recommended");
+    return detail ? t("issue.integration_update_recommended_detail", { detail }) : t("issue.integration_update_recommended");
   }
   const catalogKey = `issue.${cleanKey}` as StudioTranslationKey;
-  if (catalogKey in EN_STRINGS) {
-    return t(catalogKey, placeholders);
-  }
-  return t("issue.generic", { label: cleanKey.replace(/_/g, " ") });
+  return catalogKey in activeStrings ? t(catalogKey, placeholders) : t("issue.generic", { label: cleanKey.replace(/_/g, " ") });
 }
 
 export function formatHaEntityState(
@@ -241,6 +203,5 @@ export function formatHaEntityState(
       // Fall back to raw state string below.
     }
   }
-  const raw = option ?? stateObj?.state ?? "";
-  return raw || "—";
+  return (option ?? stateObj?.state ?? "") || "—";
 }

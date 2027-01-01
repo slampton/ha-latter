@@ -212,8 +212,8 @@ async def test_static_ibeacon_roaming_wake_sticky_hot_swap_and_ble_sleep_hold(
         },
     )
     get_global_config(hass)[CONF_SYSTEM_BLE_UUID] = custom_uuid
-    await coord.async_on_global_config_updated({CONF_SYSTEM_BLE_UUID})
-    coord.sync_ble_tracker()
+    await coord.prefs.async_on_global_config_updated({CONF_SYSTEM_BLE_UUID})
+    coord.presence.sync_ble_tracker()
 
     expected_dev_uuid = derive_device_beacon_uuid(custom_uuid, "aa:bb:cc:dd:ee:01")
     fabric = get_ble_fabric(hass)
@@ -482,11 +482,11 @@ async def test_coprocessor_ble_mac_persists_across_sleep_and_ble_radio_wake_grac
     await hass.async_block_till_done()
     coord = entry.runtime_data.coordinators["sub_remote_p4"]
     get_global_config(hass)[CONF_SYSTEM_BLE_UUID] = custom_uuid
-    await coord.async_on_global_config_updated({CONF_SYSTEM_BLE_UUID})
+    await coord.prefs.async_on_global_config_updated({CONF_SYSTEM_BLE_UUID})
     assert coord.presence.ble_tracker is not None
     coord.presence.ble_tracker.async_stop()
     coord.presence.ble_tracker = None
-    coord.sync_ble_tracker()
+    coord.presence.sync_ble_tracker()
 
     fabric = get_ble_fabric(hass)
     tracker = coord.presence.ble_tracker

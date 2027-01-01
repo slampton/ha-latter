@@ -1,10 +1,12 @@
 /**
- * Shared Confirmation `<dialog>` Builder & Modal Lifecycle Sync (`components/controls/confirm-dialog.ts`, `D-064`).
+ * Shared Confirmation Dialog Builder (`components/controls/confirm-dialog.ts`, `D-064`, `D-111`).
+ * Delegates native `<dialog>` lifecycle, backdrop dismissal, live regions, and opener focus return
+ * to `<latter-dialog>`.
  */
 
 import { t } from "../../i18n/index.js";
 import { html, nothing, type TemplateResult } from "../../lib/lit.js";
-import { createDialogBackdropHandlers } from "./aria-helpers.js";
+import { renderLatterDialog } from "../dialogs/latter-dialog.js";
 
 export interface ConfirmDialogOptions {
   id: string;
@@ -14,6 +16,8 @@ export interface ConfirmDialogOptions {
   blastRadiusCount?: number | null | undefined;
   blastRadiusLabel?: string | undefined;
   errorMessage?: string | undefined;
+  politeText?: string | undefined;
+  assertiveText?: string | undefined;
   extraBody?: TemplateResult | typeof nothing | undefined;
   confirmLabel: string;
   cancelLabel?: string | undefined;
@@ -31,31 +35,8 @@ export interface ConfirmDialogOptions {
 export function renderConfirmDialog(opts: ConfirmDialogOptions): TemplateResult {
   const titleId = `${opts.id}-title`;
   const descId = `${opts.id}-desc`;
+  const isOpen = Boolean(opts.open);
   const isBusy = Boolean(opts.busy);
-  const backdrop = createDialogBackdropHandlers(opts.onCancel, () => isBusy);
-
-  const onClose = (): void => {
-    if (opts.open && !isBusy) {
-      opts.onCancel();
-    }
-  };
-
-  if (!opts.open) {
-    return html`<dialog
-      id=${opts.id}
-      aria-labelledby=${titleId}
-      aria-describedby=${descId}
-      closedby=${isBusy ? "none" : "any"}
-      @cancel=${backdrop.onCancel}
-      @close=${onClose}
-      @pointerdown=${backdrop.onPointerDown}
-      @click=${backdrop.onClick}
-      class="studio-dialog confirm-dialog"
-    >
-      ${nothing}
-    </dialog>`;
-  }
-
   const isDanger = opts.danger !== false;
   const count = opts.blastRadiusCount;
   const blastText =
@@ -66,71 +47,67 @@ export function renderConfirmDialog(opts: ConfirmDialogOptions): TemplateResult 
         : t("confirm.blast_radius_many", { count }, opts.overlay)
       : "");
 
-  return html`<dialog
-    id=${opts.id}
-    aria-labelledby=${titleId}
-    aria-describedby=${descId}
-    closedby=${isBusy ? "none" : "any"}
-    @cancel=${backdrop.onCancel}
-    @close=${onClose}
-    @pointerdown=${backdrop.onPointerDown}
-    @click=${backdrop.onClick}
-    class="studio-dialog confirm-dialog"
-  >
-    <div
-      data-dialog-live-polite
-      role="status"
-      aria-live="polite"
-      aria-atomic="true"
-      class="sr-only"
-    ></div>
-    <div class="dialog-body">
-      <div class="dialog-header-row">
-        <h1 id=${titleId} class="dialog-title">${opts.title}</h1>
-        ${blastText
-          ? html`<span class="chip ${isDanger ? "chip-warning" : "chip-primary"} confirm-blast-badge">
-              ${blastText}
-            </span>`
-          : nothing}
-      </div>
-      ${opts.errorMessage
-        ? html`<div role="alert" class="alert alert-error">${opts.errorMessage}</div>`
-        : nothing}
-      ${opts.extraBody && opts.extraBody !== nothing ? opts.extraBody : nothing}
-      <p id=${descId} class="dialog-text">${opts.consequence}</p>
-      <div class="dialog-actions${opts.onDownloadBackupFirst ? " with-secondary" : ""}">
-        ${opts.onDownloadBackupFirst
-          ? html`<button
-              type="button"
-              ?disabled=${isBusy}
-              @click=${opts.onDownloadBackupFirst}
-              class="btn btn-text btn-compact"
-            >
-              ${opts.downloadBackupLabel ||
-              t("action.download_backup_first", undefined, opts.overlay)}
-            </button>`
-          : nothing}
-        <div class="dialog-actions-end">
-          <button
-            type="button"
-            ?autofocus=${isDanger}
-            ?disabled=${isBusy}
-            @click=${opts.onCancel}
-            class="btn btn-secondary"
-          >
-            ${opts.cancelLabel || t("action.cancel", undefined, opts.overlay)}
-          </button>
-          <button
-            type="button"
-            id=${opts.confirmButtonId || nothing}
-            ?disabled=${Boolean(opts.busy || opts.confirmDisabled)}
-            @click=${opts.onConfirm}
-            class="btn ${isDanger ? "btn-danger-filled" : "btn-primary"}"
-          >
-            ${opts.confirmLabel}
-          </button>
-        </div>
-      </div>
-    </div>
-  </dialog>`;
+  return renderLatterDialog({
+    id: opts.id,
+    dialogClass: "confirm-dialog",
+    open: isOpen,
+    busy: isBusy,
+    labelledBy: titleId,
+    describedBy: descId,
+    politeText: opts.politeText,
+    assertiveText: opts.assertiveText,
+    onRequestClose: opts.onCancel,
+    body: isOpen
+      ? html`<div class="dialog-body">
+          <div class="dialog-header-row">
+            <h1 id=${titleId} class="dialog-title">${opts.title}</h1>
+            ${blastText
+              ? html`<span
+                  class="chip ${isDanger ? "chip-warning" : "chip-primary"} confirm-blast-badge"
+                >
+                  ${blastText}
+                </span>`
+              : nothing}
+          </div>
+          ${opts.errorMessage
+            ? html`<div role="alert" class="alert alert-error">${opts.errorMessage}</div>`
+            : nothing}
+          ${opts.extraBody && opts.extraBody !== nothing ? opts.extraBody : nothing}
+          <p id=${descId} class="dialog-text">${opts.consequence}</p>
+          <div class="dialog-actions${opts.onDownloadBackupFirst ? " with-secondary" : ""}">
+            ${opts.onDownloadBackupFirst
+              ? html`<button
+                  type="button"
+                  ?disabled=${isBusy}
+                  @click=${opts.onDownloadBackupFirst}
+                  class="btn btn-text btn-compact"
+                >
+                  ${opts.downloadBackupLabel ||
+                  t("action.download_backup_first", undefined, opts.overlay)}
+                </button>`
+              : nothing}
+            <div class="dialog-actions-end">
+              <button
+                type="button"
+                ?autofocus=${isDanger}
+                ?disabled=${isBusy}
+                @click=${opts.onCancel}
+                class="btn btn-secondary"
+              >
+                ${opts.cancelLabel || t("action.cancel", undefined, opts.overlay)}
+              </button>
+              <button
+                type="button"
+                id=${opts.confirmButtonId || nothing}
+                ?disabled=${Boolean(opts.busy || opts.confirmDisabled)}
+                @click=${opts.onConfirm}
+                class="btn ${isDanger ? "btn-danger-filled" : "btn-primary"}"
+              >
+                ${opts.confirmLabel}
+              </button>
+            </div>
+          </div>
+        </div>`
+      : nothing,
+  });
 }

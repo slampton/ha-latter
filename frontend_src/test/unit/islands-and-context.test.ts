@@ -1,109 +1,127 @@
 /**
- * Phase 6 unit tests:
- *  - W3C `context-request` `ContextProvider` & `ContextConsumer`
- *  - `ScopeContext`, RBAC `session` & `store.can(perm)` gating, `setSiteScope()`
- *  - `checkPrefProtocolSupport` (`min_protocol_rev` & `required_cap`) & unified settings renderer
+ * Studio Architecture Unit Tests (`D-111`, Multi-Site Routing, RBAC & Privacy Shield, `<latter-dialog>`, & Islands):
+ *  - `StudioIslandElement` `.store` reactive subscription & `<latter-dialog>` lifecycle rendering
+ *  - `ScopeContext`, RBAC `session` & `store.can(perm)` (`privacy.shielded` for `msp_admin` vs `admin`), `setSiteScope()`
+ *  - `/latter/sites` & `/latter/sites/<site_id>/...` multi-site URL routing (`buildSiteScopedPath`, `applyRoute`)
+ *  - `checkPrefProtocolSupport` (`min_protocol_rev` & `required_cap`) & unified `renderBoundSettingRow`
  *  - 4 Hz BLE survey delta isolation (`subscribeBleSurveyDelta` bypasses root `requestUpdate()`)
  *  - `deriveGroupCapabilities` driven directly from `GROUP_ARCHETYPE_CAPABILITIES`
- *  - Encapsulated `LitElement` islands (`<latter-entity-combobox>`, `<latter-sortable-list>`, `<latter-system-presence-view>`)
+ *  - Encapsulated `LitElement` islands (`<latter-entity-combobox>`, `<latter-sortable-list>`)
  */
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { LatterDialog, renderLatterDialog } from "../../src/components/dialogs/latter-dialog.js";
 import { LatterEntityCombobox } from "../../src/components/islands/latter-entity-combobox.js";
 import { LatterSortableList } from "../../src/components/islands/latter-sortable-list.js";
+import { StudioIslandElement } from "../../src/components/islands/studio-island-base.js";
 import {
   deriveGroupCapabilities,
+  renderBoundSettingRow,
   renderUnifiedDevicePrefRow,
 } from "../../src/components/settings-renderer.js";
 import { GROUP_ARCHETYPE_CAPABILITIES, PROTOCOL_CAP_BITS } from "../../src/constants.js";
-import {
-  ContextConsumer,
-  ContextProvider,
-  createContext,
-} from "../../src/lib/context.js";
-import type { ReactiveController, ReactiveControllerHost, TemplateResult } from "../../src/lib/lit.js";
+import { html, type TemplateResult } from "../../src/lib/lit.js";
+import { buildSiteScopedPath } from "../../src/state/routing.js";
 import { checkPrefProtocolSupport } from "../../src/state/store-types.js";
 import type { DeviceGroup, DevicePrefItem, HomeAssistant } from "../../src/types.js";
+import { renderSitesListView } from "../../src/views/sites-list-view.js";
 import { createHeadlessStore, flattenWithDirectives } from "./test-harness.js";
 
-class MockEventHost extends EventTarget implements ReactiveControllerHost {
-  updates = 0;
-  readonly controllers: ReactiveController[] = [];
-  updateComplete = Promise.resolve(true);
-
-  addController(controller: ReactiveController): void {
-    this.controllers.push(controller);
+class TestStudioIsland extends StudioIslandElement {
+  islandRenders = 0;
+  override requestUpdate(name?: PropertyKey, oldValue?: unknown): void {
+    if (name === undefined) this.islandRenders += 1;
+    super.requestUpdate(name, oldValue);
   }
-  removeController(controller: ReactiveController): void {
-    const idx = this.controllers.indexOf(controller);
-    if (idx >= 0) this.controllers.splice(idx, 1);
-  }
-  requestUpdate(): void {
-    this.updates += 1;
-  }
-  connectAll(): void {
-    for (const c of this.controllers) c.hostConnected?.();
-  }
-  disconnectAll(): void {
-    for (const c of this.controllers) c.hostDisconnected?.();
+  protected override performUpdate(): void {
+    // Headless Node unit test has no DOM document.createComment.
   }
 }
+if (typeof customElements !== "undefined" && !customElements.get("test-studio-island-w4")) {
+  customElements.define("test-studio-island-w4", TestStudioIsland);
+}
 
-describe("Phase 6: Context protocol, ScopeContext, RBAC session, protocol gating & islands", () => {
-  it("delivers values synchronously via W3C context-request, broadcasts updates, and cleans up on disconnect", () => {
-    const testCtx = createContext<string>("test-ctx");
-    const host = new MockEventHost();
-    const provider = new ContextProvider(host, testCtx, "initial");
-    const received: string[] = [];
-    const consumer = new ContextConsumer(host, testCtx, (v) => received.push(v));
+describe("D-111 StudioIslandElement, <latter-dialog>, Multi-Site Routing, RBAC & Privacy Shield", () => {
+  it("subscribes StudioIslandElement via .store property, cleans up on disconnect, and renders <latter-dialog>", () => {
+    const { store } = createHeadlessStore();
+    const island = new TestStudioIsland();
+    island.store = store;
+    island.connectedCallback();
+    assert.equal(store.hasSubscribers, true);
 
-    provider.hostConnected();
-    consumer.hostConnected();
+    store.notifySubscribers();
+    assert.equal(island.islandRenders, 1);
 
-    assert.equal(consumer.value, "initial");
-    assert.deepEqual(received, ["initial"]);
-    assert.equal(host.updates, 1);
+    island.disconnectedCallback();
+    assert.equal(store.hasSubscribers, false);
+    store.notifySubscribers();
+    assert.equal(island.islandRenders, 1);
 
-    provider.setValue("updated");
-    assert.equal(consumer.value, "updated");
-    assert.deepEqual(received, ["initial", "updated"]);
-    assert.equal(host.updates, 2);
+    const dlg = new LatterDialog();
+    dlg.dialogId = "latter-unit-dlg";
+    dlg.open = true;
+    dlg.labelledBy = "unit-dlg-title";
+    dlg.errorMessage = "Modal validation failed";
+    dlg.politeText = "Saved";
+    dlg.body = html`<h2 id="unit-dlg-title">Unit dialog</h2>`;
+    const dlgHtml = flattenWithDirectives(
+      (dlg as unknown as { render(): TemplateResult }).render(),
+    );
+    assert.match(dlgHtml, /id=latter-unit-dlg/);
+    assert.match(dlgHtml, /data-dialog-live-polite/);
+    assert.match(dlgHtml, /Modal validation failed/);
 
-    // Same value is a no-op
-    provider.setValue("updated");
-    assert.equal(host.updates, 2);
-
-    // Disconnecting consumer unsubscribes it cleanly
-    consumer.hostDisconnected();
-    provider.setValue("after-disconnect");
-    assert.equal(consumer.value, "updated");
-    assert.deepEqual(received, ["initial", "updated"]);
-
-    provider.hostDisconnected();
+    const helperHtml = flattenWithDirectives(
+      renderLatterDialog({
+        id: "latter-helper-dlg",
+        open: false,
+        labelledBy: "helper-dlg-title",
+        onRequestClose: () => {},
+        body: html`<p id="helper-dlg-title">Closed</p>`,
+      }),
+    );
+    assert.match(helperHtml, /<latter-dialog/);
+    store.hostDisconnected();
   });
 
-  it("enforces ScopeContext, RBAC session permissions, and multi-site setSiteScope() re-subscription", async () => {
+  it("enforces ScopeContext, RBAC session, msp_admin Privacy Shield, multi-site URLs, and Sites console", async () => {
     const subCalls: Array<Record<string, unknown>> = [];
     const { store } = createHeadlessStore({
       session: {
-        role: "guest",
-        permissions: ["system.read"],
+        role: "msp_admin",
+        permissions: ["system.read", "devices.write", "system.write"],
         sites: [
-          { id: "primary", name: "Primary", is_default: true },
-          { id: "annex", name: "Annex", is_default: false },
+          { id: "primary", name: "North Campus", is_default: true, device_count: 2 },
+          { id: "annex", name: "South Annex", is_default: false, device_count: 1 },
         ],
         active_site_id: "primary",
       },
     });
 
     assert.equal(store.can("system.read"), true);
-    assert.equal(store.can("devices.operate"), false);
-    assert.equal(store.can("devices.write"), false);
-    assert.equal(store.can("system.write"), false);
+    assert.equal(store.can("devices.write"), true);
+    assert.equal(store.can("privacy.shielded"), false, "msp_admin must be blocked by Privacy Shield");
     assert.equal(store.can("logs.read"), false);
 
-    // Device scope vs System scope vs Site scope
+    // Multi-site URL builders & route parsing
+    assert.equal(buildSiteScopedPath("primary", "/devices"), "/latter/devices");
+    assert.equal(buildSiteScopedPath("annex", "/devices/sub_desk/display"), "/latter/sites/annex/devices/sub_desk/display");
+
+    store.applyRoute({ prefix: "/latter", path: "/sites" }, { subscribe: false });
+    assert.equal(store.currentScope, "sites");
+    assert.equal(store.currentViewId, "sites_overview");
+    const sitesHtml = flattenWithDirectives(renderSitesListView(store));
+    assert.match(sitesHtml, /North Campus/);
+    assert.match(sitesHtml, /South Annex/);
+
+    store.applyRoute({ prefix: "/latter", path: "/sites/annex/system/presence" }, { subscribe: false });
+    assert.equal(store.activeSiteId, "annex");
+    assert.equal(store.currentScope, "system");
+    assert.equal(store.currentViewId, "area_tracking");
+    assert.deepEqual(store.scopeContext, { scope: "site", site_id: "annex" });
+
+    store.setSiteScope("primary");
     store.currentScope = "device";
     store.deviceSelected = true;
     store.activeSubentryId = "sub_desk";
@@ -111,12 +129,6 @@ describe("Phase 6: Context protocol, ScopeContext, RBAC session, protocol gating
       scope: "device",
       site_id: "primary",
       subentry_id: "sub_desk",
-    });
-
-    store.currentScope = "system";
-    assert.deepEqual(store.scopeContext, {
-      scope: "system",
-      site_id: "primary",
     });
 
     const hass: HomeAssistant = {
@@ -133,32 +145,23 @@ describe("Phase 6: Context protocol, ScopeContext, RBAC session, protocol gating
     await store.ensureSubscription(true);
     assert.equal(subCalls.at(-1)?.site_id, "primary");
 
-    // Switching site updates scopeContext to "site" and subscribes to site/annex
     store.setSiteScope("annex");
     await Promise.resolve();
     await Promise.resolve();
-    assert.deepEqual(store.scopeContext, {
-      scope: "site",
-      site_id: "annex",
-    });
+    assert.deepEqual(store.scopeContext, { scope: "site", site_id: "annex" });
     const lastSub = subCalls.at(-1);
     assert.equal(lastSub?.site_id, "annex");
-    assert.ok(
-      Array.isArray(lastSub?.resources) &&
-        (lastSub.resources as string[]).includes("site/annex"),
-    );
+    assert.ok(Array.isArray(lastSub?.resources) && (lastSub.resources as string[]).includes("site/annex"));
 
     store.hostDisconnected();
   });
 
-  it("gates Device prefs on proto_rev & proto_caps with inline hints and disables writes for guest role", () => {
-    // Unknown / offline proto_rev never falsely disables controls
+  it("gates Device/Group/Batch controls via renderBoundSettingRow on proto_rev, proto_caps, and RBAC", () => {
     assert.deepEqual(
       checkPrefProtocolSupport({ min_protocol_rev: 3, required_cap: "two_way_audio" }, {}),
       { supported: true },
     );
 
-    // Outdated proto_rev blocks with localized hint
     const revRes = checkPrefProtocolSupport(
       { min_protocol_rev: 3 },
       { proto_rev: 2, proto_caps: 0xffff },
@@ -166,7 +169,6 @@ describe("Phase 6: Context protocol, ScopeContext, RBAC session, protocol gating
     assert.equal(revRes.supported, false);
     assert.match(revRes.hint || "", /protocol v3/i);
 
-    // Missing capability bit blocks with localized hint (bit 0 = icon_cache, bit 1 = two_way_audio)
     const capRes = checkPrefProtocolSupport(
       { min_protocol_rev: 3, required_cap: "two_way_audio" },
       { proto_rev: 3, proto_caps: 1 << PROTOCOL_CAP_BITS.icon_cache },
@@ -174,23 +176,23 @@ describe("Phase 6: Context protocol, ScopeContext, RBAC session, protocol gating
     assert.equal(capRes.supported, false);
     assert.match(capRes.hint || "", /two_way_audio/);
 
-    // Matching proto_rev + capability bitmask (`1 << bitPos`) passes
     const okRes = checkPrefProtocolSupport(
       { min_protocol_rev: 3, required_cap: "two_way_audio" },
       { proto_rev: 3, proto_caps: 1 << PROTOCOL_CAP_BITS.two_way_audio },
     );
     assert.deepEqual(okRes, { supported: true });
 
-    // Unified renderer disables unsupported control & shows inline hint
     const { store } = createHeadlessStore({
       live: { proto_rev: 2, proto_caps: 0 },
       session: {
         role: "admin",
-        permissions: ["devices.write", "system.read"],
+        permissions: ["devices.write", "system.read", "privacy.shielded"],
         sites: [{ id: "primary", name: "Primary", is_default: true }],
         active_site_id: "primary",
       },
     });
+    assert.equal(store.can("privacy.shielded"), true);
+
     const gatedPref: DevicePrefItem = {
       key: "wake_word_mode",
       label: "Wake word mode",
@@ -205,7 +207,6 @@ describe("Phase 6: Context protocol, ScopeContext, RBAC session, protocol gating
     assert.match(gatedHtml, /protocol v3/i);
     assert.match(gatedHtml, /disabled/);
 
-    // Guest role disables supported preference even when protocol is satisfied
     store.ingestPayload(
       {
         ...store.state!,
@@ -219,7 +220,11 @@ describe("Phase 6: Context protocol, ScopeContext, RBAC session, protocol gating
       },
       false,
     );
-    const guestHtml = flattenWithDirectives(renderUnifiedDevicePrefRow(store, gatedPref));
+    const guestHtml = flattenWithDirectives(
+      renderBoundSettingRow(store, "wake_word_mode", {
+        binding: { kind: "device", pref: gatedPref },
+      }),
+    );
     assert.doesNotMatch(guestHtml, /protocol v3/i);
     assert.match(guestHtml, /disabled/);
 
@@ -255,11 +260,9 @@ describe("Phase 6: Context protocol, ScopeContext, RBAC session, protocol gating
       ble_packets_seen: 44,
     });
 
-    // Island listener fired, root host did NOT re-render!
     assert.equal(islandTicks, 1);
     assert.equal(updateCount(), beforeUpdates);
 
-    // Unsubscribing falls back to root host requestUpdate()
     unsub();
     store.applyBleSurveyDelta({
       type: "ble_survey_delta",

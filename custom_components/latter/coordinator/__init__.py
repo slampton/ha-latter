@@ -7,8 +7,8 @@ from .core import (
     match_coordinator_target,
     resolve_coordinator,
 )
-from .domain_cache import CachedDomain, DomainCacheStore
-from .hello_prefs import CoordinatorPrefs
+from .domain_cache import DomainCacheStore
+from .hello_prefs import CoordinatorPrefs, DeviceConfigSnapshot
 from .intercom_state import IntercomSession
 from .media_state import CoordinatorMedia
 from .protocol_transport import CoordinatorTransport
@@ -16,12 +16,12 @@ from .runtime import LatterDeviceRuntime
 from .visuals import CoordinatorVisuals
 
 __all__ = [
-    "CachedDomain",
     "CoordinatorMedia",
     "CoordinatorPrefs",
     "CoordinatorPresence",
     "CoordinatorTransport",
     "CoordinatorVisuals",
+    "DeviceConfigSnapshot",
     "DomainCacheStore",
     "IntercomSession",
     "LatterCoordinator",

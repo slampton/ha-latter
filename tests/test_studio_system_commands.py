@@ -686,43 +686,63 @@ async def test_device_commands_and_ws_endpoint_errors(
     assert conn.errors[-1][1] == "command_failed"
     conn.errors.clear()
 
-    await _ws("latter/device/export", subentry_id="missing_sub")
-    assert conn.errors[-1][1] == "not_found"
-    conn.errors.clear()
-
-    await _ws("latter/system/import", bundle={"scope": "device"})
-    assert conn.errors[-1][1] == "invalid_format"
-    conn.errors.clear()
-
-    await _ws("latter/system/import", bundle={"scope": "system", "version": 999})
-    assert conn.errors[-1][1] == "invalid_format"
-    conn.errors.clear()
-
     await _ws(
-        "latter/device/import",
-        subentry_id=coord.subentry_id,
-        bundle={"scope": "system"},
-    )
-    assert conn.errors[-1][1] == "invalid_format"
-    conn.errors.clear()
-
-    await _ws(
-        "latter/device/import",
+        "latter/device/command",
+        command="export_device_backup",
         subentry_id="missing_sub",
-        bundle={"scope": "device"},
+        payload={},
     )
     assert conn.errors[-1][1] == "not_found"
     conn.errors.clear()
 
-    await _ws("latter/device/reset", subentry_id="missing_sub")
+    await _ws(
+        "latter/system/command",
+        command="import_system_backup",
+        payload={"bundle": {"scope": "device"}},
+    )
+    assert conn.errors[-1][1] == "invalid_format"
+    conn.errors.clear()
+
+    await _ws(
+        "latter/system/command",
+        command="import_system_backup",
+        payload={"bundle": {"scope": "system", "version": 999}},
+    )
+    assert conn.errors[-1][1] == "invalid_format"
+    conn.errors.clear()
+
+    await _ws(
+        "latter/device/command",
+        command="import_device_backup",
+        subentry_id=coord.subentry_id,
+        payload={"bundle": {"scope": "system"}},
+    )
+    assert conn.errors[-1][1] == "invalid_format"
+    conn.errors.clear()
+
+    await _ws(
+        "latter/device/command",
+        command="import_device_backup",
+        subentry_id="missing_sub",
+        payload={"bundle": {"scope": "device"}},
+    )
     assert conn.errors[-1][1] == "not_found"
     conn.errors.clear()
 
     await _ws(
-        "latter/device/reset",
+        "latter/device/command",
+        command="reset_device",
+        subentry_id="missing_sub",
+        payload={},
+    )
+    assert conn.errors[-1][1] == "not_found"
+    conn.errors.clear()
+
+    await _ws(
+        "latter/device/command",
+        command="reset_device",
         subentry_id=coord.subentry_id,
-        device_settings=False,
-        latter_options=False,
+        payload={"device_settings": False, "latter_options": False},
     )
     assert conn.errors[-1][1] == "invalid_format"
     conn.errors.clear()
@@ -734,10 +754,10 @@ async def test_device_commands_and_ws_endpoint_errors(
             AsyncMock(side_effect=HomeAssistantError("reset backend error")),
         )
         await _ws(
-            "latter/device/reset",
+            "latter/device/command",
+            command="reset_device",
             subentry_id=coord.subentry_id,
-            device_settings=True,
-            latter_options=True,
+            payload={"device_settings": True, "latter_options": True},
         )
     assert conn.errors[-1][1] == "command_failed"
     conn.errors.clear()

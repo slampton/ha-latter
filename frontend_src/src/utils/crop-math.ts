@@ -1,6 +1,5 @@
 /**
- * Pure non-destructive focal-point crop math shared by Photo Upload, Photo Editor,
- * and preview thumbnails (`D-072`). Mirrors `wallpapers/models.py:compute_crop_box()`.
+ * Pure non-destructive focal-point crop math (`D-072`). Mirrors `wallpapers/models.py:compute_crop_box()`.
  */
 
 export interface PhotoCrop {
@@ -18,17 +17,10 @@ export interface CropSourceRect {
 
 export type CropPreviewAspect = "square" | "round" | "widescreen";
 
-export const DEFAULT_PHOTO_CROP: Readonly<PhotoCrop> = {
-  x: 0.5,
-  y: 0.5,
-  zoom: 1,
-};
+export const DEFAULT_PHOTO_CROP: Readonly<PhotoCrop> = { x: 0.5, y: 0.5, zoom: 1 };
 
 export function clampNum(val: number, min: number, max: number): number {
-  if (!Number.isFinite(val)) return min;
-  if (val < min) return min;
-  if (val > max) return max;
-  return val;
+  return !Number.isFinite(val) || val < min ? min : val > max ? max : val;
 }
 
 export function normalizePhotoCrop(raw?: Partial<PhotoCrop> | null): PhotoCrop {
@@ -39,11 +31,6 @@ export function normalizePhotoCrop(raw?: Partial<PhotoCrop> | null): PhotoCrop {
   };
 }
 
-/**
- * Computes the source rectangle `[sx, sy, sw, sh]` within `(srcW, srcH)` that
- * cover-fills `(dstW, dstH)` centered on `(crop.x, crop.y)` at `crop.zoom`,
- * clamped strictly inside the source bounds so zero black bars ever appear.
- */
 export function computeCropSourceRect(
   srcW: number,
   srcH: number,
@@ -53,40 +40,18 @@ export function computeCropSourceRect(
 ): CropSourceRect {
   const safeSrcW = Number.isFinite(srcW) && srcW >= 1 ? srcW : 1;
   const safeSrcH = Number.isFinite(srcH) && srcH >= 1 ? srcH : 1;
-  const safeDstW = Number.isFinite(dstW) && dstW >= 1 ? dstW : 1;
-  const safeDstH = Number.isFinite(dstH) && dstH >= 1 ? dstH : 1;
+  const dstAspect = (Number.isFinite(dstW) && dstW >= 1 ? dstW : 1) / (Number.isFinite(dstH) && dstH >= 1 ? dstH : 1);
   const zoom = clampNum(crop.zoom, 1, 3);
-
-  const srcAspect = safeSrcW / safeSrcH;
-  const dstAspect = safeDstW / safeDstH;
-
-  let baseW: number;
-  let baseH: number;
-  if (srcAspect > dstAspect) {
-    baseH = safeSrcH;
-    baseW = safeSrcH * dstAspect;
-  } else {
-    baseW = safeSrcW;
-    baseH = safeSrcW / dstAspect;
-  }
-
+  const wider = safeSrcW / safeSrcH > dstAspect;
+  const baseW = wider ? safeSrcH * dstAspect : safeSrcW;
+  const baseH = wider ? safeSrcH : safeSrcW / dstAspect;
   const sw = Math.min(safeSrcW, baseW / zoom);
   const sh = Math.min(safeSrcH, baseH / zoom);
-
-  const cx = clampNum(crop.x, 0, 1) * safeSrcW;
-  const cy = clampNum(crop.y, 0, 1) * safeSrcH;
-
-  const sx = clampNum(cx - sw / 2, 0, Math.max(0, safeSrcW - sw));
-  const sy = clampNum(cy - sh / 2, 0, Math.max(0, safeSrcH - sh));
-
+  const sx = clampNum(clampNum(crop.x, 0, 1) * safeSrcW - sw / 2, 0, Math.max(0, safeSrcW - sw));
+  const sy = clampNum(clampNum(crop.y, 0, 1) * safeSrcH - sh / 2, 0, Math.max(0, safeSrcH - sh));
   return { sx, sy, sw, sh };
 }
 
-/**
- * Applies a pointer drag delta `(dxPx, dyPx)` in canvas coordinates to the
- * normalized focal point `(crop.x, crop.y)`, clamping inside the reachable
- * pan window so dragging never accumulates dead-zone slack past image edges.
- */
 export function applyCanvasPanDelta(
   crop: PhotoCrop,
   dxPx: number,
@@ -96,24 +61,14 @@ export function applyCanvasPanDelta(
   canvasW: number,
   canvasH: number,
 ): PhotoCrop {
-  if (srcW <= 0 || srcH <= 0 || canvasW <= 0 || canvasH <= 0) {
-    return normalizePhotoCrop(crop);
-  }
+  if (srcW <= 0 || srcH <= 0 || canvasW <= 0 || canvasH <= 0) return normalizePhotoCrop(crop);
   const rect = computeCropSourceRect(srcW, srcH, canvasW, canvasH, crop);
   const halfFracX = rect.sw / (2 * srcW);
   const halfFracY = rect.sh / (2 * srcH);
-
-  const minX = Math.min(0.5, halfFracX);
-  const maxX = Math.max(0.5, 1 - halfFracX);
-  const minY = Math.min(0.5, halfFracY);
-  const maxY = Math.max(0.5, 1 - halfFracY);
-
   const curCenterX = (rect.sx + rect.sw / 2) / srcW;
   const curCenterY = (rect.sy + rect.sh / 2) / srcH;
-
-  const nextX = clampNum(curCenterX - (dxPx / canvasW) * (rect.sw / srcW), minX, maxX);
-  const nextY = clampNum(curCenterY - (dyPx / canvasH) * (rect.sh / srcH), minY, maxY);
-
+  const nextX = clampNum(curCenterX - (dxPx / canvasW) * (rect.sw / srcW), Math.min(0.5, halfFracX), Math.max(0.5, 1 - halfFracX));
+  const nextY = clampNum(curCenterY - (dyPx / canvasH) * (rect.sh / srcH), Math.min(0.5, halfFracY), Math.max(0.5, 1 - halfFracY));
   return {
     x: Math.round(nextX * 1000) / 1000,
     y: Math.round(nextY * 1000) / 1000,
@@ -121,12 +76,6 @@ export function applyCanvasPanDelta(
   };
 }
 
-/**
- * Returns canvas pixel dimensions for a crop preview aspect preset.
- */
 export function cropPreviewCanvasSize(aspect: CropPreviewAspect): { width: number; height: number } {
-  if (aspect === "widescreen") {
-    return { width: 320, height: 180 };
-  }
-  return { width: 260, height: 260 };
+  return aspect === "widescreen" ? { width: 320, height: 180 } : { width: 260, height: 260 };
 }

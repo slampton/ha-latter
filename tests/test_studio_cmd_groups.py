@@ -91,11 +91,10 @@ async def test_studio_commands_device_groups_and_backup_restore(
     assert coord.device_group == "guest_suites"
     assert coord.get_device_pref("docked_idle_timeout") == "2_min"
     assert coord.get_device_pref("screensaver_mode") == "always"
-    sys_ctrl_by_pref = {
-        c["pref_key"]: c
-        for c in baseline_state["system_controls"]
-        if c.get("pref_key")
-    }
+    dev_row = next(
+        d for d in baseline_state["system_devices"] if d["subentry_id"] == coord.subentry_id
+    )
+    dev_prefs = dev_row["prefs"]
     for op_key in (
         "ble_beacon_enabled",
         "ble_auto_switch",
@@ -108,13 +107,7 @@ async def test_studio_commands_device_groups_and_backup_restore(
         "games_items",
         "do_not_disturb",
     ):
-        assert op_key in sys_ctrl_by_pref
-    assert sys_ctrl_by_pref["tools_items"]["section"] == "interface"
-    assert "tier" not in sys_ctrl_by_pref["tools_items"]
-    assert sys_ctrl_by_pref["tools_items"]["domain"] == "pills"
-    assert sys_ctrl_by_pref["games_items"]["section"] == "interface"
-    assert "tier" not in sys_ctrl_by_pref["games_items"]
-    assert sys_ctrl_by_pref["games_items"]["domain"] == "pills"
+        assert op_key in dev_prefs
 
     # Appearance batch update preserves group assignment (including tools_items, games_items, & shortcut styling)
     await _sys_cmd(
@@ -224,9 +217,17 @@ async def test_studio_commands_device_groups_and_backup_restore(
     assert conn.errors[-1][1] == "wrong_scope"
     conn.errors.clear()
 
-    # 3) Backup Export & Import (System + Device scopes) & Device Reset
+    # 3) Backup Export & Import (System + Device scopes) & Device Reset via canonical system/device command WS
     msg_seq += 1
-    await call_ws(hass, conn, msg_seq, "latter/system/export", studio_rev=STUDIO_REV)
+    await call_ws(
+        hass,
+        conn,
+        msg_seq,
+        "latter/system/command",
+        command="export_system_backup",
+        payload={},
+        studio_rev=STUDIO_REV,
+    )
     sys_bundle = conn.results[-1][1]["bundle"]
     assert sys_bundle["scope"] == "system"
     assert "photo_collections" in sys_bundle
@@ -238,8 +239,9 @@ async def test_studio_commands_device_groups_and_backup_restore(
         hass,
         conn,
         msg_seq,
-        "latter/system/import",
-        bundle=sys_bundle,
+        "latter/system/command",
+        command="import_system_backup",
+        payload={"bundle": sys_bundle},
         studio_rev=STUDIO_REV,
     )
     assert not conn.errors
@@ -249,8 +251,10 @@ async def test_studio_commands_device_groups_and_backup_restore(
         hass,
         conn,
         msg_seq,
-        "latter/device/export",
+        "latter/device/command",
+        command="export_device_backup",
         subentry_id=coord.subentry_id,
+        payload={},
         studio_rev=STUDIO_REV,
     )
     dev_bundle = conn.results[-1][1]["bundle"]
@@ -273,9 +277,10 @@ async def test_studio_commands_device_groups_and_backup_restore(
         hass,
         conn,
         msg_seq,
-        "latter/device/import",
+        "latter/device/command",
+        command="import_device_backup",
         subentry_id=coord.subentry_id,
-        bundle=dev_bundle,
+        payload={"bundle": dev_bundle},
         studio_rev=STUDIO_REV,
     )
     assert not conn.errors
@@ -289,10 +294,10 @@ async def test_studio_commands_device_groups_and_backup_restore(
         hass,
         conn,
         msg_seq,
-        "latter/device/reset",
+        "latter/device/command",
+        command="reset_device",
         subentry_id=coord.subentry_id,
-        device_settings=True,
-        latter_options=True,
+        payload={"device_settings": True, "latter_options": True},
         studio_rev=STUDIO_REV,
     )
     assert not conn.errors

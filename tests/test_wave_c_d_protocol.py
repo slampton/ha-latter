@@ -476,7 +476,7 @@ async def test_incremental_device_prefs_patch_and_granular_domain_invalidation(
         assert coord.domain_cache.get_payload("device_runtime_config") is not None
 
         coord.domain_cache.get_device_media_urls_payload()
-        coord.async_dispatch_notification(
+        coord.intercom.async_dispatch_notification(
             title="Test", message="Isolated alert", priority="normal", duration=10
         )
         assert coord.domain_cache.get_payload("area_telemetry") is not None

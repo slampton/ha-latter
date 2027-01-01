@@ -61,17 +61,13 @@ from ..const import (
 )
 from ..coordinator import LatterCoordinator
 from ..hub_registry import (
+    async_save_global_config,
     get_area_state_index,
     get_domain_data,
     get_global_config,
     get_latter_system,
     get_system_config_lock,
     peek_domain_data,
-)
-from ..hub_sync import (
-    async_broadcast_global_config,
-    async_refresh_hub_calendar,
-    async_save_global_config,
 )
 from ..intercom.call_hub import get_call_hub
 from ..media.browse import async_browse_media_items
@@ -97,6 +93,7 @@ from ..protocol_specs import (
     parse_home_categories,
 )
 from ..remotes import async_execute_remote_action
+from ..system_hub import async_broadcast_global_config
 from .rpc_slots import (
     async_execute_calendar_create_event,
     async_execute_calendar_delete_event,
@@ -645,7 +642,9 @@ class LatterRpcDispatcher:
         speaker = str(data.get("entity_id") or "").strip()
         transfer_queue = parse_bool(data.get("transfer_queue"), default=True)
         if speaker:
-            coord.async_set_active_speaker(speaker, transfer_queue=transfer_queue)
+            coord.media.async_set_active_speaker(
+                speaker, transfer_queue=transfer_queue
+            )
 
     async def _rpc_set_active_area(
         self, coord: LatterCoordinator, data: dict[str, object]
@@ -700,7 +699,7 @@ class LatterRpcDispatcher:
         changes = raw_changes if isinstance(raw_changes, Mapping) else None
         boot_id = str(data.get("boot_id") or "").strip()
         client_seq = max(0, parse_int(data.get("client_seq"), 0))
-        await coord.async_handle_set_device_prefs(
+        await coord.prefs.async_handle_set_device_prefs(
             base_seq=base_seq,
             changes_raw=changes,
             boot_id=boot_id,
@@ -787,7 +786,7 @@ class LatterRpcDispatcher:
             if isinstance(raw_gm, list)
             else (raw_gm if isinstance(raw_gm, str) else None)
         )
-        await coord.async_execute_media_command(
+        await coord.media.async_execute_media_command(
             command=command,
             speaker=str(speaker) if speaker else None,
             seek_position=seek_pos,
@@ -1156,14 +1155,13 @@ class LatterRpcDispatcher:
         )
         sys_obj = get_latter_system(self.hass)
         if sys_obj is not None:
-            await async_refresh_hub_calendar(
-                sys_obj,
+            await sys_obj.async_refresh_calendar_agenda(
                 days=_DEFAULT_CALENDAR_FETCH_DAYS,
                 coalesce=True,
                 exclude_subentry_id=coord.subentry_id,
             )
         else:
-            await coord.async_refresh_calendar_agenda(
+            await coord.domain_cache.async_refresh_calendar_agenda(
                 days=_DEFAULT_CALENDAR_FETCH_DAYS,
                 exclude_subentry_id=coord.subentry_id,
             )

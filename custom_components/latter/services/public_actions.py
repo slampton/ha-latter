@@ -126,7 +126,7 @@ async def _async_deliver_notify_to_coord(
         in_dnd and bool(env.cam_ent)
     )
     coord_chime = False if suppress_quiet else env.card_chime
-    coord.async_dispatch_notification(
+    coord.intercom.async_dispatch_notification(
         title=env.title,
         message=env.message,
         priority=env.priority,
@@ -238,7 +238,7 @@ async def _async_handle_set_active_speaker(call: ServiceCall) -> None:
     speaker = str(call.data["entity_id"])
     transfer_queue = parse_bool(call.data.get("transfer_queue"), default=True)
     coord = resolve_coordinator_from_call(call.hass, call)
-    coord.async_set_active_speaker(speaker, transfer_queue=transfer_queue)
+    coord.media.async_set_active_speaker(speaker, transfer_queue=transfer_queue)
 
 
 async def _async_handle_reset_device(call: ServiceCall) -> None:

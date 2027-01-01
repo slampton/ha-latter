@@ -329,13 +329,12 @@ def _validate_command_policies(studio_contract: dict[str, Any]) -> None:
         raise ValueError("studio_contract.json['studio_contract']['command_policies'] must be a non-empty object")
     sys_set = set(studio_contract["system_commands"])
     dev_set = set(studio_contract["device_commands"])
-    lifecycle_set = set(studio_contract.get("lifecycle_commands", ()))
-    expected = sys_set | dev_set | lifecycle_set
+    expected = sys_set | dev_set
     if set(policies.keys()) != expected:
         missing = sorted(expected - set(policies.keys()))
         extra = sorted(set(policies.keys()) - expected)
         raise ValueError(
-            "1:1 mismatch between command_policies and system/device/lifecycle commands "
+            "1:1 mismatch between command_policies and system/device commands "
             f"(missing={missing}, extra={extra})"
         )
     admin_only = set(studio_contract["admin_ui_only_commands"])
@@ -392,7 +391,6 @@ def validate_contracts(
         "allowed_device_actions",
         "system_commands",
         "device_commands",
-        "lifecycle_commands",
         "admin_ui_only_commands",
         "group_drift_exempt_keys",
     ):

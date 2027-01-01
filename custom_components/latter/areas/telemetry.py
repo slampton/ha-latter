@@ -470,7 +470,7 @@ def build_home_hub_catalog_payload(coordinator: Any) -> tuple[str, dict[str, Any
     }
     res = (avail_home_cats or "unconfigured", hh_attrs)
     coordinator.domain_cache.set_payload(
-        "home_hub_catalog", (time.monotonic(), res), rev=cat_rev
+        "home_hub_catalog", (time.monotonic(), res)
     )
     return res
 
@@ -557,7 +557,7 @@ def build_home_hub_live_payload(coordinator: Any) -> tuple[str, dict[str, Any]]:
     }
     res = (cat_state, attrs)
     coordinator.domain_cache.set_payload(
-        "home_hub_live", (time.monotonic(), res), rev=live_rev
+        "home_hub_live", (time.monotonic(), res)
     )
     return res
 
@@ -604,7 +604,7 @@ def build_cameras_catalog_payload(coordinator: Any) -> tuple[str, dict[str, Any]
     }
     res = (str(len(cameras_summary)), cam_attrs)
     coordinator.domain_cache.set_payload(
-        "cameras_catalog", (time.monotonic(), res), rev=cam_rev
+        "cameras_catalog", (time.monotonic(), res)
     )
     return res
 
@@ -639,7 +639,7 @@ def build_intercom_call_payload(coordinator: Any) -> tuple[str, dict[str, Any]]:
     }
     res = (view.state, attrs)
     coordinator.domain_cache.set_payload(
-        "intercom_call", (time.monotonic(), res), rev=call_rev
+        "intercom_call", (time.monotonic(), res)
     )
     return res
 
@@ -664,7 +664,7 @@ def build_intercom_peers_payload(coordinator: Any) -> tuple[str, dict[str, Any]]
     }
     res = (str(len(peers)), attrs)
     coordinator.domain_cache.set_payload(
-        "intercom_peers", (time.monotonic(), res), rev=peers_rev
+        "intercom_peers", (time.monotonic(), res)
     )
     return res
 
@@ -760,7 +760,7 @@ def build_area_telemetry_payload(coordinator: Any) -> tuple[str, dict[str, Any]]
     }
     res = (area_name, area_attrs)
     coordinator.domain_cache.set_payload(
-        "area_telemetry", (time.monotonic(), res), rev=area_rev
+        "area_telemetry", (time.monotonic(), res)
     )
     return res
 
@@ -775,7 +775,7 @@ def build_device_media_urls_payload(coordinator: Any) -> tuple[str, dict[str, An
 
     wallpaper_url = coordinator.visuals.build_wallpaper_url()
     screensaver_photo_url = coordinator.visuals.build_screensaver_photo_url()
-    va_asset_url = ""
+    va_asset_url = coordinator.visuals.build_va_asset_url()
     rev, payload = coordinator.transport.pack_domain_payload(
         "device_media_urls",
         wallpaper_url,
@@ -789,9 +789,14 @@ def build_device_media_urls_payload(coordinator: Any) -> tuple[str, dict[str, An
         "rev": rev,
         "payload": payload,
     }
-    res = ("configured" if (wallpaper_url or screensaver_photo_url) else "empty", attrs)
+    res = (
+        "configured"
+        if (wallpaper_url or screensaver_photo_url or va_asset_url)
+        else "empty",
+        attrs,
+    )
     coordinator.domain_cache.set_payload(
-        "device_media_urls", (time.monotonic(), res), rev=rev
+        "device_media_urls", (time.monotonic(), res)
     )
     return res
 
@@ -836,7 +841,7 @@ def build_device_runtime_config_payload(coordinator: Any) -> tuple[str, dict[str
     }
     res = (coordinator.site_id or "primary", attrs)
     coordinator.domain_cache.set_payload(
-        "device_runtime_config", (time.monotonic(), res), rev=rev
+        "device_runtime_config", (time.monotonic(), res)
     )
     return res
 

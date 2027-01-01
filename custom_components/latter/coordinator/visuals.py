@@ -224,6 +224,21 @@ class CoordinatorVisuals:
             mode="screensaver",
         )
 
+    def build_va_asset_url(self) -> str:
+        """Build the signed LAN URL for `va_jazzy.lpk2` when `va_visual_profile == 'jazzy'`."""
+        if self._coord.is_ble_tag:
+            return ""
+        profile = (
+            str(self._coord.get_device_pref("va_visual_profile") or "")
+            .strip()
+            .lower()
+        )
+        if profile != "jazzy":
+            return ""
+        return self._coord.transport.url_signer.build_va_asset_url(
+            self._coord.device_slug, "jazzy"
+        )
+
     def resolve_wallpaper_rotation_pool(self) -> list[str]:
         """Return valid photo IDs in the Device's active Wallpaper pool."""
         return resolve_photo_pool(
@@ -310,7 +325,7 @@ class CoordinatorVisuals:
         @callback
         def _on_wallpaper_tick(_now: datetime) -> None:
             if (
-                not self._coord.radio_connected
+                not self._coord.transport.radio_connected
                 or self._coord.prefs.display_power_state != 0
             ):
                 return
@@ -361,7 +376,7 @@ class CoordinatorVisuals:
         def _on_screensaver_tick(_now: datetime) -> None:
             if (
                 not self.screensaver_photo_frame_active
-                or not self._coord.radio_connected
+                or not self._coord.transport.radio_connected
                 or self._coord.prefs.display_power_state != 1
             ):
                 return

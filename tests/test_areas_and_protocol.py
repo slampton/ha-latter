@@ -1605,10 +1605,15 @@ async def test_areas_telemetry_listeners_fallback_debounce_and_shortcuts(
     entry, _sys_obj, coord = await setup_latter_hub(hass)
     ensure_area(hass, "Empty Zone", area_id="empty_zone")
 
-    # 1. Broadcast phrases fallback when coordinator.broadcast_phrases is not a list/tuple
+    # 1. Broadcast phrases fallback when coordinator.prefs.broadcast_phrases is not a list/tuple
+    import dataclasses
+
     coord.domain_cache.clear("home_hub_catalog")
     with patch.object(
-        type(coord.prefs), "broadcast_phrases", new_callable=PropertyMock, return_value=None
+        type(coord.prefs),
+        "cfg",
+        new_callable=PropertyMock,
+        return_value=dataclasses.replace(coord.cfg, broadcast_phrases=None),  # type: ignore[arg-type]
     ):
         _name, attrs = build_home_hub_catalog_payload(coord)
     assert len(attrs["broadcast_phrases"]) == len(DEFAULT_BROADCAST_PHRASES)

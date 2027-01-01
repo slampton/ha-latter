@@ -66,10 +66,7 @@ test.describe("Device Groups, Non-Detaching DND & WAI-ARIA Modals E2E", () => {
     const batchCard = page.locator("#card-batch-controls");
     await expect(page.locator("#btn-batch-apply")).toBeDisabled();
     await batchCard.locator("summary", { hasText: "Power" }).click();
-    await batchCard
-      .locator(".settings-row", { hasText: "Do not disturb" })
-      .locator('input[type="checkbox"]')
-      .click();
+    await batchCard.getByRole("switch", { name: "Do not disturb", exact: true }).click();
     await expect(page.locator("#btn-batch-apply")).toBeEnabled();
 
     await page.locator("#btn-batch-apply").click();

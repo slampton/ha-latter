@@ -36,13 +36,14 @@ from ...groups.device_groups import (
     seed_group_baseline_from_coordinator,
 )
 from ...hub_registry import (
+    async_save_global_config,
     get_global_config,
     get_system_config_lock,
     iter_coordinators,
 )
-from ...hub_sync import async_broadcast_global_config, async_save_global_config
 from ...protocol_specs import STUDIO_LIMITS
 from ...repairs import async_audit_coordinator_health
+from ...system_hub import async_broadcast_global_config
 from ..schema_helpers import (
     non_bool_int as _non_bool_int,
     str_cap as _str_cap,
@@ -53,7 +54,6 @@ from ..state_gates import (
     DEFAULT_STUDIO_ACTOR,
     SENSITIVE_PERIMETER_CONFIG_KEYS,
     ActorContext,
-    actor_allows_site,
     find_by_subentry_id,
 )
 from .common import (
@@ -335,11 +335,7 @@ async def _cmd_update_group_baseline(
         if grp is None:
             raise StudioCommandError("not_found", f"Unknown Device Group '{g_id}'")
 
-        all_coords = [
-            c
-            for c in iter_coordinators(hass)
-            if actor_allows_site(actor, c.site_id)
-        ]
+        all_coords = list(iter_coordinators(hass))
         member_targets = [
             c for c in all_coords if not c.is_ble_tag and c.device_group == g_id
         ]
@@ -636,9 +632,7 @@ async def _cmd_apply_batch_device_setting(
             check_expected_system_rev_locked(hass, body)
     allow_sensitive = actor.can_modify_perimeter
     raw_target = str(body.get("target") or "all").strip() or "all"
-    all_coords_full = [
-        c for c in iter_coordinators(hass) if actor_allows_site(actor, c.site_id)
-    ]
+    all_coords_full = list(iter_coordinators(hass))
     all_coords = [c for c in all_coords_full if not c.is_ble_tag]
     per_device = _extract_per_device_batch_patches(
         body, all_coords, global_cfg, allow_sensitive=allow_sensitive

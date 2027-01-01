@@ -58,18 +58,6 @@ async def test_studio_rev_mismatch_on_all_read_and_mutation_endpoints(
                 "studio_rev": 999,
             },
         ),
-        ("latter/system/export", {"studio_rev": 999}),
-        ("latter/device/export", {"subentry_id": coord.subentry_id, "studio_rev": 999}),
-        ("latter/system/import", {"bundle": {"scope": "system"}, "studio_rev": 999}),
-        (
-            "latter/device/import",
-            {
-                "subentry_id": coord.subentry_id,
-                "bundle": {"scope": "device"},
-                "studio_rev": 999,
-            },
-        ),
-        ("latter/device/reset", {"subentry_id": coord.subentry_id, "studio_rev": 999}),
     ]
     msg_id = 0
     for ws_type, extra in endpoints:
@@ -439,7 +427,7 @@ async def test_unplugged_esphome_device_with_restore_selects_is_offline_and_noti
         await hass.async_block_till_done()
 
         assert listener_hits >= 1
-        assert coord.is_device_online() is False
+        assert coord.transport.is_device_online() is False
         st_offline = build_studio_state_payload(hass, coord)
         dev_offline = next(
             d
@@ -470,7 +458,7 @@ async def test_device_actions_telemetry_and_dnd_entities(
         device_id=coord.esphome_device_id,
     )
     hass.states.async_set(wifi_eid, "-46")
-    assert coord.radio_connected is True
+    assert coord.transport.radio_connected is True
 
     conn = make_ws_connection(hass)
     msg_id = 0
@@ -645,7 +633,11 @@ async def test_save_device_config_group_change_plus_explicit_writes_once(
     payload = res["result"]
     assert payload["device_config_rev"] == orig_rev + 1
     assert "system_config_rev" in payload
-    assert "system_controls" in payload
+    assert "system_devices" in payload
+    dev_item = next(
+        d for d in payload["system_devices"] if d["subentry_id"] == coord.subentry_id
+    )
+    assert dev_item["prefs"]["day_brightness"] == 72
     assert "device_photo_previews" in payload
     for omitted in (
         "discovered_ble_devices",

@@ -7,6 +7,7 @@ import hashlib
 from http import HTTPStatus
 import ipaddress
 import logging
+from pathlib import Path
 import time
 from typing import Any, Final, TypedDict, Unpack
 
@@ -23,6 +24,7 @@ from homeassistant.helpers.network import NoURLAvailableError, get_url
 
 from ..const import API_ARTWORK_PROXY_PATH, DEFAULT_SITE_ID
 from ..coordinator import LatterCoordinator, resolve_coordinator
+from ..hub_registry import get_domain_data
 from ..media.linking import resolve_ma_counterpart_entity
 from ..media_cache import (
     MAX_ART_CACHE_ENTRIES,
@@ -491,6 +493,11 @@ async def _async_serve_speaker_artwork(
     return build_cached_jpeg_response(request, jpeg_bytes, hit=False)
 
 
+API_VA_ASSET_PROXY_PATH: Final = "/api/latter/va_asset/{target_device}"
+_VA_ASSET_FILES: Final[dict[str, str]] = {"jazzy": "va_jazzy.lpk2"}
+_VA_DATA_DIR: Final[Path] = Path(__file__).resolve().parent.parent / "data"
+
+
 class LatterArtworkTranscoderView(HomeAssistantView):
     """Universal Baseline-JPEG artwork proxy (`/api/latter/artwork/{target_device}`)."""
 
@@ -515,3 +522,70 @@ class LatterArtworkTranscoderView(HomeAssistantView):
                 status=HTTPStatus.NOT_FOUND, text="Unknown target device"
             )
         return await _async_serve_speaker_artwork(self.hass, request, coordinator)
+
+
+class LatterVaAssetView(HomeAssistantView):
+    """LAN-only signed LPK2 voice-character asset view (`/api/latter/va_asset/{target_device}`)."""
+
+    requires_auth = False
+    url = API_VA_ASSET_PROXY_PATH
+    name = "api:latter:va_asset"
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        """Initialize the voice-character binary pack view."""
+        self.hass = hass
+
+    async def get(self, request: web.Request, target_device: str) -> web.Response:
+        """Handle GET /api/latter/va_asset/{target_device}?id=jazzy&sig=..."""
+        if not is_private_or_loopback_client(request):
+            return web.Response(
+                status=HTTPStatus.FORBIDDEN,
+                text="Voice asset proxy requires local LAN client",
+            )
+        coordinator = resolve_coordinator(self.hass, target_device)
+        if coordinator is None or coordinator.is_ble_tag:
+            return web.Response(
+                status=HTTPStatus.NOT_FOUND, text="Unknown target device"
+            )
+        asset_id = str(request.query.get("id") or "jazzy").strip().lower()
+        filename = _VA_ASSET_FILES.get(asset_id)
+        if not filename:
+            return web.Response(
+                status=HTTPStatus.NOT_FOUND, text="Unknown voice asset"
+            )
+        if not coordinator.transport.verify_resource(
+            f"va_asset:{asset_id}",
+            sig=request.query.get("sig"),
+        ):
+            return web.Response(
+                status=HTTPStatus.FORBIDDEN, text="Invalid signature"
+            )
+
+        domain_data = get_domain_data(self.hass)
+        raw_bytes = domain_data.va_asset_cache.get(asset_id)
+        hit = raw_bytes is not None
+        if raw_bytes is None:
+            asset_path = _VA_DATA_DIR / filename
+            try:
+                raw_bytes = await self.hass.async_add_executor_job(
+                    asset_path.read_bytes
+                )
+            except OSError:
+                return web.Response(
+                    status=HTTPStatus.NOT_FOUND, text="Voice asset unavailable"
+                )
+            domain_data.va_asset_cache[asset_id] = raw_bytes
+
+        etag = f'"{hashlib.blake2s(raw_bytes, digest_size=8).hexdigest()}"'
+        headers = {
+            "Cache-Control": "private, max-age=86400",
+            "ETag": etag,
+            "X-Latter-Cache": "HIT" if hit else "MISS",
+        }
+        if _if_none_match_matches(request, etag):
+            return web.Response(status=HTTPStatus.NOT_MODIFIED, headers=headers)
+        return web.Response(
+            body=raw_bytes,
+            content_type="application/octet-stream",
+            headers=headers,
+        )

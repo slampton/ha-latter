@@ -20,7 +20,7 @@ from homeassistant.util import dt as dt_util
 from ..const import CONF_BLE_BEACON_ENABLED, CONF_THEME_COLOR_HEX, DOMAIN
 from ..feeds import async_fetch_calendar_window
 from ..http.signing import UrlSigner
-from ..hub_registry import peek_domain_data, resolve_entity_display_name
+from ..hub_registry import resolve_entity_display_name
 from ..identity import (
     esphome_config_entry_for_device,
     esphome_service,
@@ -460,17 +460,7 @@ class CoordinatorTransport:
         self._unsub_reconnect_post_delay: Callable[[], None] | None = None
         self.last_cal_window: tuple[date, date] | None = None
 
-        domain_data = peek_domain_data(coord.hass)
-        eff_rpc_factory = (
-            rpc_receiver_factory
-            if rpc_receiver_factory is not None
-            else (
-                domain_data.rpc_receiver_factory
-                if domain_data is not None
-                else None
-            )
-        )
-        self._rpc_receiver_factory = eff_rpc_factory
+        self._rpc_receiver_factory = rpc_receiver_factory
         self.rpc_receiver: Any = None
 
     @property
@@ -488,15 +478,13 @@ class CoordinatorTransport:
 
     @callback
     def ensure_rpc_receiver(self) -> None:
-        """Lazily instantiate the RPC receiver from constructor/container DI if not attached."""
+        """Lazily instantiate the RPC receiver from constructor DI if not attached."""
         if self.rpc_receiver is not None:
             return
-        domain_data = peek_domain_data(self._coord.hass)
-        rpc_factory = self._rpc_receiver_factory or (
-            domain_data.rpc_receiver_factory if domain_data is not None else None
-        )
-        if rpc_factory is not None:
-            self.rpc_receiver = rpc_factory(self._coord.hass, self._coord)
+        if self._rpc_receiver_factory is not None:
+            self.rpc_receiver = self._rpc_receiver_factory(
+                self._coord.hass, self._coord
+            )
 
     def next_slots_push_seq(self) -> int:
         self.slots_push_seq += 1

@@ -63,8 +63,12 @@ from ...const import (
     DEFAULT_DEVICE_GROUP,
 )
 from ...coordinator import LatterCoordinator
-from ...groups.device_groups import coordinator_supports_pref
-from ...hub_sync import schedule_unbound_manifest_probes
+from ...groups.device_groups import (
+    BATCH_ALL_DEVICE_KEYS,
+    coordinator_supports_group_key,
+    coordinator_supports_pref,
+    resolve_behavior_key_value,
+)
 from ...identity import (
     device_title,
     esphome_node_name,
@@ -79,6 +83,7 @@ from ...protocol_specs import (
     humanize_device_model_label,
     resolve_device_pref_value,
 )
+from ...system_hub import schedule_unbound_manifest_probes
 from .common import _DeviceEntityLookup, is_coordinator_online_for_studio
 from .photos import resolve_active_photo_thumb_urls
 from .presence import (
@@ -104,7 +109,7 @@ def build_device_prefs_payload(
         if spec.key == CONF_BLE_BEACON_ENABLED:
             val: bool | int | str = coordinator.presence.native_ble_tracking_enabled
         elif spec.key == CONF_THEME_COLOR_HEX:
-            val = coordinator.prefs.device_custom_color
+            val = coordinator.cfg.device_custom_color
         else:
             val = resolve_device_pref_value(dev_data, spec.key)
         opts = list(spec.options)
@@ -180,7 +185,7 @@ def build_quick_actions_payload(
         else is_coordinator_online_for_studio(hass, coordinator)
     )
     can_run_cmd = online and bool(
-        coordinator.is_online
+        coordinator.transport.is_online
         or esphome_service(hass, coordinator.esphome_device_id, "latter_device_command")
     )
     cmd_state = "unknown" if can_run_cmd else "unavailable"
@@ -317,12 +322,46 @@ def _resolve_system_device_status(
     if not is_online:
         return (
             ("offline", "Sleeping")
-            if coord.is_ble_sleep_expected()
+            if coord.presence.is_ble_sleep_expected()
             else ("offline", "Offline")
         )
     if has_update:
         return "update", "Update available"
     return "online", "Online"
+
+
+def _build_system_device_prefs_map(coord: LatterCoordinator) -> dict[str, Any]:
+    """Return resolved preference & batchable option values for client-derived Batch Controls."""
+    if coord.is_ble_tag:
+        return {}
+    dev_data = coord.device_data
+    out: dict[str, Any] = {}
+    for spec in DEVICE_PREF_SPECS:
+        if not coordinator_supports_pref(coord, spec):
+            continue
+        if spec.key == CONF_BLE_BEACON_ENABLED:
+            val: Any = coord.presence.native_ble_tracking_enabled
+        elif spec.key == CONF_THEME_COLOR_HEX:
+            val = coord.cfg.device_custom_color
+        else:
+            val = resolve_device_pref_value(dev_data, spec.key)
+            if (
+                spec.key == "start_screen"
+                and not resolve_device_pref_value(dev_data, "home_screen_enabled")
+                and val == "home"
+            ):
+                val = "time_app"
+        out[spec.key] = val
+    for bkey in BATCH_ALL_DEVICE_KEYS:
+        if bkey in out or not coordinator_supports_group_key(coord, bkey):
+            continue
+        if bkey == CONF_WALLPAPER_SOURCE:
+            out[bkey] = coord.visuals.wallpaper_source or str(
+                resolve_behavior_key_value(dev_data, bkey) or ""
+            )
+        else:
+            out[bkey] = resolve_behavior_key_value(dev_data, bkey)
+    return out
 
 
 def build_system_device_item(
@@ -452,7 +491,8 @@ def build_system_device_item(
         "is_roaming": coord.is_roaming_device,
         "hw_jpeg": coord.supports_hw_jpeg,
         "device_group": c_grp,
-        "device_remote_group": coord.prefs.device_remote_group,
+        "device_remote_group": coord.cfg.device_remote_group,
+        "prefs": _build_system_device_prefs_map(coord),
         "device_group_name": (
             ("Phones" if c_ble_cat == "phone" else "BLE tags")
             if coord.is_ble_tag
@@ -769,7 +809,9 @@ def build_device_live_payload(
         "fw_update_entity": fw_update_entity,
         "fw_update_available": any(it.get("state") == "on" for it in update_items),
         "effective_security_pin_policy": coordinator.prefs.security_pin_policy,
-        "is_ble_sleep_expected": bool(coordinator.is_ble_sleep_expected()),
+        "is_ble_sleep_expected": bool(
+            coordinator.presence.is_ble_sleep_expected()
+        ),
     }
     if presence_grid is not None:
         live["area_presence_grid"] = presence_grid

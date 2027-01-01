@@ -305,7 +305,7 @@ async def test_stage2_manifest_video_caps_studio_and_http_streaming(
         assert cat_cams["camera.backyard"]["stream_kind"] == "snapshot"
 
         # Dispatch doorbell alert (delivered via latter_show_notification) and verify cameras_catalog[6..7]
-        coord.async_dispatch_notification(
+        coord.intercom.async_dispatch_notification(
             title="Doorbell Ringing",
             message="Visitor at Front Door",
             priority="critical",
@@ -477,7 +477,7 @@ async def test_stage2_manifest_video_caps_studio_and_http_streaming(
         assert r_hidden.status == 403
 
         # Single-entity alert_camera_url for a System camera hidden from visible list still succeeds while active alert
-        coord.async_dispatch_notification(
+        coord.intercom.async_dispatch_notification(
             title="Doorbell Ringing",
             message="Visitor at Backyard",
             priority="critical",

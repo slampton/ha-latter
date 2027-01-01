@@ -13,12 +13,13 @@ from homeassistant.helpers import device_registry as dr
 
 from .audit_log import iter_audit_stores
 from .coordinator import LatterCoordinator, resolve_coordinator
-from .hub_registry import LatterSystemHub, get_latter_system
+from .hub_registry import get_latter_system
 from .intercom.call_hub import peek_call_hub
 from .media.ma_backend import probe_ma_capabilities
 from .presence.ble_registry import get_all_scanners_diagnostic_map
 from .protocol_codec import get_proto_truncation_stats
 from .site_runtime import get_site_runtime, iter_site_runtimes
+from .system_hub import LatterSystemHub
 
 REDACTED = "**REDACTED**"
 
@@ -40,6 +41,7 @@ REDACTED_FIELD_KEYS: frozenset[str] = frozenset(
         "security_pin",
         "security_pin_hash",
         "system_ble_uuid",
+        "va_asset_url",
         "wallpaper_url",
         "ws_url",
     }

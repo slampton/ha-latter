@@ -1,6 +1,6 @@
 // AUTO-GENERATED FROM protocol_v1.json + studio_contract.json BY tools/gen_studio_schema.py — DO NOT EDIT MANUALLY.
 
-export const STUDIO_REV = 93;
+export const STUDIO_REV = 94;
 export const PROTOCOL_REV = 3;
 export const MIN_PROTOCOL_REV = 3;
 
@@ -224,6 +224,8 @@ const SYSTEM_WS_COMMAND_LIST = [
   "save_system_config",
   "rotate_signing_key",
   "set_security_pin",
+  "export_system_backup",
+  "import_system_backup",
 ] as const;
 
 export type SystemWsCommand = (typeof SYSTEM_WS_COMMAND_LIST)[number];
@@ -236,6 +238,9 @@ const DEVICE_WS_COMMAND_LIST = [
   "set_device_photo_pool",
   "save_device_config",
   "copy_pinned_from_device",
+  "export_device_backup",
+  "import_device_backup",
+  "reset_device",
 ] as const;
 
 export type DeviceWsCommand = (typeof DEVICE_WS_COMMAND_LIST)[number];

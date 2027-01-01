@@ -192,8 +192,24 @@ async def build_golden_querybus_snapshots(
             },
             actor=admin,
         ),
-        "presence": qbus.query("presence", {}, actor=admin),
-        "photos": qbus.query("photos", {}, actor=admin),
+        "presence": qbus.query(
+            "resource_snapshot",
+            {
+                "resources": ["presence"],
+                "include_catalog": False,
+                "include_locale": False,
+            },
+            actor=admin,
+        ),
+        "photos": qbus.query(
+            "resource_snapshot",
+            {
+                "resources": ["photos"],
+                "include_catalog": False,
+                "include_locale": False,
+            },
+            actor=admin,
+        ),
     }
     return entry, snapshots
 
@@ -224,7 +240,7 @@ async def test_in_memory_querybus_and_e2e_payload_contract_parity(
 
         assert sys_only["subentry_id"] == ""
         assert sys_only.get("device_photo_previews") is None
-        assert len(presence["area_presence_grid"]) >= 2
+        assert len(presence["live"]["area_presence_grid"]) >= 2
         assert isinstance(photos["photo_collections"], list)
         assert isinstance(photos["photo_library_counts"], dict)
         assert isinstance(photos["wallpaper_token"], (int, str))

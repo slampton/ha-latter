@@ -1,10 +1,5 @@
 /**
- * System Photo Library View (`photos`, `/latter/system/photos`, `D-072`):
- * - Full-width Photo library card with Upload photos (`.btn-primary`), Import from Media (`.btn-secondary`),
- *   and New collection (`.btn-secondary`) header actions
- * - Collection filter strip (All, Defaults, My photos, Uncategorized + user collections with Rename/Delete)
- * - Live name search, pagination (36/page), Select bulk mode (assign/remove collection, confirmed batch delete),
- *   and click-to-edit Photo Editor & Crop Modal.
+ * System Photo Library View (`photos`, `/latter/system/photos`, `D-072`).
  */
 
 import { renderCard } from "../components/controls.js";
@@ -18,10 +13,7 @@ import {
   VIRTUAL_COLLECTION_UPLOADS,
 } from "../constants.js";
 import { focusSafe, html, live, nothing, repeat, type TemplateResult } from "../lib/lit.js";
-import {
-  isPhotoDynamic,
-  isPhotoUploaded,
-} from "../state/photo-ops.js";
+import { isPhotoDynamic, isPhotoUploaded } from "../state/photo-ops.js";
 import type { StudioStore } from "../state/store.js";
 import { fmtNumber } from "../utils/format.js";
 
@@ -41,10 +33,8 @@ const photosSearchDebounceByStore = new WeakMap<StudioStore, PhotosSearchDebounc
 function cancelPhotosSearchDebounce(store: StudioStore): void {
   const entry = photosSearchDebounceByStore.get(store);
   if (entry) {
-    if (entry.timer !== null) {
-      clearTimeout(entry.timer);
-      entry.timer = null;
-    }
+    if (entry.timer !== null) clearTimeout(entry.timer);
+    entry.timer = null;
     entry.committedQuery = store.photosSearch;
   }
   store.cancelTransientTimer("photos_search");
@@ -59,43 +49,35 @@ function schedulePhotosSearchDebounce(store: StudioStore, rawQuery: string): voi
   store.photosSearch = rawQuery;
   store.photosPage = 1;
   store.cancelTransientTimer("photos_search");
-  if (entry.timer !== null) {
-    clearTimeout(entry.timer);
-    entry.timer = null;
-  }
+  if (entry.timer !== null) clearTimeout(entry.timer);
   entry.timer = setTimeout(() => {
     entry.timer = null;
     entry.committedQuery = store.photosSearch;
     store.cancelTransientTimer("photos_search");
-    if (store.host.isConnected !== false) {
-      void store.entity.loadPhotosPage(true);
-    }
+    if (store.host.isConnected !== false) void store.entity.loadPhotosPage(true);
   }, PHOTOS_SEARCH_DEBOUNCE_MS);
-  store.registerTransientTimer("photos_search", () => {
-    cancelPhotosSearchDebounce(store);
-  });
+  store.registerTransientTimer("photos_search", () => cancelPhotosSearchDebounce(store));
 }
 
 export function renderSystemPhotosView(store: StudioStore): TemplateResult {
   const data = store.state;
   const collections = data?.photo_collections || [];
   const collectionNameMap = new Map(collections.map((c) => [c.id, c.name]));
-
+  const virtualSet = new Set<string>([
+    VIRTUAL_COLLECTION_ALL,
+    VIRTUAL_COLLECTION_DEFAULTS,
+    VIRTUAL_COLLECTION_UPLOADS,
+    VIRTUAL_COLLECTION_UNCATEGORIZED,
+  ]);
   const activeFilter =
-    store.photosFilterCollection === VIRTUAL_COLLECTION_ALL ||
-    store.photosFilterCollection === VIRTUAL_COLLECTION_DEFAULTS ||
-    store.photosFilterCollection === VIRTUAL_COLLECTION_UPLOADS ||
-    store.photosFilterCollection === VIRTUAL_COLLECTION_UNCATEGORIZED ||
-    collections.some((c) => c.id === store.photosFilterCollection)
+    virtualSet.has(store.photosFilterCollection) || collections.some((c) => c.id === store.photosFilterCollection)
       ? store.photosFilterCollection
       : VIRTUAL_COLLECTION_ALL;
 
   const searchEntry = photosSearchDebounceByStore.get(store);
   const activePhotosSearch =
     searchEntry && searchEntry.timer !== null ? searchEntry.committedQuery : store.photosSearch;
-  if (searchEntry && searchEntry.timer === null) {
-    searchEntry.committedQuery = store.photosSearch;
-  }
+  if (searchEntry && searchEntry.timer === null) searchEntry.committedQuery = store.photosSearch;
 
   const desiredQueryKey = `${activeFilter}|${activePhotosSearch.trim()}|${Math.max(1, store.photosPage || 1)}|${data?.wallpaper_token ?? 0}`;
   if (
@@ -106,32 +88,24 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
     (!searchEntry || searchEntry.timer === null)
   ) {
     queueMicrotask(() => {
-      if (store.currentScope === "system" && store.currentViewId === "photos") {
-        void store.entity.loadPhotosPage();
-      }
+      if (store.currentScope === "system" && store.currentViewId === "photos") void store.entity.loadPhotosPage();
     });
   }
 
   const pageData = store.photosPageData;
   const counts = pageData?.counts || data?.photo_library_counts || {};
-  const allCount = Number(counts[VIRTUAL_COLLECTION_ALL] ?? 0);
-  const defaultsCount = Number(counts[VIRTUAL_COLLECTION_DEFAULTS] ?? 0);
-  const uploadedCount = Number(counts[VIRTUAL_COLLECTION_UPLOADS] ?? 0);
-  const uncategorizedCount = Number(counts[VIRTUAL_COLLECTION_UNCATEGORIZED] ?? 0);
-
   const pageItems = pageData?.items || [];
   const totalFiltered = pageData?.total ?? pageItems.length;
   const totalPages = Math.max(1, pageData?.total_pages ?? Math.ceil(totalFiltered / PHOTO_LIBRARY_PAGE_SIZE));
   const currentPage = Math.min(Math.max(1, pageData?.page ?? (store.photosPage || 1)), totalPages);
   const startIdx = (currentPage - 1) * PHOTO_LIBRARY_PAGE_SIZE;
+  const fmtInt = (n: number) => fmtNumber(n, store.hass, 0);
 
   const selectedCount = store.photosSelectedIds.size;
   let deletableSelectedCount = 0;
   for (const id of store.photosSelectedIds) {
     const item = store.photoKnownMetaCache.get(id);
-    if (item ? isPhotoUploaded(item) : id.startsWith("photo:")) {
-      deletableSelectedCount += 1;
-    }
+    if (item ? isPhotoUploaded(item) : id.startsWith("photo:")) deletableSelectedCount += 1;
   }
 
   const setFilter = (nextFilter: string): void => {
@@ -140,34 +114,12 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
     void store.entity.loadPhotosPage(true);
   };
 
-  const toggleSelectPhoto = (photoId: string): void => {
-    if (store.photosSelectedIds.has(photoId)) {
-      store.photosSelectedIds.delete(photoId);
-    } else {
-      store.photosSelectedIds.add(photoId);
-    }
-    store.host.requestUpdate();
-  };
-
   const virtualChips: ReadonlyArray<{ id: string; label: string; count: number }> = [
-    { id: VIRTUAL_COLLECTION_ALL, label: store.t("photos.filter_all"), count: allCount },
-    {
-      id: VIRTUAL_COLLECTION_DEFAULTS,
-      label: store.t("photos.filter_defaults"),
-      count: defaultsCount,
-    },
-    {
-      id: VIRTUAL_COLLECTION_UPLOADS,
-      label: store.t("photos.filter_my_photos"),
-      count: uploadedCount,
-    },
-    {
-      id: VIRTUAL_COLLECTION_UNCATEGORIZED,
-      label: store.t("photos.filter_uncategorized"),
-      count: uncategorizedCount,
-    },
+    { id: VIRTUAL_COLLECTION_ALL, label: store.t("photos.filter_all"), count: Number(counts[VIRTUAL_COLLECTION_ALL] ?? 0) },
+    { id: VIRTUAL_COLLECTION_DEFAULTS, label: store.t("photos.filter_defaults"), count: Number(counts[VIRTUAL_COLLECTION_DEFAULTS] ?? 0) },
+    { id: VIRTUAL_COLLECTION_UPLOADS, label: store.t("photos.filter_my_photos"), count: Number(counts[VIRTUAL_COLLECTION_UPLOADS] ?? 0) },
+    { id: VIRTUAL_COLLECTION_UNCATEGORIZED, label: store.t("photos.filter_uncategorized"), count: Number(counts[VIRTUAL_COLLECTION_UNCATEGORIZED] ?? 0) },
   ];
-
   const canWritePhotos = store.can("photos.write");
 
   return html`<section id="view-photos" class="stack">
@@ -176,24 +128,8 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
       handoffActive: store.isHandoffTarget("card-photo-library"),
       title: store.t("card.photo_library"),
       subtitle: store.t("photos.subtitle"),
-      headerActions: html`<button
-          type="button"
-          id="btn-photos-upload"
-          ?disabled=${!canWritePhotos}
-          @click=${() => store.entity.openPhotoUploadModal()}
-          class="btn ${store.photosNewCollectionOpen ? "btn-secondary" : "btn-primary"} btn-compact"
-        >
-          ${store.t("photos.upload_btn")}
-        </button>
-        <button
-          type="button"
-          id="btn-photos-import-media"
-          ?disabled=${!canWritePhotos}
-          @click=${() => store.entity.openMediaImportModal()}
-          class="btn btn-secondary btn-compact"
-        >
-          ${store.t("photos.import_media_btn")}
-        </button>
+      headerActions: html`<button type="button" id="btn-photos-upload" ?disabled=${!canWritePhotos} @click=${() => store.entity.openPhotoUploadModal()} class="btn ${store.photosNewCollectionOpen ? "btn-secondary" : "btn-primary"} btn-compact">${store.t("photos.upload_btn")}</button>
+        <button type="button" id="btn-photos-import-media" ?disabled=${!canWritePhotos} @click=${() => store.entity.openMediaImportModal()} class="btn btn-secondary btn-compact">${store.t("photos.import_media_btn")}</button>
         <button
           type="button"
           id="btn-photos-new-collection"
@@ -219,9 +155,7 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
                 aria-label=${store.t("photos.new_collection_btn")}
                 placeholder=${store.t("photos.new_collection_placeholder")}
                 .value=${focusSafe(store.photosNewCollectionName)}
-                @input=${(ev: Event) => {
-                  store.photosNewCollectionName = (ev.currentTarget as HTMLInputElement).value;
-                }}
+                @input=${(ev: Event) => { store.photosNewCollectionName = (ev.currentTarget as HTMLInputElement).value; }}
                 @keydown=${(ev: KeyboardEvent) => {
                   if (isImeSafeEnter(ev)) {
                     ev.preventDefault();
@@ -233,26 +167,8 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
                   }
                 }}
               />
-              <button
-                type="button"
-                id="btn-create-collection-submit"
-                ?disabled=${store.isCommandPending("create_photo_collection")}
-                @click=${() => void store.entity.createPhotoCollection(store.photosNewCollectionName)}
-                class="btn btn-primary btn-compact"
-              >
-                ${store.t("photos.create_collection")}
-              </button>
-              <button
-                type="button"
-                @click=${() => {
-                  store.photosNewCollectionOpen = false;
-                  store.photosNewCollectionName = "";
-                  store.host.requestUpdate();
-                }}
-                class="btn btn-text btn-compact"
-              >
-                ${store.t("action.cancel")}
-              </button>
+              <button type="button" id="btn-create-collection-submit" ?disabled=${store.isCommandPending("create_photo_collection")} @click=${() => void store.entity.createPhotoCollection(store.photosNewCollectionName)} class="btn btn-primary btn-compact">${store.t("photos.create_collection")}</button>
+              <button type="button" @click=${() => { store.photosNewCollectionOpen = false; store.photosNewCollectionName = ""; store.host.requestUpdate(); }} class="btn btn-text btn-compact">${store.t("action.cancel")}</button>
             </div>`
           : nothing}
 
@@ -260,23 +176,15 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
           ${virtualChips.map((chip) => {
             const isActive = activeFilter === chip.id;
             return html`<div class="collection-chip-wrap ${isActive ? "active" : ""}">
-              <button
-                type="button"
-                data-collection-filter=${chip.id}
-                aria-pressed=${isActive ? "true" : "false"}
-                @click=${() => setFilter(chip.id)}
-                class="collection-chip-btn"
-              >
-                <span>${chip.label}</span>
-                <span>(${fmtNumber(chip.count, store.hass, 0)})</span>
+              <button type="button" data-collection-filter=${chip.id} aria-pressed=${isActive ? "true" : "false"} @click=${() => setFilter(chip.id)} class="collection-chip-btn">
+                <span>${chip.label}</span><span>(${fmtInt(chip.count)})</span>
               </button>
             </div>`;
           })}
 
           ${collections.map((col) => {
             const isActive = activeFilter === col.id;
-            const isRenaming = store.photosRenamingCollectionId === col.id;
-            if (isRenaming) {
+            if (store.photosRenamingCollectionId === col.id) {
               return html`<div class="input-action-row">
                 <input
                   type="text"
@@ -285,16 +193,11 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
                   aria-label=${store.t("photos.rename_collection_aria", { name: col.name })}
                   placeholder=${store.t("photos.rename_collection_placeholder")}
                   .value=${focusSafe(store.photosRenamingCollectionName)}
-                  @input=${(ev: Event) => {
-                    store.photosRenamingCollectionName = (ev.currentTarget as HTMLInputElement).value;
-                  }}
+                  @input=${(ev: Event) => { store.photosRenamingCollectionName = (ev.currentTarget as HTMLInputElement).value; }}
                   @keydown=${(ev: KeyboardEvent) => {
                     if (isImeSafeEnter(ev)) {
                       ev.preventDefault();
-                      void store.entity.renamePhotoCollection(
-                        col.id,
-                        store.photosRenamingCollectionName,
-                      );
+                      void store.entity.renamePhotoCollection(col.id, store.photosRenamingCollectionName);
                     } else if (ev.key === "Escape") {
                       store.photosRenamingCollectionId = "";
                       store.photosRenamingCollectionName = "";
@@ -302,51 +205,19 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
                     }
                   }}
                 />
-                <button
-                  type="button"
-                  ?disabled=${store.isCommandPending(`rename_photo_collection:${col.id}`)}
-                  @click=${() =>
-                    void store.entity.renamePhotoCollection(
-                      col.id,
-                      store.photosRenamingCollectionName,
-                    )}
-                  class="btn btn-secondary btn-compact"
-                >
-                  ${store.t("action.save")}
-                </button>
-                <button
-                  type="button"
-                  @click=${() => {
-                    store.photosRenamingCollectionId = "";
-                    store.photosRenamingCollectionName = "";
-                    store.host.requestUpdate();
-                  }}
-                  class="btn btn-text btn-compact"
-                >
-                  ${store.t("action.cancel")}
-                </button>
+                <button type="button" ?disabled=${store.isCommandPending(`rename_photo_collection:${col.id}`)} @click=${() => void store.entity.renamePhotoCollection(col.id, store.photosRenamingCollectionName)} class="btn btn-secondary btn-compact">${store.t("action.save")}</button>
+                <button type="button" @click=${() => { store.photosRenamingCollectionId = ""; store.photosRenamingCollectionName = ""; store.host.requestUpdate(); }} class="btn btn-text btn-compact">${store.t("action.cancel")}</button>
               </div>`;
             }
             return html`<div class="collection-chip-wrap ${isActive ? "active" : ""}">
-              <button
-                type="button"
-                data-collection-filter=${col.id}
-                aria-pressed=${isActive ? "true" : "false"}
-                @click=${() => setFilter(col.id)}
-                class="collection-chip-btn"
-              >
-                <span>${col.name}</span>
-                <span>(${fmtNumber(col.count, store.hass, 0)})</span>
+              <button type="button" data-collection-filter=${col.id} aria-pressed=${isActive ? "true" : "false"} @click=${() => setFilter(col.id)} class="collection-chip-btn">
+                <span>${col.name}</span><span>(${fmtInt(col.count)})</span>
               </button>
               <button
                 type="button"
                 ?disabled=${!canWritePhotos}
                 aria-label=${store.t("photos.rename_collection_aria", { name: col.name })}
-                @click=${() => {
-                  store.photosRenamingCollectionId = col.id;
-                  store.photosRenamingCollectionName = col.name;
-                  store.host.requestUpdate();
-                }}
+                @click=${() => { store.photosRenamingCollectionId = col.id; store.photosRenamingCollectionName = col.name; store.host.requestUpdate(); }}
                 class="collection-chip-action"
               >
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d=${ICON_EDIT} /></svg>
@@ -354,8 +225,7 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
               <button
                 type="button"
                 aria-label=${store.t("photos.delete_collection_aria", { name: col.name })}
-                ?disabled=${!canWritePhotos ||
-                store.isCommandPending(`delete_photo_collection:${col.id}`)}
+                ?disabled=${!canWritePhotos || store.isCommandPending(`delete_photo_collection:${col.id}`)}
                 @click=${() => store.entity.requestDeletePhotoCollection(col.id, col.name)}
                 class="collection-chip-action"
               >
@@ -373,12 +243,7 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
               aria-label=${store.t("photos.search_aria")}
               placeholder=${store.t("photos.search_placeholder")}
               .value=${focusSafe(store.photosSearch)}
-              @input=${(ev: Event) => {
-                schedulePhotosSearchDebounce(
-                  store,
-                  (ev.currentTarget as HTMLInputElement).value,
-                );
-              }}
+              @input=${(ev: Event) => schedulePhotosSearchDebounce(store, (ev.currentTarget as HTMLInputElement).value)}
               class="photo-search-input"
             />
           </search>
@@ -390,16 +255,12 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
               aria-pressed=${String(store.photosSelectMode)}
               @click=${() => {
                 store.photosSelectMode = !store.photosSelectMode;
-                if (!store.photosSelectMode) {
-                  store.photosSelectedIds.clear();
-                }
+                if (!store.photosSelectMode) store.photosSelectedIds.clear();
                 store.host.requestUpdate();
               }}
               class="btn btn-secondary btn-compact"
             >
-              ${store.photosSelectMode
-                ? store.t("photos.done_selecting_btn")
-                : store.t("photos.select_mode_btn")}
+              ${store.t(store.photosSelectMode ? "photos.done_selecting_btn" : "photos.select_mode_btn")}
             </button>
           </div>
         </div>
@@ -408,38 +269,13 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
           ? html`<div id="photos-bulk-bar" class="photo-bulk-bar">
               <div class="photo-toolbar-start">
                 <span class="chip chip-primary">
-                  ${selectedCount === 1
-                    ? store.t("photos.selected_count_one")
-                    : store.t("photos.selected_count_many", {
-                        count: fmtNumber(selectedCount, store.hass, 0),
-                      })}
+                  ${selectedCount === 1 ? store.t("photos.selected_count_one") : store.t("photos.selected_count_many", { count: fmtInt(selectedCount) })}
                 </span>
-                <button
-                  type="button"
-                  id="btn-photos-select-page"
-                  @click=${() => {
-                    for (const p of pageItems) store.photosSelectedIds.add(p.id);
-                    store.host.requestUpdate();
-                  }}
-                  class="btn btn-text btn-compact"
-                >
-                  ${store.t("photos.select_all_page")}
-                </button>
+                <button type="button" id="btn-photos-select-page" @click=${() => { for (const p of pageItems) store.photosSelectedIds.add(p.id); store.host.requestUpdate(); }} class="btn btn-text btn-compact">${store.t("photos.select_all_page")}</button>
                 ${selectedCount > 0
-                  ? html`<button
-                      type="button"
-                      id="btn-photos-clear-selection"
-                      @click=${() => {
-                        store.photosSelectedIds.clear();
-                        store.host.requestUpdate();
-                      }}
-                      class="btn btn-text btn-compact"
-                    >
-                      ${store.t("photos.clear_selection")}
-                    </button>`
+                  ? html`<button type="button" id="btn-photos-clear-selection" @click=${() => { store.photosSelectedIds.clear(); store.host.requestUpdate(); }} class="btn btn-text btn-compact">${store.t("photos.clear_selection")}</button>`
                   : nothing}
               </div>
-
               <div class="photo-toolbar-end">
                 ${collections.length > 0
                   ? html`<select
@@ -447,60 +283,21 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
                         aria-label=${store.t("photos.bulk_collection_aria")}
                         .value=${live(store.photosBulkTargetCollectionId)}
                         @change=${(ev: Event) => {
-                          store.photosBulkTargetCollectionId = (
-                            ev.currentTarget as HTMLSelectElement
-                          ).value;
+                          store.photosBulkTargetCollectionId = (ev.currentTarget as HTMLSelectElement).value;
                           store.host.requestUpdate();
                         }}
                       >
-                        <option value="" .selected=${live(!store.photosBulkTargetCollectionId)}>
-                          ${store.t("photos.bulk_choose_collection")}
-                        </option>
-                        ${collections.map(
-                          (col) => html`<option
-                            value=${col.id}
-                            .selected=${live(store.photosBulkTargetCollectionId === col.id)}
-                          >
-                            ${col.name}
-                          </option>`,
-                        )}
+                        <option value="" .selected=${live(!store.photosBulkTargetCollectionId)}>${store.t("photos.bulk_choose_collection")}</option>
+                        ${collections.map((col) => html`<option value=${col.id} .selected=${live(store.photosBulkTargetCollectionId === col.id)}>${col.name}</option>`)}
                       </select>
-                      <button
-                        type="button"
-                        id="btn-bulk-add-collection"
-                        ?disabled=${selectedCount === 0 ||
-                        !store.photosBulkTargetCollectionId ||
-                        store.isCommandPending("bulk_update_photos")}
-                        @click=${() =>
-                          void store.entity.bulkUpdatePhotos({
-                            addCollection: store.photosBulkTargetCollectionId,
-                          })}
-                        class="btn btn-secondary btn-compact"
-                      >
-                        ${store.t("photos.bulk_add_to_collection")}
-                      </button>
-                      <button
-                        type="button"
-                        id="btn-bulk-remove-collection"
-                        ?disabled=${selectedCount === 0 ||
-                        !store.photosBulkTargetCollectionId ||
-                        store.isCommandPending("bulk_update_photos")}
-                        @click=${() =>
-                          void store.entity.bulkUpdatePhotos({
-                            removeCollection: store.photosBulkTargetCollectionId,
-                          })}
-                        class="btn btn-secondary btn-compact"
-                      >
-                        ${store.t("photos.bulk_remove_from_collection")}
-                      </button>`
+                      <button type="button" id="btn-bulk-add-collection" ?disabled=${selectedCount === 0 || !store.photosBulkTargetCollectionId || store.isCommandPending("bulk_update_photos")} @click=${() => void store.entity.bulkUpdatePhotos({ addCollection: store.photosBulkTargetCollectionId })} class="btn btn-secondary btn-compact">${store.t("photos.bulk_add_to_collection")}</button>
+                      <button type="button" id="btn-bulk-remove-collection" ?disabled=${selectedCount === 0 || !store.photosBulkTargetCollectionId || store.isCommandPending("bulk_update_photos")} @click=${() => void store.entity.bulkUpdatePhotos({ removeCollection: store.photosBulkTargetCollectionId })} class="btn btn-secondary btn-compact">${store.t("photos.bulk_remove_from_collection")}</button>`
                   : nothing}
                 <button
                   type="button"
                   id="btn-bulk-delete-photos"
                   ?disabled=${deletableSelectedCount === 0}
-                  aria-describedby=${selectedCount > 0 && deletableSelectedCount === 0
-                    ? "photos-delete-defaults-hint"
-                    : nothing}
+                  aria-describedby=${selectedCount > 0 && deletableSelectedCount === 0 ? "photos-delete-defaults-hint" : nothing}
                   @click=${() => store.entity.requestBulkDeletePhotos()}
                   class="btn btn-danger btn-compact"
                 >
@@ -508,9 +305,7 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
                 </button>
               </div>
               ${selectedCount > 0 && deletableSelectedCount === 0
-                ? html`<span id="photos-delete-defaults-hint" class="row-description">
-                    ${store.t("photos.delete_defaults_hint")}
-                  </span>`
+                ? html`<span id="photos-delete-defaults-hint" class="row-description">${store.t("photos.delete_defaults_hint")}</span>`
                 : nothing}
             </div>`
           : nothing}
@@ -518,13 +313,7 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
         ${store.photosPageError
           ? html`<div role="alert" class="alert alert-error">
               <div class="alert-body"><span>${store.photosPageError}</span></div>
-              <button
-                type="button"
-                @click=${() => void store.entity.loadPhotosPage(true)}
-                class="btn btn-secondary btn-compact"
-              >
-                ${store.t("shell.retry")}
-              </button>
+              <button type="button" @click=${() => void store.entity.loadPhotosPage(true)} class="btn btn-secondary btn-compact">${store.t("shell.retry")}</button>
             </div>`
           : nothing}
 
@@ -534,25 +323,13 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
             : pageItems.length === 0
               ? html`<p class="empty-state">${store.t("photos.empty_library")}</p>`
               : repeat(
-                pageItems,
-                (p) => p.id,
-                (photo) => {
-                  const isSelected = store.photosSelectedIds.has(photo.id);
-                  const isDynamic = isPhotoDynamic(photo);
-                  const isUploaded = isPhotoUploaded(photo);
-                  const thumbSrc = photo.thumb_url || "";
-                  const photoCols = (photo.collections || [])
-                    .map((cid) => collectionNameMap.get(cid))
-                    .filter((n): n is string => Boolean(n));
-
-                  const onTileClick = (): void => {
-                    if (store.photosSelectMode) {
-                      toggleSelectPhoto(photo.id);
-                    } else {
-                      store.entity.openPhotoEditModal(photo);
-                    }
-                  };
-
+                  pageItems,
+                  (p) => p.id,
+                  (photo) => {
+                    const isSelected = store.photosSelectedIds.has(photo.id);
+                    const isDynamic = isPhotoDynamic(photo);
+                    const isUploaded = isPhotoUploaded(photo);
+                    const photoCols = (photo.collections || []).map((cid) => collectionNameMap.get(cid)).filter((n): n is string => Boolean(n));
                     const badgeLabel = isDynamic
                       ? store.t("photos.badge_dynamic")
                       : !isUploaded
@@ -560,93 +337,55 @@ export function renderSystemPhotosView(store: StudioStore): TemplateResult {
                         : photo.source_kind === "media_import"
                           ? store.t("photos.badge_media")
                           : "";
-                    const tileBaseAria = store.photosSelectMode
-                      ? store.t("photos.select_photo_aria", { name: photo.name || photo.id })
-                      : store.t("photos.edit_photo_aria", { name: photo.name || photo.id });
-                    return html`<div
-                    data-photo-id=${photo.id}
-                    class="photo-tile ${isSelected ? "selected" : ""}"
-                  >
-                    <button
-                      type="button"
-                      aria-label=${badgeLabel ? `${tileBaseAria}, ${badgeLabel}` : tileBaseAria}
-                      aria-pressed=${store.photosSelectMode ? (isSelected ? "true" : "false") : nothing}
-                      @click=${onTileClick}
-                      class="photo-tile-thumb-btn"
-                    >
-                      ${store.photosSelectMode
-                        ? html`<span class="photo-tile-check-badge" aria-hidden="true">
-                            ${isSelected ? "✓" : ""}
-                          </span>`
-                        : nothing}
-                      ${thumbSrc
-                        ? html`<img
-                            src=${thumbSrc}
-                            alt=""
-                            loading="lazy"
-                            decoding="async"
-                            width="180"
-                            height="180"
-                            class="photo-tile-img"
-                          />`
-                        : nothing}
-                      ${badgeLabel
-                        ? html`<span class="photo-tile-badge">${badgeLabel}</span>`
-                        : nothing}
-                    </button>
-                    <div class="photo-tile-meta">
-                      <span class="photo-tile-name">${photo.name || photo.id}</span>
-                      ${photoCols.length > 0
-                        ? html`<div class="photo-tile-sub">
-                            ${photoCols.slice(0, 2).map((cn) => html`<span class="chip">${cn}</span>`)}
-                            ${photoCols.length > 2
-                              ? html`<span class="chip">+${photoCols.length - 2}</span>`
-                              : nothing}
-                          </div>`
-                        : nothing}
-                    </div>
-                  </div>`;
-                },
-              )}
+                    const tileBaseAria = store.t(store.photosSelectMode ? "photos.select_photo_aria" : "photos.edit_photo_aria", {
+                      name: photo.name || photo.id,
+                    });
+                    return html`<div data-photo-id=${photo.id} class="photo-tile ${isSelected ? "selected" : ""}">
+                      <button
+                        type="button"
+                        aria-label=${badgeLabel ? `${tileBaseAria}, ${badgeLabel}` : tileBaseAria}
+                        aria-pressed=${store.photosSelectMode ? (isSelected ? "true" : "false") : nothing}
+                        @click=${() => {
+                          if (!store.photosSelectMode) {
+                            store.entity.openPhotoEditModal(photo);
+                            return;
+                          }
+                          if (store.photosSelectedIds.has(photo.id)) store.photosSelectedIds.delete(photo.id);
+                          else store.photosSelectedIds.add(photo.id);
+                          store.host.requestUpdate();
+                        }}
+                        class="photo-tile-thumb-btn"
+                      >
+                        ${store.photosSelectMode ? html`<span class="photo-tile-check-badge" aria-hidden="true">${isSelected ? "✓" : ""}</span>` : nothing}
+                        ${photo.thumb_url ? html`<img src=${photo.thumb_url} alt="" loading="lazy" decoding="async" width="180" height="180" class="photo-tile-img" />` : nothing}
+                        ${badgeLabel ? html`<span class="photo-tile-badge">${badgeLabel}</span>` : nothing}
+                      </button>
+                      <div class="photo-tile-meta">
+                        <span class="photo-tile-name">${photo.name || photo.id}</span>
+                        ${photoCols.length > 0
+                          ? html`<div class="photo-tile-sub">
+                              ${photoCols.slice(0, 2).map((cn) => html`<span class="chip">${cn}</span>`)}
+                              ${photoCols.length > 2 ? html`<span class="chip">+${photoCols.length - 2}</span>` : nothing}
+                            </div>`
+                          : nothing}
+                      </div>
+                    </div>`;
+                  },
+                )}
         </div>
 
         ${totalFiltered > PHOTO_LIBRARY_PAGE_SIZE
-          ? html`<nav
-              aria-label=${store.t("common.pagination_nav_aria")}
-              class="photo-pagination"
-            >
+          ? html`<nav aria-label=${store.t("common.pagination_nav_aria")} class="photo-pagination">
               <span class="row-description">
                 ${store.t("photos.page_status", {
-                  start: fmtNumber(startIdx + 1, store.hass, 0),
-                  end: fmtNumber(Math.min(startIdx + pageItems.length, totalFiltered), store.hass, 0),
-                  total: fmtNumber(totalFiltered, store.hass, 0),
+                  start: fmtInt(startIdx + 1),
+                  end: fmtInt(Math.min(startIdx + pageItems.length, totalFiltered)),
+                  total: fmtInt(totalFiltered),
                 })}
               </span>
               <div class="photo-toolbar-end">
-                <button
-                  type="button"
-                  id="btn-photos-prev-page"
-                  ?disabled=${currentPage <= 1 || store.photosPageLoading}
-                  @click=${() => {
-                    store.photosPage = Math.max(1, currentPage - 1);
-                    void store.entity.loadPhotosPage(true);
-                  }}
-                  class="btn btn-secondary btn-compact"
-                >
-                  ${store.t("photos.prev_page")}
-                </button>
-                <button
-                  type="button"
-                  id="btn-photos-next-page"
-                  ?disabled=${currentPage >= totalPages || store.photosPageLoading}
-                  @click=${() => {
-                    store.photosPage = Math.min(totalPages, currentPage + 1);
-                    void store.entity.loadPhotosPage(true);
-                  }}
-                  class="btn btn-secondary btn-compact"
-                >
-                  ${store.t("photos.next_page")}
-                </button>
+                <button type="button" id="btn-photos-prev-page" ?disabled=${currentPage <= 1 || store.photosPageLoading} @click=${() => { store.photosPage = Math.max(1, currentPage - 1); void store.entity.loadPhotosPage(true); }} class="btn btn-secondary btn-compact">${store.t("photos.prev_page")}</button>
+                <button type="button" id="btn-photos-next-page" ?disabled=${currentPage >= totalPages || store.photosPageLoading} @click=${() => { store.photosPage = Math.min(totalPages, currentPage + 1); void store.entity.loadPhotosPage(true); }} class="btn btn-secondary btn-compact">${store.t("photos.next_page")}</button>
               </div>
             </nav>`
           : nothing}`,

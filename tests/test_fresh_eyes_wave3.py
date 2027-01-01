@@ -423,6 +423,7 @@ def test_h17_and_h19_backend_survey_and_site_scope(hass: HomeAssistant) -> None:
             has_security_pin=False,
         ),
         transport=SimpleNamespace(entered_hibernate=False),
+        cfg=SimpleNamespace(device_remote_group=""),
         live_subentry_data=lambda: {},
         get_opt=lambda _k, d=None: d,
     )

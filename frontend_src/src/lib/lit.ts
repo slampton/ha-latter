@@ -13,27 +13,16 @@ import {
   svg,
   type CSSResult,
   type CSSResultGroup,
-  type HTMLTemplateResult,
   type PropertyValues,
   type ReactiveController,
   type ReactiveControllerHost,
-  type RenderOptions,
-  type RootPart,
-  type SVGTemplateResult,
   type TemplateResult,
 } from "lit";
-import { AsyncDirective } from "lit/async-directive.js";
 import {
   Directive,
   directive,
   PartType,
-  type AttributePart,
-  type BooleanAttributePart,
-  type ChildPart,
-  type DirectiveClass,
-  type DirectiveResult,
   type ElementPart,
-  type EventPart,
   type Part,
   type PartInfo,
   type PropertyPart,
@@ -46,7 +35,6 @@ import {
 } from "lit/directives/repeat.js";
 
 export {
-  AsyncDirective,
   css,
   Directive,
   directive,
@@ -58,16 +46,9 @@ export {
   PartType,
   render,
   svg,
-  type AttributePart,
-  type BooleanAttributePart,
-  type ChildPart,
   type CSSResult,
   type CSSResultGroup,
-  type DirectiveClass,
-  type DirectiveResult,
   type ElementPart,
-  type EventPart,
-  type HTMLTemplateResult,
   type ItemTemplate,
   type KeyFn,
   type Part,
@@ -76,9 +57,6 @@ export {
   type PropertyValues,
   type ReactiveController,
   type ReactiveControllerHost,
-  type RenderOptions,
-  type RootPart,
-  type SVGTemplateResult,
   type TemplateResult,
 };
 
@@ -168,16 +146,8 @@ export class FocusSafeDirective extends Directive {
   }
 }
 
-/**
- * Property directive (`D-039`) that prevents background reactive updates from clobbering `.value`
- * on an actively focused `<input>` or `<textarea>`, while syncing live DOM value once blurred.
- */
 export const focusSafe = directive(FocusSafeDirective);
 
-/**
- * Keyed `repeat()` directive with an automatic duplicate-key guard so accidental colliding keys
- * never crash or orphan DOM nodes.
- */
 export function repeat<T>(items: Iterable<T>, template: ItemTemplate<T>): unknown;
 export function repeat<T>(
   items: Iterable<T>,

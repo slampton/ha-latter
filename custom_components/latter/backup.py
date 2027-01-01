@@ -275,7 +275,7 @@ async def _async_apply_device_snapshot_locked(
         ),
         apply_options=True,
     )
-    coord.sync_ble_tracker()
+    coord.presence.sync_ble_tracker()
 
     raw_area_id = str(dev_snap.get("active_area_id") or "").strip()
     if raw_area_id and ar.async_get(hass).async_get_area(raw_area_id) is not None:
@@ -604,7 +604,7 @@ async def _async_restore_system_bundle(
     if ordered_coords:
         await asyncio.gather(
             *(
-                coord.async_on_global_config_updated(
+                coord.prefs.async_on_global_config_updated(
                     skip_shared_feed_refresh=(sys_obj is not None or idx > 0)
                 )
                 for idx, coord in enumerate(ordered_coords)

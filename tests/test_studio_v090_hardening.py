@@ -364,22 +364,18 @@ async def test_h1_h3_h4_m1_scoped_get_state_subscribe_memo_and_controls(
     )
     conn = make_ws_connection(hass)
     try:
-        # 1) Partial get_state for discovered sections omits heavy unrelated slices
+        # 1) Resource-scoped get_state for discovered omits heavy unrelated slices
         await call_ws(
             hass,
             conn,
             1,
             "latter/system/get_state",
-            subentry_id=coord.subentry_id,
-            sections=[
-                "discovered_ble_devices",
-                "discovered_latter_devices",
-                "ignored_latter_devices",
-            ],
+            resources=["discovered"],
+            include_catalog=False,
+            include_locale=False,
             studio_rev=STUDIO_REV,
         )
         part_res = conn.results[-1][1]
-        assert part_res["partial_sections"] is True
         assert part_res["studio_rev"] == STUDIO_REV
         assert "discovered_ble_devices" in part_res
         assert "discovered_latter_devices" in part_res
@@ -394,21 +390,23 @@ async def test_h1_h3_h4_m1_scoped_get_state_subscribe_memo_and_controls(
         ):
             assert omitted not in part_res
 
-        # 2) Partial get_state for system_log returns internal_logs cleanly
+        # 2) Resource-scoped get_state with include_logs=True returns internal_logs cleanly
         await call_ws(
             hass,
             conn,
             2,
             "latter/system/get_state",
-            sections=["system_log"],
+            resources=["logs"],
+            include_logs=True,
+            include_catalog=False,
+            include_locale=False,
             studio_rev=STUDIO_REV,
         )
         log_res = conn.results[-1][1]
-        assert log_res["partial_sections"] is True
         assert isinstance(log_res["internal_logs"], list)
         assert "catalog" not in log_res
 
-        # 3) Unknown section is rejected with invalid_format
+        # 3) Retired `sections` argument is rejected by WS schema with invalid_format
         await call_ws(
             hass,
             conn,
@@ -418,6 +416,7 @@ async def test_h1_h3_h4_m1_scoped_get_state_subscribe_memo_and_controls(
             studio_rev=STUDIO_REV,
         )
         assert conn.errors[-1][:2] == (3, "invalid_format")
+        conn.errors.clear()
 
         # 4) Full get_state: M1 presets-only wallpaper_source + Sentence case + pinned_count (#18) + empty survey rows
         await call_ws(
@@ -429,14 +428,7 @@ async def test_h1_h3_h4_m1_scoped_get_state_subscribe_memo_and_controls(
             studio_rev=STUDIO_REV,
         )
         full_state = conn.results[-1][1]
-        wp_ctrl = next(
-            c
-            for c in full_state["system_controls"]
-            if c["pref_key"] == "wallpaper_source"
-        )
-        assert wp_ctrl["option_labels"][""] == "None (weather or solid)"
-        assert uploaded["id"] not in wp_ctrl["options"]
-        assert all(not opt.startswith("photo:") for opt in wp_ctrl["options"])
+        assert "system_controls" not in full_state
 
         dev_row = next(
             d
@@ -446,6 +438,8 @@ async def test_h1_h3_h4_m1_scoped_get_state_subscribe_memo_and_controls(
         tag_row = next(
             d for d in full_state["system_devices"] if d["subentry_id"] == "sub_tag"
         )
+        assert dev_row["prefs"]["wallpaper_source"] == full_state["config"]["wallpaper_source"]
+        assert uploaded["id"] != dev_row["prefs"]["wallpaper_source"]
         assert dev_row["pinned_count"] == 2
         assert tag_row["pinned_count"] == 0
         assert dev_row["ble_survey_rows"] == []
@@ -836,7 +830,7 @@ async def test_m6_diff_gated_global_and_device_config_sync(
         patch.object(coord.visuals, "bind_screensaver_cycle_timer") as spy_ss,
         patch.object(coord, "invalidate_domains") as spy_inv,
     ):
-        await coord.async_on_global_config_updated({"ignored_discovered_devices"})
+        await coord.prefs.async_on_global_config_updated({"ignored_discovered_devices"})
     assert spy_bind.call_count == 0
     assert spy_wp.call_count == 0
     assert spy_ss.call_count == 0
@@ -919,15 +913,23 @@ async def test_m8_expected_config_rev_conflicts_across_all_site_mutations_and_im
 
     # System import & device import also reject stale expected_config_rev with `conflict`
     conn = make_ws_connection(hass)
-    await call_ws(hass, conn, 100, "latter/system/export", studio_rev=STUDIO_REV)
+    await call_ws(
+        hass,
+        conn,
+        100,
+        "latter/system/command",
+        command="export_system_backup",
+        payload={},
+        studio_rev=STUDIO_REV,
+    )
     sys_bundle = conn.results[-1][1]["bundle"]
     await call_ws(
         hass,
         conn,
         101,
-        "latter/system/import",
-        bundle=sys_bundle,
-        expected_config_rev=stale_rev,
+        "latter/system/command",
+        command="import_system_backup",
+        payload={"bundle": sys_bundle, "expected_config_rev": stale_rev},
         studio_rev=STUDIO_REV,
     )
     assert conn.errors[-1][:2] == (101, "conflict")
@@ -936,8 +938,10 @@ async def test_m8_expected_config_rev_conflicts_across_all_site_mutations_and_im
         hass,
         conn,
         102,
-        "latter/device/export",
+        "latter/device/command",
+        command="export_device_backup",
         subentry_id=coord.subentry_id,
+        payload={},
         studio_rev=STUDIO_REV,
     )
     dev_bundle = conn.results[-1][1]["bundle"]
@@ -945,9 +949,10 @@ async def test_m8_expected_config_rev_conflicts_across_all_site_mutations_and_im
         hass,
         conn,
         103,
-        "latter/device/import",
+        "latter/device/command",
+        command="import_device_backup",
         subentry_id=coord.subentry_id,
-        bundle=dev_bundle,
+        payload={"bundle": dev_bundle},
         expected_config_rev=coord.prefs.device_config_rev + 99,
         studio_rev=STUDIO_REV,
     )

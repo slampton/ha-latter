@@ -42,6 +42,7 @@ from ...groups.device_groups import (
 )
 from ...groups.esphome_inspector import get_esphome_device_entities
 from ...hub_registry import (
+    async_save_global_config,
     get_area_state_index,
     get_domain_data,
     get_global_config,
@@ -52,7 +53,6 @@ from ...hub_registry import (
     peek_global_config,
     resolve_entity_display_name,
 )
-from ...hub_sync import async_broadcast_global_config, async_save_global_config
 from ...identity import device_entities
 from ...media.linking import (
     compatible_ma_player_entries,
@@ -70,6 +70,7 @@ from ...protocol_shortcuts import resolve_shortcut_entity_icon
 from ...protocol_specs import SHORTCUT_SUPPORTED_DOMAINS
 from ...repairs import async_audit_system_health
 from ...repairs_keys import parse_device_issue_id
+from ...system_hub import async_broadcast_global_config
 from ...wallpapers.pools import list_photo_collections, photo_library_counts
 from ...wallpapers.store import wallpaper_snapshot_token
 from ..schema_helpers import (
@@ -100,7 +101,6 @@ from .devices_queries import (
     build_speaker_volume_payload,
     build_system_device_item,
 )
-from .groups_controls import _CoordMeta, build_system_shared_controls
 from .photos import resolve_device_photo_pools_and_previews
 from .presence import build_discovered_ble_devices
 
@@ -488,7 +488,6 @@ def _populate_optional_system_sections(
     coords: list[LatterCoordinator],
     raw_global_cfg: Mapping[str, Any],
     *,
-    coord_meta: _CoordMeta,
     skip_sections: Collection[str],
 ) -> None:
     """Populate gated heavy System sections only when absent from `skip_sections`."""
@@ -499,10 +498,6 @@ def _populate_optional_system_sections(
     if "ignored_latter_devices" not in skip_sections:
         section["ignored_latter_devices"] = build_discovered_latter_devices(
             hass, only_ignored=True
-        )
-    if "system_controls" not in skip_sections:
-        section["system_controls"] = build_system_shared_controls(
-            hass, coords, precomputed_meta=coord_meta
         )
     if "ble_area_signatures" not in skip_sections:
         section["ble_area_signatures"] = get_area_signatures_summary(hass)
@@ -547,7 +542,6 @@ def build_system_section(
         else build_device_entity_lookups(hass, coords, regs[2])
     )
     system_devices: list[dict[str, Any]] = []
-    coord_meta: _CoordMeta = []
     for coord in coords:
         lookup = lookups.get(coord.subentry_id)
         is_online = (
@@ -560,8 +554,6 @@ def build_system_section(
             if coord.is_ble_tag
             else resolve_effective_device_group(hass, coord, device_groups)
         )
-        if not coord.is_ble_tag:
-            coord_meta.append((coord, is_online, coord.is_roaming_device, dev_grp))
         system_devices.append(
             build_system_device_item(
                 hass,
@@ -609,7 +601,6 @@ def build_system_section(
         section,
         coords,
         raw_global_cfg,
-        coord_meta=coord_meta,
         skip_sections=skip_sections,
     )
     return section
@@ -808,131 +799,6 @@ def build_studio_state_payload(
     return payload
 
 
-def _populate_partial_system_slices(
-    hass: HomeAssistant,
-    out: dict[str, Any],
-    requested: set[str],
-    all_coords: list[LatterCoordinator],
-    target_sub_id: str,
-) -> None:
-    """Populate System-scoped slices requested by `build_partial_studio_state_payload`."""
-    raw_global_cfg = peek_global_config(hass)
-    if "discovered_latter_devices" in requested:
-        out["discovered_latter_devices"] = build_discovered_latter_devices(hass)
-    if "ignored_latter_devices" in requested:
-        out["ignored_latter_devices"] = build_discovered_latter_devices(
-            hass, only_ignored=True
-        )
-    if "discovered_ble_devices" in requested:
-        out["discovered_ble_devices"] = build_discovered_ble_devices(
-            hass, all_coords, raw_global_cfg
-        )
-    if "ble_area_signatures" in requested:
-        out["ble_area_signatures"] = get_area_signatures_summary(hass)
-    if "photo_collections" in requested:
-        out["photo_collections"] = list_photo_collections(hass)
-        out["photo_library_counts"] = photo_library_counts(hass=hass)
-        out["wallpaper_token"] = wallpaper_snapshot_token(hass)
-    if "photo_library_counts" in requested:
-        out["photo_library_counts"] = photo_library_counts(hass=hass)
-        out["wallpaper_token"] = wallpaper_snapshot_token(hass)
-    if "locale_strings" in requested:
-        out["locale_strings"] = resolve_studio_locale_strings(hass)
-    if "device_groups" in requested:
-        out["device_groups"] = get_device_groups_readonly(hass)
-    if "system_config" in requested:
-        out["system_config"] = system_settings_view(raw_global_cfg)
-    if "issues" in requested:
-        out["issues"] = build_issues(hass, all_coords)
-    if "system_devices" in requested or "system_controls" in requested:
-        skip_heavy = {
-            "locale_strings",
-            "discovered_latter_devices",
-            "ignored_latter_devices",
-            "discovered_ble_devices",
-            "ble_area_signatures",
-            "photo_collections",
-            "device_groups",
-            "system_config",
-        }
-        if "system_controls" not in requested:
-            skip_heavy.add("system_controls")
-        sys_built = build_system_section(
-            hass,
-            target_sub_id,
-            all_coords=all_coords,
-            include_logs=False,
-            skip_sections=skip_heavy,
-            survey_subentry_id="",
-        )
-        if "system_devices" in requested:
-            out["system_devices"] = sys_built["system_devices"]
-        if "system_controls" in requested:
-            out["system_controls"] = sys_built["system_controls"]
-
-
-def build_partial_studio_state_payload(
-    hass: HomeAssistant,
-    coordinator: LatterCoordinator | None,
-    sections: Collection[str],
-    *,
-    all_coords: list[LatterCoordinator] | None = None,
-    include_logs: bool = False,
-    include_catalog: bool = False,
-    audit_site_id: str | None = None,
-) -> dict[str, Any]:
-    """Build a lightweight partial `get_state` response containing only requested top-level slices."""
-    requested = {str(s).strip() for s in sections if str(s or "").strip()}
-    target_sub_id = coordinator.subentry_id if coordinator is not None else ""
-    out: dict[str, Any] = {
-        "type": "state",
-        "studio_rev": STUDIO_REV,
-        "subentry_id": target_sub_id,
-        "system_config_rev": get_system_config_rev(hass),
-        "device_config_rev": (
-            coordinator.prefs.device_config_rev if coordinator is not None else 0
-        ),
-        "partial_sections": True,
-    }
-    if include_logs or "system_log" in requested or "internal_logs" in requested:
-        out["internal_logs"] = get_combined_system_and_studio_logs(
-            hass, site_id=audit_site_id
-        )
-
-    needs_coords = bool(
-        requested
-        & {
-            "discovered_ble_devices",
-            "issues",
-            "system_devices",
-            "system_controls",
-        }
-    )
-    coords = (
-        (
-            list(all_coords)
-            if all_coords is not None
-            else list(iter_coordinators(hass))
-        )
-        if needs_coords
-        else []
-    )
-    _populate_partial_system_slices(hass, out, requested, coords, target_sub_id)
-    if "device_photo_previews" in requested:
-        if coordinator is None:
-            out["device_photo_previews"] = None
-        else:
-            previews, _favs, _ss = resolve_device_photo_pools_and_previews(
-                hass, coordinator, include_previews=True
-            )
-            out["device_photo_previews"] = previews
-    if include_catalog or "catalog" in requested:
-        out["catalog"] = build_entity_catalog(hass, coordinator)
-    if "area_presence_grid" in requested:
-        out["live"] = {"area_presence_grid": get_all_areas_presence_summary(hass)}
-    return out
-
-
 # ---------------------------------------------------------------------------
 # System Command Handlers (`save_system_config`, `check_system_updates`, `clear_internal_logs`)
 # ---------------------------------------------------------------------------
@@ -1055,7 +921,6 @@ __all__ = [
     "build_base_entity_catalog",
     "build_entity_catalog",
     "build_issues",
-    "build_partial_studio_state_payload",
     "build_studio_state_payload",
     "build_system_section",
     "tailor_catalog_for_coordinator",

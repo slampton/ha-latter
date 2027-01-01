@@ -10,13 +10,14 @@ import probatio as vol
 from ...const import CONF_SECURITY_PIN, CONF_SECURITY_PIN_HASH
 from ...coordinator import LatterCoordinator
 from ...hub_registry import (
+    async_save_global_config,
     get_global_config,
     get_latter_system,
     get_system_config_lock,
     iter_coordinators,
 )
-from ...hub_sync import async_broadcast_global_config, async_save_global_config
 from ...protocol_policy import hash_security_pin
+from ...system_hub import async_broadcast_global_config
 from ..schema_helpers import (
     non_bool_int as _non_bool_int,
     str_cap as _str_cap,

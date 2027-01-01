@@ -74,6 +74,7 @@ from custom_components.latter.const import (
     DEFAULT_TOOLS_ITEMS,
     DOMAIN,
 )
+from custom_components.latter.coordinator import device_sync
 from custom_components.latter.coordinator.area_follow import LatterAreaFollowController
 from custom_components.latter.coordinator.core import (
     LatterCoordinator,
@@ -97,10 +98,10 @@ from custom_components.latter.coordinator.runtime import (
 )
 from custom_components.latter.coordinator.timer_sync import async_execute_timer_action
 from custom_components.latter.groups.device_groups import get_device_groups
-from custom_components.latter.hub_registry import get_area_state_index, get_global_config
-from custom_components.latter.hub_sync import (
-    async_broadcast_global_config,
+from custom_components.latter.hub_registry import (
     async_save_global_config,
+    get_area_state_index,
+    get_global_config,
 )
 from custom_components.latter.identity import _esphome_entry_for_device
 from custom_components.latter.protocol_codec import parse_bool
@@ -109,6 +110,7 @@ from custom_components.latter.repairs_keys import (
     ISSUE_ROLLED_BACK,
     device_health_issue_id,
 )
+from custom_components.latter.system_hub import async_broadcast_global_config
 from tests.helpers import (
     TEST_CORE_REV,
     add_mock_entry,
@@ -681,21 +683,21 @@ async def test_area_ble_registry_sync_rename_and_reconnect_flows(
     assert coord.presence.active_area_id == "kitchen"
     assert coord.media.active_speaker == "media_player.kitchen_ma_speaker"
 
-    # 3) `async_sync_ha_device_name` missing device & blank name early returns
+    # 3) `sync_ha_device_name` missing device & blank name early returns
     with patch(
         "custom_components.latter.coordinator.device_sync.get_bound_esphome_device",
         return_value=None,
     ):
-        assert coord.async_sync_ha_device_name() is False
+        assert device_sync.sync_ha_device_name(coord) is False
     with patch(
         "custom_components.latter.coordinator.device_sync.get_bound_esphome_device",
         return_value=SimpleNamespace(name_by_user=None, name="   "),
     ):
-        assert coord.async_sync_ha_device_name() is False
+        assert device_sync.sync_ha_device_name(coord) is False
 
-    # 4) `async_on_ha_entity_renamed` early return, MA/active_speaker migration, & audit error catch
-    assert ble_coord.async_on_ha_entity_renamed("media_player.a", "media_player.b") is False
-    assert coord.async_on_ha_entity_renamed("media_player.same", "media_player.same") is False
+    # 4) `on_ha_entity_renamed` early return, MA/active_speaker migration, & audit error catch
+    assert device_sync.on_ha_entity_renamed(ble_coord, "media_player.a", "media_player.b") is False
+    assert device_sync.on_ha_entity_renamed(coord, "media_player.same", "media_player.same") is False
 
     from custom_components.latter.repairs import async_audit_coordinator_health
 
@@ -706,8 +708,8 @@ async def test_area_ble_registry_sync_rename_and_reconnect_flows(
         "custom_components.latter.coordinator.device_sync.async_audit_coordinator_health",
         wraps=async_audit_coordinator_health,
     ) as rename_audit_spy:
-        migrated = coord.async_on_ha_entity_renamed(
-            "media_player.ma_old", "media_player.ma_new"
+        migrated = device_sync.on_ha_entity_renamed(
+            coord, "media_player.ma_old", "media_player.ma_new"
         )
     assert migrated is True
     assert rename_audit_spy.called
@@ -716,15 +718,15 @@ async def test_area_ble_registry_sync_rename_and_reconnect_flows(
     # Separate Area speaker rename exercises `active_speaker` runtime migration (2539-2541)
     coord.media.active_speaker = "media_player.area_sonos_old"
     assert coord.media.active_speaker == "media_player.area_sonos_old"
-    assert coord.async_on_ha_entity_renamed(
-        "media_player.area_sonos_old", "media_player.area_sonos_new"
+    assert device_sync.on_ha_entity_renamed(
+        coord, "media_player.area_sonos_old", "media_player.area_sonos_new"
     ) is True
     assert coord.media.active_speaker == "media_player.area_sonos_new"
 
-    # 5) `async_on_ha_device_area_updated` BLE tag guard, unchanged guard, & no-lock dynamic fallback
-    ble_coord.async_on_ha_device_area_updated("any_dev", "kitchen")
+    # 5) `on_ha_device_area_updated` BLE tag guard, unchanged guard, & no-lock dynamic fallback
+    device_sync.on_ha_device_area_updated(ble_coord, "any_dev", "kitchen")
     coord._last_esp_area = "kitchen"
-    coord.async_on_ha_device_area_updated(str(coord.esphome_device_id), "kitchen")
+    device_sync.on_ha_device_area_updated(coord, str(coord.esphome_device_id), "kitchen")
 
     _update_subentry_fields(
         hass,
@@ -735,9 +737,9 @@ async def test_area_ble_registry_sync_rename_and_reconnect_flows(
     if coord.presence.ble_tracker is not None:
         coord.presence.ble_tracker.current_area_id = None
     coord._last_esp_area = "kitchen"
-    coord.async_on_ha_device_area_updated(str(coord.esphome_device_id), "bedroom")
+    device_sync.on_ha_device_area_updated(coord, str(coord.esphome_device_id), "bedroom")
     assert coord.presence.active_area_id == "bedroom"
-    coord.async_on_ha_device_area_updated(str(coord.esphome_device_id), "")
+    device_sync.on_ha_device_area_updated(coord, str(coord.esphome_device_id), "")
     assert coord.presence.active_area_id is None
 
     # 6) `is_transport_unavailable` fallback without `_rpc_receiver` (via `esphome_entry.runtime_data.available`)
@@ -929,7 +931,7 @@ async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matchin
 
     # `async_handle_set_device_prefs` empty changes early return
     seq_before_empty = coord.prefs.prefs_seq
-    await coord.async_handle_set_device_prefs(seq_before_empty, None)
+    await coord.prefs.async_handle_set_device_prefs(seq_before_empty, None)
     assert coord.prefs.prefs_seq == seq_before_empty
     await hass.async_block_till_done()
 
@@ -955,7 +957,7 @@ async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matchin
     # 7) `async_set_screen_light(turn_on=True, brightness_pct=None)` sends `wake_screen`
     calls = get_service_calls(hass)
     calls.clear()
-    await coord.async_set_screen_light(turn_on=True, brightness_pct=None)
+    await coord.prefs.async_set_screen_light(turn_on=True, brightness_pct=None)
     assert any(
         c.domain == "esphome"
         and c.service == f"{slug}_latter_device_command"
@@ -1165,7 +1167,7 @@ async def test_coordinator_runtime_write_gating_options_race_and_caches(
     coord.runtime.seed_snapshot(snap_initial)
     with patch.object(coord.runtime.store, "async_delay_save") as delay_save_spy:
         coord.media.last_media_position = 42.0
-        coord.apply_weather_snapshot(None, None)
+        coord.domain_cache.apply_weather_snapshot(None, None)
         coord.async_notify_listeners()
         assert build_persisted_snapshot(coord)["last_media_position"] == snap_initial["last_media_position"]
         assert delay_save_spy.call_count == 0
@@ -1204,7 +1206,7 @@ async def test_coordinator_runtime_write_gating_options_race_and_caches(
     ) as er_spy:
         _ = coord.device_entity("sensor", "system_rpc_outbox")
         _ = coord.device_state("sensor", "system_rpc_outbox")
-        _ = coord.is_device_online()
+        _ = coord.transport.is_device_online()
         assert er_spy.call_count == 1
         idx.rebuild()
         _ = coord.device_entity("sensor", "system_rpc_outbox")
@@ -1228,7 +1230,7 @@ async def test_coordinator_runtime_write_gating_options_race_and_caches(
     if changed_first:
         await async_broadcast_global_config(hass, changed_first)
     with patch.object(
-        coord, "async_on_global_config_updated", new_callable=AsyncMock
+        coord.prefs, "async_on_global_config_updated", new_callable=AsyncMock
     ) as broadcast_spy:
         _, changed_repeat = await async_save_global_config(
             hass, {CONF_BROADCAST_PHRASES: ["Dinner is ready"]}

@@ -4,6 +4,7 @@
  * `custom_components/latter/studio/locales/en.json` by `build.mjs`.
  */
 
+import { EN_SHELL_STRINGS } from "./en-shell.js";
 import {
   DEVICE_PREF_SPECS_CATALOG,
   DEVICE_PREF_SPECS_MAP,
@@ -18,185 +19,21 @@ const WW_CUTOFF_MIN = DEVICE_PREF_SPECS_MAP.ww_cutoff_okay_nabu?.min ?? 77;
 const WW_CUTOFF_MAX = DEVICE_PREF_SPECS_MAP.ww_cutoff_okay_nabu?.max ?? 254;
 
 export const EN_STRINGS = {
-  // Shell & navigation
-  "shell.title": "Latter",
-  "shell.toggle_ha_sidebar": "Toggle the Home Assistant sidebar",
-  "shell.install_update": "Install update",
-  "shell.rev_updated_banner": "Latter Studio was updated — reload page",
-  "shell.reload_page": "Reload page",
-  "shell.loading": "Loading Latter…",
-  "shell.loading_device": "Loading Device…",
-  "shell.loading_view": "Loading view…",
-  "shell.chunk_load_failed": "Could not load this view — check your connection or reload the page.",
-  "shell.retry": "Retry",
-  "shell.saved_status": "Saved",
-  "shell.dismiss_toast": "Dismiss notification",
-  "shell.skip_to_main": "Skip to main content",
-  "shell.opens_new_tab": "opens in new tab",
+  ...EN_SHELL_STRINGS,
 
-  "nav.scope_label": "Scope",
-  "nav.devices": "Devices",
-  "nav.system": "System",
-  "nav.managed": "Managed",
-  "nav.discovered": "Discovered",
-  "nav.back_managed": "Back to Managed Devices",
-  "nav.switch_device_aria": "Switch Device",
-  "nav.device_pages_label": "Device pages",
-  "nav.system_pages_label": "System pages",
-  "nav.devices_list_label": "Devices",
+  // Shell & navigation
 
   // View titles (HA Sentence case; proper/IT nouns preserved)
-  "view.system_overview": "Overview",
-  "view.shared_entities": "Shared entities",
-  "view.photos": "Photos",
-  "view.remotes": "Media & remotes",
-  "view.system_sync": "Device groups",
-  "view.area_tracking": "Areas & presence",
-  "view.system_tools": "Tools",
-  "view.select_device_prompt": "Managed Devices",
-  "view.discovered_devices": "Discovered Devices",
-  "view.dashboard": "Overview",
-  "view.display": "Display",
-  "view.interface": "Interface",
-  "view.audio_voice": "Audio",
-  "view.power": "Power",
-  "view.presence": "Presence",
-  "view.device_system": "System",
 
   // Common actions & labels
-  "action.cancel": "Cancel",
-  "action.confirm": "Confirm",
-  "action.done": "Done",
-  "action.close": "Close",
-  "action.save": "Save",
-  "action.reset": "Reset",
-  "action.edit": "Edit",
-  "action.duplicate": "Duplicate",
-  "action.delete": "Delete",
-  "action.add": "Add",
-  "action.adopt": "Adopt",
-  "action.ignore": "Ignore",
-  "action.unignore": "Restore",
-  "action.configure": "Configure",
-  "action.run": "Run",
-  "action.install": "Install",
-  "action.refresh": "Refresh",
-  "action.dismiss": "Dismiss",
-  "action.open_esphome_device": "ESPHome device",
-  "action.open_device_page": "Device page",
-  "action.open_integration": "Open integration",
-  "action.open_repairs": "Open Repairs",
-  "action.open_ha_logs": "Open Home Assistant logs",
-  "action.open_shared_entities": "Open shared entities",
-  "action.download_backup": "Download backup",
-  "action.download_backup_first": "Download backup first",
-  "action.restore_backup": "Restore backup",
-  "action.download_diagnostics": "Download diagnostics",
-  "action.add_custom_shortcut": "Add custom shortcut",
-  "action.reset_default_dock": "Reset default dock",
-  "action.save_custom_group": "Save custom group",
-  "action.save_group": "Save group",
-  "action.save_shortcut": "Save shortcut",
-  "action.save_color": "Save color",
-  "action.add_ble_tag": "Add BLE tag",
-  "action.manage_groups": "Manage groups",
-  "action.default_icon": "Default icon",
-  "action.move_up": "Move {item} up",
-  "action.move_down": "Move {item} down",
-  "action.move_earlier": "Move {item} earlier",
-  "action.move_later": "Move {item} later",
-  "action.remove_item": "Remove {item}",
-  "action.edit_item": "Edit {item}",
-  "action.duplicate_item": "Duplicate {item}",
-  "action.configure_item": "Configure {item}",
-  "action.show_pin": "Show PIN",
-  "action.hide_pin": "Hide PIN",
-
-  "common.none_option": "— None —",
-  "common.none_configured": "None configured",
-  "common.unassigned": "Unassigned",
-  "common.no_person": "No person",
-  "common.custom": "Custom",
-  "common.auto": "Auto",
-  "common.active": "Active",
-  "common.enabled": "Enabled",
-  "common.disabled": "Disabled",
-  "common.all_off": "All off",
-  "common.loading": "Loading…",
-  "common.unknown": "—",
-  "common.missing_suffix": "{id} (missing)",
-  "common.reordered_status": "Moved {item} to position {position} of {total}",
-  "common.keep_one_enabled": "Keep at least one {noun} enabled",
-  "common.pagination_nav_aria": "Pages",
 
   // Status & signal labels
-  "status.online": "Online",
-  "status.offline": "Offline",
-  "status.update": "Update available",
-  "status.firmware_update_required": "Firmware update required",
-  "status.up_to_date": "Up to date",
-  "status.away": "Away",
-  "status.scanning": "Scanning",
-  "status.sleeping": "Sleeping",
-  "status.charging": "Charging",
-  "status.plugged_in": "Plugged in",
-  "status.on_battery": "On battery",
-  "status.sleep_wake_active": "Sleep & wake active",
-  "status.stationary": "Stationary",
-  "status.roaming": "Roaming",
-  "status.phone": "Phone",
-  "status.ble_tag": "BLE tag",
-  "status.needs_attention": "Needs attention",
-  "status.pin_configured": "PIN configured",
-  "status.device_pin_configured": "Device PIN override",
-  "status.using_system_pin": "Using System PIN",
-  "status.pin_not_set": "Not set",
-
-  "signal.no_reading": "No reading",
-  "signal.excellent": "Excellent",
-  "signal.good": "Good",
-  "signal.fair": "Fair",
-  "signal.weak": "Weak",
 
   // WAI-ARIA entity combobox (D-062)
-  "combobox.placeholder": "Search name, Area, or entity ID…",
-  "combobox.no_matches": "No matching entities",
-  "combobox.clear": "Clear selection",
-  "combobox.showing_top": "Showing top {shown} of {total} matches",
 
   // Sync, timeouts & optimistic concurrency (D-064)
-  "sync.conflict_reloaded": "Settings changed in another session; refreshed latest state.",
-  "sync.restarting_device": "Restarting Device…",
-  "sync.hibernating_device": "Hibernating Device…",
-  "sync.triggered_action": "Triggered \"{label}\"",
-  "sync.device_not_found": "Requested Device was not found; showing Managed Devices.",
-  "sync.save_device_failed": "Could not save Device settings",
-  "sync.save_device_named_failed": "Could not save settings for \"{title}\": {error}",
-  "sync.save_system_failed": "Could not save System settings",
 
   // Repairs fallback messages
-  "issue.link_ma_player": "Not linked to its Music Assistant player.",
-  "issue.missing_mapped_entity": "A chosen entity no longer exists.",
-  "issue.missing_mapped_entity_detail": "A chosen entity no longer exists: {detail}.",
-  "issue.ble_no_proxies":
-    "BLE Area tracking is on, but no Bluetooth proxy is assigned to an Area.",
-  "issue.slot_push_failing": "Latter cannot send Area and browse pages to this Device.",
-  "issue.device_crashed": "Restarted after a crash.",
-  "issue.device_crashed_detail": "Restarted after a crash ({detail}).",
-  "issue.device_crashed_stall":
-    "Restarted itself after its main loop stalled for 30 seconds.",
-  "issue.device_brownout": "Restarted after a power dip (brownout).",
-  "issue.firmware_rolled_back":
-    "A firmware update failed to start; the previous firmware is running.",
-  "issue.outdated_firmware":
-    "Firmware Protocol v1 revision is below the minimum required by this Latter release. Update the Device firmware in ESPHome.",
-  "issue.outdated_firmware_detail":
-    "Firmware update required ({detail}). Update the Device firmware in ESPHome.",
-  "issue.integration_update_recommended":
-    "Firmware Protocol v1 revision is newer than supported by this Latter release. Update the Latter integration in HACS.",
-  "issue.integration_update_recommended_detail":
-    "Integration update recommended ({detail}). Update the Latter integration in HACS.",
-  "issue.generic": "Repair: {label}.",
 
   // System card titles
   "card.perimeter_security": "Security",
@@ -587,7 +424,6 @@ export const EN_STRINGS = {
   "batch.sub_security": "Security",
   "batch.staged_count": "{count} staged",
   "batch.staged_badge": "Staged",
-  "batch.mixed_badge": "Mixed",
   "batch.mixed_pill_suffix": "{label} (mixed)",
   "batch.mixed_hint":
     "Target Devices currently have different values — choose a value to stage across all targets.",
@@ -1130,72 +966,6 @@ export const EN_STRINGS = {
   "dialogs.save_group_desc_placeholder": "Optional summary of these settings",
 
   // Confirmation dialogs (D-064 — all destructive / System-wide actions)
-  "confirm.blast_radius_one": "Affects 1 Device",
-  "confirm.blast_radius_many": "Affects {count} Devices",
-  "confirm.remove_device.title": "Remove {title}?",
-  "confirm.remove_device.body":
-    "Removes \"{title}\" from Latter and deletes its stored Latter preferences and shortcuts. Your ESPHome device stays in Home Assistant.",
-  "confirm.remove_ble_tag.body":
-    "Removes \"{title}\" from Latter and stops tracking its Area presence.",
-  "confirm.remove_device.confirm": "Remove Device",
-  "confirm.restart_device.title": "Restart {name}?",
-  "confirm.restart_device.body":
-    "Reboots this Device now. Wi-Fi and Home Assistant reconnect automatically.",
-  "confirm.restart_device.confirm": "Restart Device",
-  "confirm.reset_device.title": "Reset to defaults?",
-  "confirm.reset_device.body":
-    "Wi-Fi and pairing are kept, so the Device rejoins Home Assistant automatically. Its ESPHome binding and Music Assistant player link are kept too.",
-  "confirm.reset_ble_tag.body":
-    "Resets this BLE tag's Area tracking settings to defaults while keeping its Bluetooth address.",
-  "confirm.reset_ble_tag.latter_desc":
-    "Resets Area tracking, fallback Area, and override settings to defaults.",
-  "confirm.reset_device.device_settings": "Settings saved on the Device",
-  "confirm.reset_device.device_settings_desc":
-    "Erases everything saved on the Device and restarts it.",
-  "confirm.reset_device.latter_options": "Latter settings for this Device",
-  "confirm.reset_device.latter_options_desc":
-    "Resets shortcuts, group assignment, and Latter preferences for this Device to factory defaults.",
-  "confirm.reset_device.confirm": "Reset",
-  "confirm.restore_backup.title": "Restore from backup?",
-  "confirm.restore_backup.body":
-    "Overwrites current Latter settings with the selected JSON backup file.",
-  "confirm.restore_backup.confirm": "Restore backup",
-  "confirm.delete_group.title": "Delete group \"{name}\"?",
-  "confirm.delete_group.body":
-    "Devices currently assigned to this group keep their settings and switch to Custom.",
-  "confirm.delete_group.confirm": "Delete group",
-  "confirm.reset_group.title": "Reset \"{name}\" to preset defaults?",
-  "confirm.reset_group.body":
-    "Restores the built-in power, wake, and scope defaults for this group and applies them to assigned Devices.",
-  "confirm.reset_group.confirm": "Reset preset",
-  "confirm.rotate_signing_key.title": "Rotate media link signing key?",
-  "confirm.rotate_signing_key.body":
-    "Refreshes the private key securing camera, wallpaper, and doorbell audio links; connected Devices update automatically.",
-  "confirm.rotate_signing_key.confirm": "Rotate signing key",
-  "confirm.delete_photo.title": "Delete photo \"{name}\"?",
-  "confirm.delete_photo.body":
-    "Permanently deletes this photo from the System library and removes it from any Device wallpapers or Photo frames.",
-  "confirm.delete_photo.confirm": "Delete photo",
-  "confirm.delete_photos_bulk.title": "Delete {count} photos?",
-  "confirm.delete_photos_bulk.body":
-    "Permanently deletes the selected photos and removes them from any Device wallpapers or Photo frames.",
-  "confirm.delete_photos_bulk.confirm": "Delete photos",
-  "confirm.delete_collection.title": "Delete collection \"{name}\"?",
-  "confirm.delete_collection.body":
-    "Deletes this collection label. Photos inside stay in your Photo library.",
-  "confirm.delete_collection.confirm": "Delete collection",
-  "confirm.delete_pinned_page.title": "Delete {page}?",
-  "confirm.delete_pinned_page.body_one":
-    "Removes 1 tile on this page and shifts later pages up.",
-  "confirm.delete_pinned_page.body_many":
-    "Removes {count} tiles on this page and shifts later pages up.",
-  "confirm.delete_pinned_page.confirm": "Delete page",
-  "confirm.copy_pinned.title": "Copy pinned layout from {device}?",
-  "confirm.copy_pinned.body_one":
-    "Replaces this Device's 1 pinned tile and page titles with the layout from {device}.",
-  "confirm.copy_pinned.body_many":
-    "Replaces this Device's {count} pinned tiles and page titles with the layout from {device}.",
-  "confirm.copy_pinned.confirm": "Copy layout",
 
   // System -> Photos library, upload cropper, & HA Media import (D-072)
   "photos.subtitle":
@@ -1339,27 +1109,6 @@ export const EN_STRINGS = {
   "groups.screensaver_camera_entity_label": "Screensaver camera",
   "groups.screensaver_camera_grid_label": "Grid cameras",
   "groups.wallpaper_pool_label": "Wallpaper source",
-  "confirm.reset_dock.title": "Reset App Dock to default?",
-  "confirm.reset_dock.body":
-    "Restores the default native apps on the App Dock and removes custom dock shortcuts on this Device.",
-  "confirm.reset_dock.confirm": "Reset dock",
-  "confirm.clear_ble_signature.title": "Clear BLE signature for {area}?",
-  "confirm.clear_ble_signature.body":
-    "Removes saved Bluetooth calibration for {area} and returns to standard signal-strength distance estimation.",
-  "confirm.clear_ble_signature.confirm": "Clear signature",
-  "confirm.clear_pin.title": "Clear security PIN?",
-  "confirm.clear_pin.body":
-    "Removes the configured security PIN. Locks, garages, alarms, and on-device settings set to Require PIN stay blocked until a new PIN is set.",
-  "confirm.clear_device_pin.body":
-    "Removes this Device's custom PIN override. This Device will fall back to the System security PIN.",
-  "confirm.clear_pin.confirm": "Clear PIN",
-  "confirm.apply_batch.title": "Apply staged changes to {count} Devices?",
-  "confirm.apply_batch.body_one":
-    "Pushes 1 staged setting change to {count} target Devices.",
-  "confirm.apply_batch.body_many":
-    "Pushes {settingCount} staged setting changes to {count} target Devices.",
-  "confirm.apply_batch.settings_list": "Settings: {settings}",
-  "confirm.apply_batch.confirm": "Apply changes",
 
   // Offline / sleeping & BLE transmitter banners (D-066)
   "offline.device_banner_title": "Device is offline or hibernating",
@@ -1398,36 +1147,6 @@ export const EN_STRINGS = {
   "card.danger_zone": "Danger zone",
 
   // Device list & discovered devices (D-041 / D-066)
-  "devices.col_device": "Device",
-  "devices.col_model": "Model",
-  "devices.col_area": "Area",
-  "devices.col_group": "Group",
-  "devices.col_status": "Status",
-  "devices.col_actions": "Open",
-  "devices.filter_aria": "Filter managed Devices by category",
-  "devices.search_label": "Search Devices",
-  "devices.search_placeholder": "Search by name, model, Area, or group",
-  "devices.search_clear": "Clear search",
-  "devices.empty_search": "No Devices match your search.",
-  "devices.all": "All Devices",
-  "devices.online": "Online Devices",
-  "devices.roaming": "Roaming Devices",
-  "devices.stationary": "Stationary Devices",
-  "devices.latter_displays": "Latter displays",
-  "devices.ble_tracked": "BLE-tracked Devices",
-  "devices.phones": "Phones",
-  "devices.ble_tags": "BLE tags",
-  "devices.group_phone": "Phone",
-  "devices.group_ble_tag": "BLE tag",
-  "devices.assigned_person": "Assigned to a person",
-  "devices.updates_available": "Updates available",
-  "devices.group_prefix": "Group: {name}",
-  "devices.empty_filtered": "No Devices match this category.",
-  "devices.empty_zero_title": "No managed Devices yet",
-  "devices.empty_zero_body":
-    "Adopt discovered Latter displays, add Bluetooth tags for Area presence, or configure Area presence sensors.",
-  "devices.open_discovered": "View discovered Devices",
-  "devices.open_area_presence": "Configure Area presence",
 
   "discovered.latter_devices": "Latter Devices",
   "discovered.bluetooth_devices": "Bluetooth Devices",
@@ -1659,15 +1378,6 @@ export const EN_STRINGS = {
   "dev_display.open_interface": "Open Interface",
   "dev_display.turn_off_wallpaper": "Turn off wallpaper",
   "dev_display.rotation_interval_label": "Rotation interval",
-  "dev_display.rot_0": "Do not rotate",
-  "dev_display.rot_1": "Every minute",
-  "dev_display.rot_5": "Every 5 minutes",
-  "dev_display.rot_15": "Every 15 minutes",
-  "dev_display.rot_30": "Every 30 minutes",
-  "dev_display.rot_60": "Every hour",
-  "dev_display.rot_360": "Every 6 hours",
-  "dev_display.rot_1440": "Once a day",
-  "dev_display.cal_days": "{days} days",
 
   // Device -> Interface (D-053 / D-064 / D-069 / D-085)
   "dev_interface.enable_home_desc":
@@ -1938,17 +1648,6 @@ export const EN_STRINGS = {
     "No security PIN is set for this Device or System. Configure a PIN below so PIN-protected actions and settings can be unlocked.",
 
   // Wave 7 consolidated controller toasts, errors & nouns
-  "common.noun_speaker": "speaker",
-  "common.noun_camera": "camera",
-  "common.noun_area_category": "Area category",
-  "common.noun_home_category": "Home category",
-  "common.noun_tool": "tool",
-  "common.noun_game": "game",
-  "common.noun_source": "source",
-  "common.noun_issue": "issue",
-  "shell.connect_failed": "Latter Studio could not connect.",
-  "shell.load_failed": "Latter Studio could not load.",
-  "confirm.action_failed": "Could not complete action",
   "batch.apply_failed": "Could not apply staged batch settings",
   "batch.choose_template_first": "Choose a template Device first",
   "batch.copy_pushed": "Pushed list from template Device",
@@ -2068,27 +1767,6 @@ export const EN_STRINGS = {
   "tools.logs_clear_failed": "Could not clear logs",
 
   // WebSocket & multipart upload client errors (`src/api/ws-client.ts`)
-  "ws.action_failed": "Action failed",
-  "ws.timeout":
-    "Request timed out — check your Home Assistant connection and try again.",
-  "ws.connection_not_ready": "Home Assistant connection is not ready",
-  "ws.connection_unavailable": "Home Assistant WebSocket connection is unavailable",
-  "ws.unknown_system_command": "Unknown System command: {cmd}",
-  "ws.unknown_device_command": "Unknown Device command: {cmd}",
-  "ws.contract_command_missing":
-    "Command {cmd} is not supported by this Studio revision",
-  "ws.choose_device_first": "Choose a Device first",
-  "ws.choose_device_export": "Choose a Device to export",
-  "ws.choose_device_restore": "Choose the Device to restore this backup onto",
-  "ws.sign_path_failed": "Could not sign Home Assistant path",
-  "ws.auth_not_ready": "Home Assistant authentication session is not ready",
-  "ws.access_token_unavailable": "Home Assistant access token is unavailable",
-  "ws.upload_choose_file": "Choose an image file first",
-  "ws.upload_too_large": `Photo must be ${WALLPAPER_UPLOAD_MAX_MB} MB or smaller`,
-  "ws.upload_canceled": "Photo upload was canceled",
-  "ws.upload_network_error": "Network error while uploading photo",
-  "ws.upload_timed_out": "Photo upload timed out",
-  "ws.upload_http_error": "Photo upload failed (HTTP {status})",
 
   // Shortcut entity domains & actions
   "sc_domain.alarm_control_panel": "Security alarm",
@@ -2157,10 +1835,6 @@ export const EN_STRINGS = {
   "sc_action.previous_option": "Previous option",
 
   // Custom rotation fallback, pill minimums, and area domain badges
-  "dev_display.rot_custom_minutes": "Every {minutes} minutes",
-  "common.keep_one_tool_enabled": "Keep at least one tool enabled",
-  "common.keep_one_game_enabled": "Keep at least one game enabled",
-  "common.keep_one_category_enabled": "Keep at least one category enabled",
   "shared.area_domain_scene": "Scene",
   "shared.area_domain_light": "Light",
   "shared.area_domain_cover": "Blind",
@@ -2172,14 +1846,8 @@ export const EN_STRINGS = {
   "shortcuts.max_pinned_error": "Pinned app supports up to {max} shortcuts",
 
   // Phase 6: Protocol rev / capability gating, RBAC session, and option labels
-  "protocol.requires_rev": "Requires firmware protocol v{rev}",
-  "protocol.requires_capability": "Requires firmware capability: {capability}",
-  "shell.site_selector": "Site",
   "session.read_only_hint": "Read-only session — admin access required to make changes.",
-  "security.pin_policy_auto": "Auto (recommended)",
-  "security.pin_policy_allow": "Allow without PIN",
-  "security.pin_policy_require_pin": "Require PIN",
-  "security.pin_policy_block": "Block unlock & disarm",
+
 } as const;
 
 export type StudioTranslationKey = keyof typeof EN_STRINGS;

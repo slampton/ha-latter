@@ -33,7 +33,6 @@ from .entity import (
     register_subentry_platform_entities,
 )
 from .hub_registry import (
-    LatterSystemHub,
     get_domain_data,
     get_system_device_info,
     iter_coordinators,
@@ -46,6 +45,7 @@ from .presence.ble_registry import (
     get_ble_signature_area_ids,
     has_configured_floors,
 )
+from .system_hub import LatterSystemHub
 
 PARALLEL_UPDATES = 0
 EVENT_FLOOR_REGISTRY_UPDATED = fr.EVENT_FLOOR_REGISTRY_UPDATED

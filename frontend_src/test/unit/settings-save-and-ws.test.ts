@@ -33,6 +33,7 @@ describe("SettingsSaveController, WS payloads, conflict revert & lifecycle", () 
       type: "latter/device/command",
       command: "save_device_config",
       subentry_id: "sub_desk",
+      expected_config_rev: 7,
       payload: {
         config: { do_not_disturb: true },
         expected_config_rev: 7,
@@ -50,6 +51,7 @@ describe("SettingsSaveController, WS payloads, conflict revert & lifecycle", () 
       type: "latter/system/command",
       command: "save_system_config",
       subentry_id: null,
+      expected_config_rev: 3,
       payload: {
         config: { ble_away_timeout_s: 240 },
         expected_config_rev: 3,

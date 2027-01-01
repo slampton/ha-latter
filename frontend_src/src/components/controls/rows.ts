@@ -17,39 +17,20 @@ import {
   type TemplateResult,
 } from "../../lib/lit.js";
 import type { CatalogChoice, HomeAssistant } from "../../types.js";
-import {
-  defaultLocaleTimeFormat,
-  fmtNumber,
-  formatHourSlot,
-} from "../../utils/format.js";
-import {
-  autoWireDescribedBy,
-  renderSelectOptions,
-  resolveDescriptionId,
-} from "./aria-helpers.js";
+import { defaultLocaleTimeFormat, fmtNumber, formatHourSlot } from "../../utils/format.js";
+import { autoWireDescribedBy, renderSelectOptions, resolveDescriptionId } from "./aria-helpers.js";
 
 const ACTIVE_RANGE_DRAGS = new WeakMap<HTMLInputElement, number>();
 
 export class RangeDragSafeDirective extends Directive {
   constructor(partInfo: PartInfo) {
     super(partInfo);
-    if (partInfo.type !== PartType.PROPERTY) {
-      throw new Error("rangeDragSafe() must be used on a property binding");
-    }
+    if (partInfo.type !== PartType.PROPERTY) throw new Error("rangeDragSafe() must be used on a property binding");
   }
-
-  render(value: string): string {
-    return value;
-  }
-
+  render(value: string): string { return value; }
   override update(part: PropertyPart, [value]: [string]): unknown {
     const el = part.element as HTMLInputElement | null;
-    if (el && ACTIVE_RANGE_DRAGS.has(el)) {
-      return noChange;
-    }
-    if (el && el.value !== value) {
-      el.value = value;
-    }
+    if (el && !ACTIVE_RANGE_DRAGS.has(el) && el.value !== value) el.value = value;
     return noChange;
   }
 }
@@ -57,24 +38,14 @@ export class RangeDragSafeDirective extends Directive {
 export class RangeReadoutSafeDirective extends Directive {
   constructor(partInfo: PartInfo) {
     super(partInfo);
-    if (partInfo.type !== PartType.PROPERTY) {
-      throw new Error("rangeReadoutSafe() must be used on a property binding");
-    }
+    if (partInfo.type !== PartType.PROPERTY) throw new Error("rangeReadoutSafe() must be used on a property binding");
   }
-
-  render(text: string): string {
-    return text;
-  }
-
+  render(text: string): string { return text; }
   override update(part: PropertyPart, [text]: [string]): unknown {
     const el = part.element as HTMLElement | null;
     const nextEl = el?.nextElementSibling as HTMLInputElement | null;
-    if (nextEl && ACTIVE_RANGE_DRAGS.has(nextEl)) {
-      return noChange;
-    }
-    if (el && el.textContent !== text) {
-      el.textContent = text;
-    }
+    if (nextEl && ACTIVE_RANGE_DRAGS.has(nextEl)) return noChange;
+    if (el && el.textContent !== text) el.textContent = text;
     return noChange;
   }
 }
@@ -82,16 +53,16 @@ export class RangeReadoutSafeDirective extends Directive {
 const rangeDragSafe = directive(RangeDragSafeDirective);
 const rangeReadoutSafe = directive(RangeReadoutSafeDirective);
 
-function resolveRowDescId(opts: {
+function rowDescId(opts: {
   descId?: string | undefined;
   forId?: string | undefined;
   id?: string | undefined;
   label?: string | undefined;
   scopeKey?: string | undefined;
-  hasDescription: boolean;
+  description?: unknown;
 }): string {
   return resolveDescriptionId({
-    hasDescription: opts.hasDescription,
+    hasDescription: Boolean(opts.description && opts.description !== nothing),
     ...(opts.descId !== undefined ? { descId: opts.descId } : {}),
     ...(opts.forId !== undefined ? { forId: opts.forId } : {}),
     ...(opts.id !== undefined ? { id: opts.id } : {}),
@@ -115,23 +86,19 @@ export interface CardRenderOptions {
 
 export function renderCard(opts: CardRenderOptions): TemplateResult {
   const headingEl = opts.heading ?? html`<h2 class="card-title">${opts.title || ""}</h2>`;
+  const hasActions = Boolean(opts.headerActions && opts.headerActions !== nothing);
   const headerInner =
-    opts.subtitle || (opts.headerActions && opts.headerActions !== nothing)
+    opts.subtitle || hasActions
       ? html`<div class="card-heading">
             ${headingEl}
             ${opts.subtitle ? html`<p class="card-subtitle">${opts.subtitle}</p>` : nothing}
           </div>
-          ${opts.headerActions && opts.headerActions !== nothing
-            ? html`<div class="card-header-actions">${opts.headerActions}</div>`
-            : nothing}`
+          ${hasActions ? html`<div class="card-header-actions">${opts.headerActions}</div>` : nothing}`
       : headingEl;
-  const contentCls = opts.contentClass ? `card-content ${opts.contentClass}` : "card-content";
   return html`<div id=${opts.id || nothing} class="card${opts.danger ? " danger" : ""}${opts.handoffActive ? " handoff-active" : ""}">
     <div class="card-header">${headerInner}</div>
-    <div class=${contentCls}>${opts.body}</div>
-    ${opts.footerActions && opts.footerActions !== nothing
-      ? html`<div class="card-actions">${opts.footerActions}</div>`
-      : nothing}
+    <div class=${opts.contentClass ? `card-content ${opts.contentClass}` : "card-content"}>${opts.body}</div>
+    ${opts.footerActions && opts.footerActions !== nothing ? html`<div class="card-actions">${opts.footerActions}</div>` : nothing}
   </div>`;
 }
 
@@ -149,14 +116,7 @@ export interface SettingsRowOptions {
 
 export function renderSettingsRow(opts: SettingsRowOptions): TemplateResult {
   const hasDescription = Boolean(opts.description && opts.description !== nothing);
-  const resolvedDescId = resolveRowDescId({
-    descId: opts.descId,
-    forId: opts.forId,
-    id: opts.id,
-    label: opts.label,
-    scopeKey: opts.scopeKey,
-    hasDescription,
-  });
+  const resolvedDescId = rowDescId(opts);
   const labelEl =
     opts.labelHtml ??
     (opts.forId
@@ -165,9 +125,7 @@ export function renderSettingsRow(opts: SettingsRowOptions): TemplateResult {
   return html`<div id=${opts.id || nothing} class="settings-row${opts.stacked ? " stacked" : ""}">
     <div class="settings-row-text">
       ${labelEl}
-      ${hasDescription
-        ? html`<p id=${resolvedDescId} class="row-description">${opts.description}</p>`
-        : nothing}
+      ${hasDescription ? html`<p id=${resolvedDescId} class="row-description">${opts.description}</p>` : nothing}
     </div>
     <div class="settings-row-control" ${resolvedDescId ? autoWireDescribedBy(resolvedDescId) : nothing}>
       ${opts.control}
@@ -194,14 +152,7 @@ export interface SelectRowOptions {
 
 export function renderSelectRow(opts: SelectRowOptions): TemplateResult {
   const cur = String(opts.value ?? "");
-  const resolvedDescId = resolveRowDescId({
-    descId: opts.descId,
-    forId: opts.id,
-    id: opts.rowId,
-    label: opts.label,
-    scopeKey: opts.scopeKey,
-    hasDescription: Boolean(opts.description && opts.description !== nothing),
-  });
+  const resolvedDescId = rowDescId({ ...opts, forId: opts.id, id: opts.rowId });
   return renderSettingsRow({
     id: opts.rowId,
     label: opts.label,
@@ -219,18 +170,9 @@ export function renderSelectRow(opts: SelectRowOptions): TemplateResult {
     >
       ${opts.rawOptions
         ? opts.rawOptions.map(
-            (o) =>
-              html`<option value=${o.value} ?disabled=${Boolean(o.disabled)} .selected=${live(o.value === cur)}>
-                ${o.label}
-              </option>`,
+            (o) => html`<option value=${o.value} ?disabled=${Boolean(o.disabled)} .selected=${live(o.value === cur)}>${o.label}</option>`,
           )
-        : renderSelectOptions(
-            opts.choices,
-            cur,
-            opts.emptyOptionLabel,
-            undefined,
-            opts.includeEmptyOption ?? true,
-          )}
+        : renderSelectOptions(opts.choices, cur, opts.emptyOptionLabel, undefined, opts.includeEmptyOption ?? true)}
     </select>`,
   });
 }
@@ -249,14 +191,7 @@ export interface SwitchRowOptions {
 }
 
 export function renderSwitchRow(opts: SwitchRowOptions): TemplateResult {
-  const resolvedDescId = resolveRowDescId({
-    descId: opts.descId,
-    forId: opts.id,
-    id: opts.rowId,
-    label: opts.label,
-    scopeKey: opts.scopeKey,
-    hasDescription: Boolean(opts.description && opts.description !== nothing),
-  });
+  const resolvedDescId = rowDescId({ ...opts, forId: opts.id, id: opts.rowId });
   return renderSettingsRow({
     id: opts.rowId,
     label: opts.label,
@@ -301,8 +236,7 @@ export function renderRangeControl(opts: RangeControlOptions): TemplateResult {
   const maxFrac = opts.maximumFractionDigits ?? (Number.isInteger(step) ? 0 : 1);
   const isHourSlot = opts.unit === ":00";
   const resolvedIs24h = opts.is24h ?? defaultLocaleTimeFormat(opts.hass).startsWith("24");
-  const unitSuffix =
-    !isHourSlot && opts.unit ? (opts.unit === "%" ? "%" : ` ${opts.unit}`) : "";
+  const unitSuffix = !isHourSlot && opts.unit ? (opts.unit === "%" ? "%" : ` ${opts.unit}`) : "";
   const formatVal = (v: number): string =>
     opts.formatValue
       ? opts.formatValue(v)
@@ -310,41 +244,8 @@ export function renderRangeControl(opts: RangeControlOptions): TemplateResult {
         ? formatHourSlot(v, resolvedIs24h, opts.hass)
         : `${fmtNumber(v, opts.hass, maxFrac)}${unitSuffix}`;
   const initialText = formatVal(opts.value);
-
-  const handlePointerDown = (ev: Event): void => {
-    const inp = ev.currentTarget as HTMLInputElement;
-    const raw = Number(inp.value);
-    ACTIVE_RANGE_DRAGS.set(inp, Number.isFinite(raw) ? raw : opts.value);
-  };
-
-  const handleEndDrag = (ev: Event): void => {
-    const inp = ev.currentTarget as HTMLInputElement;
-    ACTIVE_RANGE_DRAGS.delete(inp);
-  };
-
-  const handleLiveInput = (ev: Event): void => {
-    const inp = ev.currentTarget as HTMLInputElement;
-    const raw = Number(inp.value);
-    if (!Number.isFinite(raw)) return;
-    if (ACTIVE_RANGE_DRAGS.has(inp)) {
-      ACTIVE_RANGE_DRAGS.set(inp, raw);
-    }
-    const nextText = formatVal(raw);
-    inp.setAttribute("aria-valuetext", nextText);
-    const prev = inp.previousElementSibling;
-    if (prev && prev.classList.contains("kv-value")) {
-      prev.textContent = nextText;
-    }
-    opts.onInput?.(raw);
-  };
-
-  const handleCommit = (ev: Event): void => {
-    const inp = ev.currentTarget as HTMLInputElement;
-    ACTIVE_RANGE_DRAGS.delete(inp);
-    const raw = Number(inp.value);
-    if (Number.isFinite(raw)) {
-      opts.onCommit(raw);
-    }
+  const endDrag = (ev: Event): void => {
+    ACTIVE_RANGE_DRAGS.delete(ev.currentTarget as HTMLInputElement);
   };
 
   return html`<span class="kv-value" .textContent=${rangeReadoutSafe(initialText)}></span>
@@ -359,13 +260,32 @@ export function renderRangeControl(opts: RangeControlOptions): TemplateResult {
       step=${String(step)}
       ?disabled=${Boolean(opts.disabled)}
       .value=${rangeDragSafe(String(opts.value))}
-      @pointerdown=${handlePointerDown}
-      @pointerup=${handleEndDrag}
-      @pointercancel=${handleEndDrag}
-      @lostpointercapture=${handleEndDrag}
-      @blur=${handleEndDrag}
-      @input=${handleLiveInput}
-      @change=${handleCommit}
+      @pointerdown=${(ev: Event) => {
+        const inp = ev.currentTarget as HTMLInputElement;
+        const raw = Number(inp.value);
+        ACTIVE_RANGE_DRAGS.set(inp, Number.isFinite(raw) ? raw : opts.value);
+      }}
+      @pointerup=${endDrag}
+      @pointercancel=${endDrag}
+      @lostpointercapture=${endDrag}
+      @blur=${endDrag}
+      @input=${(ev: Event) => {
+        const inp = ev.currentTarget as HTMLInputElement;
+        const raw = Number(inp.value);
+        if (!Number.isFinite(raw)) return;
+        if (ACTIVE_RANGE_DRAGS.has(inp)) ACTIVE_RANGE_DRAGS.set(inp, raw);
+        const nextText = formatVal(raw);
+        inp.setAttribute("aria-valuetext", nextText);
+        const prev = inp.previousElementSibling;
+        if (prev?.classList.contains("kv-value")) prev.textContent = nextText;
+        opts.onInput?.(raw);
+      }}
+      @change=${(ev: Event) => {
+        const inp = ev.currentTarget as HTMLInputElement;
+        ACTIVE_RANGE_DRAGS.delete(inp);
+        const raw = Number(inp.value);
+        if (Number.isFinite(raw)) opts.onCommit(raw);
+      }}
     />`;
 }
 
@@ -379,14 +299,7 @@ export interface RangeRowOptions extends Omit<RangeControlOptions, "ariaLabel"> 
 }
 
 export function renderRangeRow(opts: RangeRowOptions): TemplateResult {
-  const resolvedDescId = resolveRowDescId({
-    descId: opts.descId,
-    forId: opts.id,
-    id: opts.rowId,
-    label: opts.label,
-    scopeKey: opts.scopeKey,
-    hasDescription: Boolean(opts.description && opts.description !== nothing),
-  });
+  const resolvedDescId = rowDescId({ ...opts, forId: opts.id, id: opts.rowId });
   return renderSettingsRow({
     id: opts.rowId,
     label: opts.label,
@@ -430,9 +343,7 @@ export function renderHourSelectControl(opts: HourSelectControlOptions): Templat
       const raw = (ev.currentTarget as HTMLSelectElement).value;
       if (raw === "__mixed__") return;
       const nextHour = Number(raw);
-      if (Number.isFinite(nextHour)) {
-        opts.onCommit(((Math.round(nextHour) % 24) + 24) % 24);
-      }
+      if (Number.isFinite(nextHour)) opts.onCommit(((Math.round(nextHour) % 24) + 24) % 24);
     }}
   >
     ${opts.mixed
@@ -440,12 +351,7 @@ export function renderHourSelectControl(opts: HourSelectControlOptions): Templat
           ${opts.mixedLabel || t("batch.mixed_badge", undefined, opts.overlay)}
         </option>`
       : nothing}
-    ${Array.from({ length: 24 }, (_, h) => {
-      const valStr = String(h);
-      return html`<option value=${valStr} .selected=${live(!opts.mixed && h === normalizedHour)}>
-        ${formatHourSlot(h, resolvedIs24h, opts.hass)}
-      </option>`;
-    })}
+    ${Array.from({ length: 24 }, (_, h) => html`<option value=${String(h)} .selected=${live(!opts.mixed && h === normalizedHour)}>${formatHourSlot(h, resolvedIs24h, opts.hass)}</option>`)}
   </select>`;
 }
 
@@ -459,14 +365,7 @@ export interface HourSelectRowOptions extends Omit<HourSelectControlOptions, "ar
 }
 
 export function renderHourSelectRow(opts: HourSelectRowOptions): TemplateResult {
-  const resolvedDescId = resolveRowDescId({
-    descId: opts.descId,
-    forId: opts.id,
-    id: opts.rowId,
-    label: opts.label,
-    scopeKey: opts.scopeKey,
-    hasDescription: Boolean(opts.description && opts.description !== nothing),
-  });
+  const resolvedDescId = rowDescId({ ...opts, forId: opts.id, id: opts.rowId });
   return renderSettingsRow({
     id: opts.rowId,
     label: opts.label,

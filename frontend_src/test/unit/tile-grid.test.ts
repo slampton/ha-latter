@@ -889,6 +889,7 @@ describe("Studio Pinned Grid Controller Operations (shortcuts-ops.ts)", () => {
       type: "latter/device/command",
       command: "copy_pinned_from_device",
       subentry_id: "sub_desk",
+      expected_config_rev: 1,
       payload: {
         source_subentry_id: "sub_pocket",
         expected_config_rev: 1,

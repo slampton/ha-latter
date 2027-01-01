@@ -15,13 +15,14 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import PRESENCE_UNRECORDED_ATTRS
 from .coordinator import LatterCoordinator
-from .hub_registry import LatterSystemHub, get_system_device_info
+from .hub_registry import get_system_device_info
 from .presence.area_fusion import get_sensor_presence_area_ids
 from .presence.ble_fabric import get_ble_fabric
 from .presence.ble_registry import (
     get_ble_proxy_area_ids,
     get_ble_signature_area_ids,
 )
+from .system_hub import LatterSystemHub
 
 
 def freeze_snapshot_value(value: Any) -> Any:

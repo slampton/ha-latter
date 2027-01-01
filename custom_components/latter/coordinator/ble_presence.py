@@ -200,7 +200,7 @@ def sync_ble_tracker(
             manifest_beacon=(
                 manifest_beacon if isinstance(manifest_beacon, dict) else None
             ),
-            should_hold_during_ble_sleep=coord.is_ble_sleep_expected,
+            should_hold_during_ble_sleep=presence.is_ble_sleep_expected,
             initial_matched_addresses=eff_initial_addresses,
             on_address_matched=on_address_matched,
             subentry_id=coord.subentry_id,
@@ -436,7 +436,7 @@ class CoordinatorPresence:
         """Return True when BLE silence is intentional (light sleep/docked pause or hibernate)."""
         if self._coord.is_ble_tag:
             return False
-        if self._coord.is_device_online():
+        if self._coord.transport.is_device_online():
             telem_ble = self._coord.prefs.device_telemetry.get("ble_active")
             return isinstance(telem_ble, bool) and not telem_ble
         return bool(
@@ -452,7 +452,7 @@ class CoordinatorPresence:
             return False
         if self._coord.is_ble_tag:
             return True
-        if self._coord.is_device_online():
+        if self._coord.transport.is_device_online():
             return False
         return not self.is_ble_sleep_expected()
 

@@ -284,7 +284,7 @@ def _build_idle_media_payload(
         },
     )
     coordinator.domain_cache.set_payload(
-        "active_media", (time.monotonic(), res), rev=med_rev
+        "active_media", (time.monotonic(), res)
     )
     return res
 
@@ -632,6 +632,6 @@ def build_active_media_payload(
         },
     )
     coordinator.domain_cache.set_payload(
-        "active_media", (time.monotonic(), res), rev=med_rev
+        "active_media", (time.monotonic(), res)
     )
     return res

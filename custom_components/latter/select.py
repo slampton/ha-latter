@@ -23,11 +23,11 @@ from .groups.device_groups import (
     async_apply_group_baseline_to_coordinators,
     get_device_groups,
 )
-from .hub_registry import LatterSystemHub
 from .protocol_specs import (
     DEVICE_PREF_SPEC_MAP,
     START_SCREEN_OPTIONS,
 )
+from .system_hub import LatterSystemHub
 
 PARALLEL_UPDATES = 0
 
@@ -145,7 +145,7 @@ class LatterDeviceGroupSelect(LatterEntity, SelectEntity):
         """Apply the chosen Device Group baseline (or switch to Custom)."""
         target = option.strip()
         if target == "Custom" or target.lower() == DEFAULT_DEVICE_GROUP:
-            await self.coordinator.async_mutate_device_config(
+            await self.coordinator.prefs.async_mutate_device_config(
                 lambda cur: {**cur, CONF_DEVICE_GROUP: DEFAULT_DEVICE_GROUP},
                 preserve_group=True,
                 apply_options=True,

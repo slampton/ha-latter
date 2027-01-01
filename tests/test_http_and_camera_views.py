@@ -2129,3 +2129,104 @@ async def test_stream_hub_mjpeg_snapshot_waiter_and_grid_branches(
         assert err_prod.closed is True
     finally:
         await hub.async_shutdown()
+
+
+async def test_va_asset_view_lpk2_streaming_media_urls_and_site_id_upload(
+    hass: Any,
+    setup_latter_hub: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify signed LAN-only `/api/latter/va_asset/{target_device}` serving `va_jazzy.lpk2`, `va_asset_url` minting, and `site_id` upload."""
+    entry, _sys_obj, coord = await setup_latter_hub(
+        hass, with_device=True, with_ble_tag=True
+    )
+    assert coord is not None
+    view = proxy_views.LatterVaAssetView(hass)
+
+    try:
+        # 1) Default va_visual_profile ("nebula") omits empty va_asset_url; switching to "jazzy" mints signed va_asset_url
+        _rev0, media0 = coord.domain_cache.get_device_media_urls_payload()
+        env0 = json.loads(str(media0["payload"]))
+        assert env0["d"].get("va_asset_url", "") == ""
+
+        await coord.async_update_device_prefs({"va_visual_profile": "jazzy"})
+        _rev1, media1 = coord.domain_cache.get_device_media_urls_payload()
+        env1 = json.loads(str(media1["payload"]))
+        va_url = str(env1["d"]["va_asset_url"])
+        assert f"/api/latter/va_asset/{coord.device_slug}?" in va_url
+        assert "id=jazzy" in va_url and "sig=" in va_url
+
+        # 2) Valid LAN request loads va_jazzy.lpk2 once into domain_data.va_asset_cache (MISS -> HIT -> 304)
+        dd = get_domain_data(hass)
+        dd.va_asset_cache.clear()
+        resp_miss = await view.get(_make_get_request(va_url), coord.device_slug)
+        assert resp_miss.status == 200
+        assert resp_miss.content_type == "application/octet-stream"
+        assert resp_miss.headers["X-Latter-Cache"] == "MISS"
+        assert resp_miss.body is not None
+        assert resp_miss.body[:4] == b"LPK2"
+        assert len(resp_miss.body) == 38217
+
+        etag = resp_miss.headers["ETag"]
+        resp_hit = await view.get(_make_get_request(va_url), coord.device_slug)
+        assert resp_hit.status == 200
+        assert resp_hit.headers["X-Latter-Cache"] == "HIT"
+        assert resp_hit.body == resp_miss.body
+
+        resp_304 = await view.get(
+            _make_get_request(va_url, headers={"If-None-Match": etag}),
+            coord.device_slug,
+        )
+        assert resp_304.status == 304
+
+        # 3) Security & error paths: non-LAN 403, tampered sig 403, unknown asset 404, BLE tag / missing device 404, missing file 404
+        resp_wan = await view.get(
+            _make_get_request(va_url, remote="8.8.8.8"), coord.device_slug
+        )
+        assert resp_wan.status == 403
+
+        bad_sig_url = va_url.rsplit("sig=", 1)[0] + "sig=0.deadbeef"
+        resp_bad_sig = await view.get(_make_get_request(bad_sig_url), coord.device_slug)
+        assert resp_bad_sig.status == 403
+
+        resp_bad_asset = await view.get(
+            _make_get_request("/api/latter/va_asset/x?id=unknown_pack&sig=1.abc"),
+            coord.device_slug,
+        )
+        assert resp_bad_asset.status == 404
+
+        resp_ble = await view.get(_make_get_request(va_url), "sub_tag")
+        assert resp_ble.status == 404
+
+        dd.va_asset_cache.clear()
+        with monkeypatch.context() as mp:
+            mp.setattr(proxy_views, "_VA_DATA_DIR", Path("/nonexistent_latter_va_dir"))
+            resp_io = await view.get(_make_get_request(va_url), coord.device_slug)
+        assert resp_io.status == 404
+
+        # Switching back to "nebula" clears va_asset_url cleanly
+        await coord.async_update_device_prefs({"va_visual_profile": "nebula"})
+        _rev2, media2 = coord.domain_cache.get_device_media_urls_payload()
+        assert json.loads(str(media2["payload"]))["d"].get("va_asset_url", "") == ""
+
+        # 4) Wallpaper multipart upload accepts optional `site_id` form field cleanly
+        upload_view = LatterWallpaperUploadView(hass)
+        up_resp = await upload_view.post(
+            _MultipartRequestStub(
+                parts=[
+                    _MultipartPart("site_id", text_val="primary"),
+                    _MultipartPart("name", text_val="Jazzy Test Photo"),
+                    _MultipartPart(
+                        "file",
+                        file_bytes=make_jpeg_bytes(48, 48),
+                        filename="jazzy_bg.jpg",
+                    ),
+                ]
+            )  # type: ignore[arg-type]
+        )
+        assert up_resp.status == 200
+        assert up_resp.body is not None
+        up_id = str(json.loads(up_resp.body.decode("utf-8"))["photo"]["id"])
+        delete_photo(hass, up_id)
+    finally:
+        assert await hass.config_entries.async_unload(entry.entry_id) is True

@@ -213,10 +213,14 @@ describe("Fresh-Eyes Wave 5 Studio regressions", () => {
       expectedConfigRev: 7,
     });
     assert.deepEqual(wsLog.at(-1), {
-      type: "latter/device/reset",
+      type: "latter/device/command",
+      command: "reset_device",
       subentry_id: "sub_desk",
-      device_settings: true,
-      latter_options: true,
+      payload: {
+        device_settings: true,
+        latter_options: true,
+        expected_config_rev: 7,
+      },
       expected_config_rev: 7,
       studio_rev: STUDIO_REV,
     });
@@ -227,8 +231,17 @@ describe("Fresh-Eyes Wave 5 Studio regressions", () => {
       targetSubentryId: "sub_desk",
       expectedConfigRev: 7,
     });
-    assert.equal(wsLog.at(-1)?.type, "latter/device/import");
+    assert.equal(wsLog.at(-1)?.type, "latter/device/command");
+    assert.equal(wsLog.at(-1)?.command, "import_device_backup");
     assert.equal(wsLog.at(-1)?.expected_config_rev, 7);
+
+    await store.ws.exportBackup("device", "sub_desk");
+    assert.equal(wsLog.at(-1)?.type, "latter/device/command");
+    assert.equal(wsLog.at(-1)?.command, "export_device_backup");
+
+    await store.ws.exportBackup("system");
+    assert.equal(wsLog.at(-1)?.type, "latter/system/command");
+    assert.equal(wsLog.at(-1)?.command, "export_system_backup");
 
     await createPhotoCollectionOp(store, "Family");
     const colCall = wsLog.find((m) => m.command === "create_photo_collection");

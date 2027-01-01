@@ -490,14 +490,14 @@ async def test_p0_3_p1_4_p1_5_p1_8_p1_9_p1_10_p1_11_f10_cameras_and_doorbell(
         bind_coordinator_doorbell_listener(coord)
 
         dispatched: list[dict[str, Any]] = []
-        orig_dispatch = coord.async_dispatch_notification
+        orig_dispatch = coord.intercom.async_dispatch_notification
 
         def _spy_dispatch(**kw: Any) -> Any:
             dispatched.append(kw)
             return orig_dispatch(**kw)
 
         with monkeypatch.context() as mp:
-            mp.setattr(coord, "async_dispatch_notification", _spy_dispatch)
+            mp.setattr(coord.intercom, "async_dispatch_notification", _spy_dispatch)
             hass.states.async_set("binary_sensor.side_door_doorbell", "on")
             await hass.async_block_till_done()
         assert len(dispatched) == 1

@@ -5,12 +5,9 @@
  * - Delegates Walk-Around BLE calibration & Area sensor/illuminance fusion to `ble-calibration-ops`
  */
 
-import {
-  formatWsError,
-  isConflictError,
-  isStudioRevMismatchError,
-} from "../api/ws-client.js";
+import { formatWsError, isConflictError, isStudioRevMismatchError } from "../api/ws-client.js";
 import { STUDIO_LIMITS } from "../constants.js";
+import type { StudioTranslationKey } from "../i18n/index.js";
 import type { SharedControlItem, SharedControlTarget, SystemDeviceEntry } from "../types.js";
 import { BatchController } from "./batch-controller.js";
 import {
@@ -29,11 +26,7 @@ import {
   setBleScannerOffsetOp,
   toggleBleLiveStreamOp,
 } from "./ble-calibration-ops.js";
-import type {
-  BatchPillState,
-  GroupsControllerContract,
-  StudioStoreContext,
-} from "./store-types.js";
+import type { BatchPillState, GroupsControllerContract, StudioStoreContext } from "./store-types.js";
 
 export type { BatchPillState };
 
@@ -45,6 +38,20 @@ function slugifyGroupName(raw: string): string {
     .replace(/[^a-z0-9]+/g, "_")
     .replace(/^_+|_+$/g, "")
     .slice(0, STUDIO_LIMITS.device_group_id_max_len);
+}
+
+async function handleGroupError(
+  store: StudioStoreContext,
+  err: unknown,
+  fallbackKey: StudioTranslationKey,
+): Promise<void> {
+  if (isStudioRevMismatchError(err) || store.studioRevMismatch) return;
+  if (isConflictError(err)) {
+    await store.refreshState();
+    store.showToast(store.t("sync.conflict_reloaded"), true);
+    return;
+  }
+  store.showToast(formatWsError(err, store.t(fallbackKey)), true);
 }
 
 export class GroupsController implements GroupsControllerContract, IlluminanceCalibrationState {
@@ -61,35 +68,19 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
     this.batch = new BatchController(store);
   }
 
-  get batchPillDrafts(): Map<string, Record<string, boolean>> {
-    return this.batch.batchPillDrafts;
-  }
+  get batchPillDrafts(): Map<string, Record<string, boolean>> { return this.batch.batchPillDrafts; }
+  get batchBusy(): boolean { return this.batch.batchBusy; }
+  set batchBusy(val: boolean) { this.batch.batchBusy = val; }
+  get batchDraft(): Map<string, unknown> { return this.batch.batchDraft; }
+  get batchDraftCount(): number { return this.batch.batchDraftCount; }
+  get hasBatchDraft(): boolean { return this.batch.hasBatchDraft; }
+  getBatchControls(): SharedControlItem[] { return this.batch.getBatchControls(); }
+  isCalibratingIlluminance(areaId?: string): boolean { return isCalibratingIlluminanceOp(this, areaId); }
 
-  get batchBusy(): boolean {
-    return this.batch.batchBusy;
+  private get expected_config_rev(): { expected_config_rev?: number } {
+    const r = this.store.state?.system_config_rev ?? 0;
+    return r > 0 ? { expected_config_rev: r } : {};
   }
-
-  set batchBusy(val: boolean) {
-    this.batch.batchBusy = val;
-  }
-
-  get batchDraft(): Map<string, unknown> {
-    return this.batch.batchDraft;
-  }
-
-  get batchDraftCount(): number {
-    return this.batch.batchDraftCount;
-  }
-
-  get hasBatchDraft(): boolean {
-    return this.batch.hasBatchDraft;
-  }
-
-  isCalibratingIlluminance(areaId?: string): boolean {
-    return isCalibratingIlluminanceOp(this, areaId);
-  }
-
-  // ---------- Device Groups CRUD & Baseline Updates ----------
 
   toggleNewGroupForm(open?: boolean): void {
     const nextOpen = open !== undefined ? Boolean(open) : !this.store.newGroupFormOpen;
@@ -105,16 +96,10 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
     this.store.host.requestUpdate();
     if (nextOpen && typeof globalThis.requestAnimationFrame === "function") {
       globalThis.requestAnimationFrame(() => {
-        const root =
-          (this.store.host as unknown as { renderRoot?: ShadowRoot }).renderRoot ||
-          this.store.host.shadowRoot;
+        const root = (this.store.host as unknown as { renderRoot?: ShadowRoot }).renderRoot || this.store.host.shadowRoot;
         const inputEl = root?.getElementById("new-group-name") as HTMLInputElement | null;
         if (inputEl && typeof inputEl.focus === "function") {
-          try {
-            inputEl.focus({ preventScroll: true });
-          } catch {
-            inputEl.focus();
-          }
+          try { inputEl.focus({ preventScroll: true }); } catch { inputEl.focus(); }
         }
       });
     }
@@ -134,43 +119,29 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
     await this.store.runGuardedCommand("create_device_group", async () => {
       try {
         await this.store.entity.flushAllPendingSettings();
-        const payload: Record<string, unknown> = { name, description };
-        if (sourceSubentryId) {
-          payload.source_subentry_id = sourceSubentryId;
-        }
-        if (this.store.newGroupIncludeDisplay) {
-          payload.include_display = true;
-        }
-        if (this.store.newGroupIncludeInterface) {
-          payload.include_interface = true;
-        }
-        const expectedSysRev = this.store.state?.system_config_rev ?? 0;
-        if (expectedSysRev > 0) {
-          payload.expected_config_rev = expectedSysRev;
-        }
         const res = await this.store.ws.runSystemCommand(
           "create_device_group",
-          payload,
+          {
+            name,
+            description,
+            ...(sourceSubentryId ? { source_subentry_id: sourceSubentryId } : {}),
+            ...(this.store.newGroupIncludeDisplay ? { include_display: true } : {}),
+            ...(this.store.newGroupIncludeInterface ? { include_interface: true } : {}),
+            ...this.expected_config_rev,
+          },
           this.store.activeSubentryId || null,
         );
-        const createdId = slugifyGroupName(name) || "group";
         this.store.newGroupFormOpen = false;
         this.store.newGroupName = "";
         this.store.newGroupDesc = "";
         this.store.newGroupSourceSubentryId = "";
         this.store.newGroupIncludeDisplay = false;
         this.store.newGroupIncludeInterface = false;
-        this.store.openGroupIds.add(createdId);
+        this.store.openGroupIds.add(slugifyGroupName(name) || "group");
         if (res) this.store.ingestPayload(res, false);
         this.store.showToast(this.store.t("groups.created_toast", { name }));
       } catch (err) {
-        if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
-        if (isConflictError(err)) {
-          await this.store.refreshState();
-          this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
-          return;
-        }
-        this.store.showToast(formatWsError(err, this.store.t("groups.create_failed")), true);
+        await handleGroupError(this.store, err, "groups.create_failed");
       }
     });
   }
@@ -183,9 +154,7 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
       open: true,
       subentryId: this.store.activeSubentryId,
       name: "",
-      description: devTitle
-        ? this.store.t("groups.saved_from_device", { device: devTitle })
-        : "",
+      description: devTitle ? this.store.t("groups.saved_from_device", { device: devTitle }) : "",
       includeDisplay: false,
       includeInterface: false,
       busy: false,
@@ -204,8 +173,6 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
     const name = this.store.saveGroupModal.name.trim();
     const description = this.store.saveGroupModal.description.trim();
     const sourceSubentryId = this.store.saveGroupModal.subentryId || this.store.activeSubentryId;
-    const includeDisplay = Boolean(this.store.saveGroupModal.includeDisplay);
-    const includeInterface = Boolean(this.store.saveGroupModal.includeInterface);
     if (!name) {
       this.store.showToast(this.store.t("groups.enter_name_error"), true);
       return;
@@ -218,46 +185,28 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
     this.store.host.requestUpdate();
     try {
       await this.store.entity.flushAllPendingSettings();
-      const payload: Record<string, unknown> = {
-        name,
-        description,
-        source_subentry_id: sourceSubentryId,
-        assign_source: true,
-      };
-      if (includeDisplay) payload.include_display = true;
-      if (includeInterface) payload.include_interface = true;
-      const expectedSysRev = this.store.state?.system_config_rev ?? 0;
-      if (expectedSysRev > 0) {
-        payload.expected_config_rev = expectedSysRev;
-      }
       const res = await this.store.ws.runSystemCommand(
         "create_device_group",
-        payload,
+        {
+          name,
+          description,
+          source_subentry_id: sourceSubentryId,
+          assign_source: true,
+          ...(this.store.saveGroupModal.includeDisplay ? { include_display: true } : {}),
+          ...(this.store.saveGroupModal.includeInterface ? { include_interface: true } : {}),
+          ...this.expected_config_rev,
+        },
         this.store.activeSubentryId || null,
       );
       this.store.modalError = "";
-      this.store.saveGroupModal = {
-        open: false,
-        subentryId: "",
-        name: "",
-        description: "",
-        includeDisplay: false,
-        includeInterface: false,
-        busy: false,
-      };
+      this.store.saveGroupModal = { open: false, subentryId: "", name: "", description: "", includeDisplay: false, includeInterface: false, busy: false };
       if (res) this.store.ingestPayload(res, false);
       else this.store.host.requestUpdate();
       this.store.showToast(this.store.t("groups.saved_custom_toast", { name }));
     } catch (err) {
       this.store.saveGroupModal = { ...this.store.saveGroupModal, busy: false };
       this.store.host.requestUpdate();
-      if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
-      if (isConflictError(err)) {
-        await this.store.refreshState();
-        this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
-        return;
-      }
-      this.store.showToast(formatWsError(err, this.store.t("groups.save_custom_failed")), true);
+      await handleGroupError(this.store, err, "groups.save_custom_failed");
     }
   }
 
@@ -266,13 +215,9 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
     if (!cleanId) return;
     try {
       await this.store.entity.flushAllPendingSettings();
-      const expectedSysRev = this.store.state?.system_config_rev ?? 0;
       const res = await this.store.ws.runSystemCommand(
         "delete_device_group",
-        {
-          group_id: cleanId,
-          ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
-        },
+        { group_id: cleanId, ...this.expected_config_rev },
         this.store.activeSubentryId || null,
       );
       this.store.openGroupIds.delete(cleanId);
@@ -284,26 +229,23 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
       if (res) this.store.ingestPayload(res, false);
       this.store.showToast(this.store.t("groups.deleted_toast"));
     } catch (err) {
-      if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
-      if (isConflictError(err)) {
-        await this.store.refreshState();
-        this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
-        return;
-      }
-      this.store.showToast(formatWsError(err, this.store.t("groups.delete_failed")), true);
+      await handleGroupError(this.store, err, "groups.delete_failed");
     }
   }
 
-  requestDeleteDeviceGroup(groupId: string, groupName?: string, memberCount?: number): void {
+  private resolveGroupMeta(groupId: string, groupName?: string, memberCount?: number): { cleanId: string; name: string; count: number } {
     const cleanId = String(groupId || "").trim();
-    if (!cleanId) return;
     const grp = this.store.state?.device_groups?.find((g) => g.id === cleanId);
     const name = groupName || grp?.name || cleanId;
     const count =
       memberCount ??
-      (this.store.state?.system_devices || []).filter(
-        (d) => d.kind !== "ble_tag" && d.device_group === cleanId,
-      ).length;
+      (this.store.state?.system_devices || []).filter((d) => d.kind !== "ble_tag" && d.device_group === cleanId).length;
+    return { cleanId, name, count };
+  }
+
+  requestDeleteDeviceGroup(groupId: string, groupName?: string, memberCount?: number): void {
+    const { cleanId, name, count } = this.resolveGroupMeta(groupId, groupName, memberCount);
+    if (!cleanId) return;
     this.store.openConfirm({
       kind: "delete_group",
       title: this.store.t("confirm.delete_group.title", { name }),
@@ -311,52 +253,30 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
       confirmLabel: this.store.t("confirm.delete_group.confirm"),
       danger: true,
       blastRadiusCount: count > 0 ? count : null,
-      onConfirm: async () => {
-        await this.deleteDeviceGroup(cleanId);
-      },
+      onConfirm: async () => { await this.deleteDeviceGroup(cleanId); },
     });
   }
 
   async resetDeviceGroupPreset(groupId: string, groupName?: string): Promise<void> {
-    const cleanId = String(groupId || "").trim();
+    const { cleanId, name } = this.resolveGroupMeta(groupId, groupName);
     if (!cleanId) return;
-    const grp = this.store.state?.device_groups?.find((g) => g.id === cleanId);
-    const name = groupName || grp?.name || cleanId;
     try {
       await this.store.entity.flushAllPendingSettings();
-      const expectedSysRev = this.store.state?.system_config_rev ?? 0;
       const res = await this.store.ws.runSystemCommand(
         "update_group_baseline",
-        {
-          group_id: cleanId,
-          reset_to_default: true,
-          ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
-        },
+        { group_id: cleanId, reset_to_default: true, ...this.expected_config_rev },
         this.store.activeSubentryId || null,
       );
       if (res) this.store.ingestPayload(res, false);
       this.store.showToast(this.store.t("groups.reset_preset_toast", { name }));
     } catch (err) {
-      if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
-      if (isConflictError(err)) {
-        await this.store.refreshState();
-        this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
-        return;
-      }
-      this.store.showToast(formatWsError(err, this.store.t("groups.reset_preset_failed")), true);
+      await handleGroupError(this.store, err, "groups.reset_preset_failed");
     }
   }
 
   requestResetDeviceGroup(groupId: string, groupName?: string, memberCount?: number): void {
-    const cleanId = String(groupId || "").trim();
+    const { cleanId, name, count } = this.resolveGroupMeta(groupId, groupName, memberCount);
     if (!cleanId) return;
-    const grp = this.store.state?.device_groups?.find((g) => g.id === cleanId);
-    const name = groupName || grp?.name || cleanId;
-    const count =
-      memberCount ??
-      (this.store.state?.system_devices || []).filter(
-        (d) => d.kind !== "ble_tag" && d.device_group === cleanId,
-      ).length;
     this.store.openConfirm({
       kind: "reset_group",
       title: this.store.t("confirm.reset_group.title", { name }),
@@ -364,9 +284,7 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
       confirmLabel: this.store.t("confirm.reset_group.confirm"),
       danger: false,
       blastRadiusCount: count > 0 ? count : null,
-      onConfirm: async () => {
-        await this.resetDeviceGroupPreset(cleanId, name);
-      },
+      onConfirm: async () => { await this.resetDeviceGroupPreset(cleanId, name); },
     });
   }
 
@@ -374,24 +292,21 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
     const cleanId = String(groupId || "").trim();
     if (!cleanId || !patch || Object.keys(patch).length === 0) return Promise.resolve();
 
-    // Optimistic local update on device_groups so rapid edits don't flicker
-    this.store.patchState((prev) => ({
-      ...prev,
-      device_groups: (prev.device_groups || []).map((g) =>
-        g.id === cleanId
-          ? { ...g, device_config: { ...(g.device_config || {}), ...patch } }
-          : g,
-      ),
-    }));
+    const applyLocal = (p: Record<string, unknown>): void => {
+      this.store.patchState((prev) => ({
+        ...prev,
+        device_groups: (prev.device_groups || []).map((g) =>
+          g.id === cleanId ? { ...g, device_config: { ...(g.device_config || {}), ...p } } : g,
+        ),
+      }));
+    };
+    applyLocal(patch);
 
     const queued = this.pendingGroupBaselinePatches.get(cleanId) || {};
     Object.assign(queued, patch);
     this.pendingGroupBaselinePatches.set(cleanId, queued);
-
     const existingChain = this.groupBaselineChains.get(cleanId);
-    if (existingChain) {
-      return existingChain;
-    }
+    if (existingChain) return existingChain;
 
     const drain = (async () => {
       try {
@@ -399,50 +314,31 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
           const nextPatch = this.pendingGroupBaselinePatches.get(cleanId);
           this.pendingGroupBaselinePatches.delete(cleanId);
           if (!nextPatch || Object.keys(nextPatch).length === 0) continue;
-
           await this.store.entity.flushAllPendingSettings();
-          const expectedSysRev = this.store.state?.system_config_rev ?? 0;
           const res = await this.store.ws.runSystemCommand(
             "update_group_baseline",
-            {
-              group_id: cleanId,
-              config: nextPatch,
-              ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
-            },
+            { group_id: cleanId, config: nextPatch, ...this.expected_config_rev },
             this.store.activeSubentryId || null,
           );
           if (this.store.host.isConnected === false) return;
           if (res) {
             this.store.ingestPayload(res, false);
             const pendingAfter = this.pendingGroupBaselinePatches.get(cleanId);
-            if (pendingAfter && Object.keys(pendingAfter).length > 0) {
-              this.store.patchState((prev) => ({
-                ...prev,
-                device_groups: (prev.device_groups || []).map((g) =>
-                  g.id === cleanId
-                    ? { ...g, device_config: { ...(g.device_config || {}), ...pendingAfter } }
-                    : g,
-                ),
-              }));
-            }
+            if (pendingAfter && Object.keys(pendingAfter).length > 0) applyLocal(pendingAfter);
           }
-          if (!this.pendingGroupBaselinePatches.has(cleanId)) {
-            this.store.showSavedToast();
-          }
+          if (!this.pendingGroupBaselinePatches.has(cleanId)) this.store.showSavedToast();
         }
       } catch (err) {
         this.pendingGroupBaselinePatches.delete(cleanId);
         if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
         await this.store.refreshState();
         if (this.store.host.isConnected === false) return;
-        if (isConflictError(err)) {
-          this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
-        } else {
-          this.store.showToast(
-            formatWsError(err, this.store.t("groups.update_baseline_failed")),
-            true,
-          );
-        }
+        this.store.showToast(
+          isConflictError(err)
+            ? this.store.t("sync.conflict_reloaded")
+            : formatWsError(err, this.store.t("groups.update_baseline_failed")),
+          true,
+        );
       } finally {
         this.groupBaselineChains.delete(cleanId);
       }
@@ -452,172 +348,71 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
     return drain;
   }
 
-  async updateGroupScope(
-    groupId: string,
-    scope: { include_display?: boolean; include_interface?: boolean },
-  ): Promise<void> {
+  async updateGroupScope(groupId: string, scope: { include_display?: boolean; include_interface?: boolean }): Promise<void> {
     if (!groupId) return;
     try {
       await this.store.entity.flushAllPendingSettings();
-      const expectedSysRev = this.store.state?.system_config_rev ?? 0;
       const res = await this.store.ws.runSystemCommand(
         "update_group_baseline",
-        {
-          group_id: groupId,
-          ...scope,
-          ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
-        },
+        { group_id: groupId, ...scope, ...this.expected_config_rev },
         this.store.activeSubentryId || null,
       );
       if (res) this.store.ingestPayload(res, false);
       this.store.showSavedToast();
     } catch (err) {
-      if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
-      if (isConflictError(err)) {
-        await this.store.refreshState();
-        this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
-        return;
-      }
-      this.store.showToast(formatWsError(err, this.store.t("groups.update_scope_failed")), true);
+      await handleGroupError(this.store, err, "groups.update_scope_failed");
     }
   }
 
-  async copyDeviceToGroupBaseline(
-    groupId: string,
-    sourceSubentryId: string,
-    copyKeys?: string[],
-  ): Promise<void> {
+  async copyDeviceToGroupBaseline(groupId: string, sourceSubentryId: string, copyKeys?: string[]): Promise<void> {
     if (!groupId || !sourceSubentryId) {
       this.store.showToast(this.store.t("groups.choose_copy_source"), true);
       return;
     }
     try {
       await this.store.entity.flushAllPendingSettings();
-      const expectedSysRev = this.store.state?.system_config_rev ?? 0;
-      const payload: Record<string, unknown> = {
-        group_id: groupId,
-        source_subentry_id: sourceSubentryId,
-        ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
-      };
-      if (copyKeys && copyKeys.length) {
-        payload.copy_keys = copyKeys;
-      }
       const res = await this.store.ws.runSystemCommand(
         "update_group_baseline",
-        payload,
+        {
+          group_id: groupId,
+          source_subentry_id: sourceSubentryId,
+          ...(copyKeys && copyKeys.length ? { copy_keys: copyKeys } : {}),
+          ...this.expected_config_rev,
+        },
         this.store.activeSubentryId || null,
       );
       if (res) this.store.ingestPayload(res, false);
       this.store.showToast(this.store.t("groups.copied_to_baseline"));
     } catch (err) {
-      if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
-      if (isConflictError(err)) {
-        await this.store.refreshState();
-        this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
-        return;
-      }
-      this.store.showToast(formatWsError(err, this.store.t("groups.copy_to_baseline_failed")), true);
+      await handleGroupError(this.store, err, "groups.copy_to_baseline_failed");
     }
   }
 
-  // ---------- Staged Batch Controls Delegation ----------
+  resolvedBatchTargetId(): string { return this.batch.resolvedBatchTargetId(); }
+  setBatchTargetFilter(nextFilter: string): void { this.batch.setBatchTargetFilter(nextFilter); }
+  matchingBatchDevices(): SystemDeviceEntry[] { return this.batch.matchingBatchDevices(); }
+  filteredControlTargets(ctrl: SharedControlItem): SharedControlTarget[] { return this.batch.filteredControlTargets(ctrl); }
+  getEffectiveBatchValue(ctrl: SharedControlItem): { value: string; mixed: boolean; staged: boolean } { return this.batch.getEffectiveBatchValue(ctrl); }
+  getEffectiveBatchPillStates(ctrl: SharedControlItem): BatchPillState[] { return this.batch.getEffectiveBatchPillStates(ctrl); }
+  stageBatchSetting(key: string, value: unknown): void { this.batch.stageBatchSetting(key, value); }
+  stageBatchColor(ctrl: SharedControlItem, hex: string): void { this.batch.stageBatchColor(ctrl, hex); }
+  stageBatchPillToggle(ctrl: SharedControlItem, rawToken: string, forceEnabled?: boolean): void { this.batch.stageBatchPillToggle(ctrl, rawToken, forceEnabled); }
+  resetBatchDraft(): void { this.batch.resetBatchDraft(); }
+  previewBatchDetachmentCount(): number { return this.batch.previewBatchDetachmentCount(); }
+  requestApplyBatchDraft(): void { this.batch.requestApplyBatchDraft(); }
+  async applyBatchDraft(): Promise<void> { await this.batch.applyBatchDraft(); }
+  async applyBatchCopyFromDevice(sourceSubentryId: string, copyKeys: string[]): Promise<void> { await this.batch.applyBatchCopyFromDevice(sourceSubentryId, copyKeys); }
 
-  resolvedBatchTargetId(): string {
-    return this.batch.resolvedBatchTargetId();
-  }
-  setBatchTargetFilter(nextFilter: string): void {
-    this.batch.setBatchTargetFilter(nextFilter);
-  }
-  matchingBatchDevices(): SystemDeviceEntry[] {
-    return this.batch.matchingBatchDevices();
-  }
-  filteredControlTargets(ctrl: SharedControlItem): SharedControlTarget[] {
-    return this.batch.filteredControlTargets(ctrl);
-  }
-  getEffectiveBatchValue(ctrl: SharedControlItem): {
-    value: string;
-    mixed: boolean;
-    staged: boolean;
-  } {
-    return this.batch.getEffectiveBatchValue(ctrl);
-  }
-  getEffectiveBatchPillStates(ctrl: SharedControlItem): BatchPillState[] {
-    return this.batch.getEffectiveBatchPillStates(ctrl);
-  }
-  stageBatchSetting(key: string, value: unknown): void {
-    this.batch.stageBatchSetting(key, value);
-  }
-  stageBatchColor(ctrl: SharedControlItem, hex: string): void {
-    this.batch.stageBatchColor(ctrl, hex);
-  }
-  stageBatchPillToggle(
-    ctrl: SharedControlItem,
-    rawToken: string,
-    forceEnabled?: boolean,
-  ): void {
-    this.batch.stageBatchPillToggle(ctrl, rawToken, forceEnabled);
-  }
-  resetBatchDraft(): void {
-    this.batch.resetBatchDraft();
-  }
-  previewBatchDetachmentCount(): number {
-    return this.batch.previewBatchDetachmentCount();
-  }
-  requestApplyBatchDraft(): void {
-    this.batch.requestApplyBatchDraft();
-  }
-  async applyBatchDraft(): Promise<void> {
-    await this.batch.applyBatchDraft();
-  }
-  async applyBatchCopyFromDevice(sourceSubentryId: string, copyKeys: string[]): Promise<void> {
-    await this.batch.applyBatchCopyFromDevice(sourceSubentryId, copyKeys);
-  }
-
-  // ---------- Walk-Around BLE Calibration & Area Fusion Delegation ----------
-
-  selectBleSurveyDevice(subentryId: string): void {
-    selectBleSurveyDeviceOp(this.store, subentryId);
-  }
-  selectBleCalibrateArea(areaId: string, fromAreaCard = false): void {
-    selectBleCalibrateAreaOp(this.store, areaId, fromAreaCard);
-  }
-  toggleBleLiveStream(enabled: boolean): void {
-    toggleBleLiveStreamOp(this.store, enabled);
-  }
-  getActiveSurveyDevice(): SystemDeviceEntry | undefined {
-    return getActiveSurveyDeviceOp(this.store);
-  }
-  async setBleScannerOffset(scannerSource: string, offsetDb: number): Promise<void> {
-    await setBleScannerOffsetOp(this.store, scannerSource, offsetDb);
-  }
-  async captureBleAreaSignature(areaId: string): Promise<void> {
-    await captureBleAreaSignatureOp(this.store, areaId);
-  }
-  async clearBleAreaSignature(areaId: string): Promise<void> {
-    await clearBleAreaSignatureOp(this.store, areaId);
-  }
-  requestClearBleAreaSignature(areaId: string, areaName?: string): void {
-    requestClearBleAreaSignatureOp(this.store, areaId, areaName);
-  }
-  async setAreaFusion(
-    areaId: string,
-    update: { mode?: string; threshold_pct?: number; sensors?: string[] },
-  ): Promise<void> {
-    await setAreaFusionOp(this.store, areaId, update);
-  }
-  async setAreaIlluminance(
-    areaId: string,
-    update: { entity_id?: string; dark_lux?: number; bright_lux?: number },
-  ): Promise<void> {
-    await setAreaIlluminanceOp(this.store, areaId, update);
-  }
-  async setAreaClimate(
-    areaId: string,
-    update: { temperature_entity?: string; humidity_entity?: string },
-  ): Promise<void> {
-    await setAreaClimateOp(this.store, areaId, update);
-  }
-  async calibrateAreaIlluminance(areaId?: string): Promise<void> {
-    await calibrateAreaIlluminanceOp(this.store, this, areaId);
-  }
+  selectBleSurveyDevice(subentryId: string): void { selectBleSurveyDeviceOp(this.store, subentryId); }
+  selectBleCalibrateArea(areaId: string, fromAreaCard = false): void { selectBleCalibrateAreaOp(this.store, areaId, fromAreaCard); }
+  toggleBleLiveStream(enabled: boolean): void { toggleBleLiveStreamOp(this.store, enabled); }
+  getActiveSurveyDevice(): SystemDeviceEntry | undefined { return getActiveSurveyDeviceOp(this.store); }
+  async setBleScannerOffset(scannerSource: string, offsetDb: number): Promise<void> { await setBleScannerOffsetOp(this.store, scannerSource, offsetDb); }
+  async captureBleAreaSignature(areaId: string): Promise<void> { await captureBleAreaSignatureOp(this.store, areaId); }
+  async clearBleAreaSignature(areaId: string): Promise<void> { await clearBleAreaSignatureOp(this.store, areaId); }
+  requestClearBleAreaSignature(areaId: string, areaName?: string): void { requestClearBleAreaSignatureOp(this.store, areaId, areaName); }
+  async setAreaFusion(areaId: string, update: { mode?: string; threshold_pct?: number; sensors?: string[] }): Promise<void> { await setAreaFusionOp(this.store, areaId, update); }
+  async setAreaIlluminance(areaId: string, update: { entity_id?: string; dark_lux?: number; bright_lux?: number }): Promise<void> { await setAreaIlluminanceOp(this.store, areaId, update); }
+  async setAreaClimate(areaId: string, update: { temperature_entity?: string; humidity_entity?: string }): Promise<void> { await setAreaClimateOp(this.store, areaId, update); }
+  async calibrateAreaIlluminance(areaId?: string): Promise<void> { await calibrateAreaIlluminanceOp(this.store, this, areaId); }
 }

@@ -8,15 +8,28 @@ import { describe, it } from "node:test";
 import {
   buildStudioEnLocaleCatalog,
   EN_STRINGS,
-  formatHaEntityState,
-  localizeRepairIssue,
   NON_PREF_LABELS,
   PREF_OPTION_LABELS,
+} from "../../src/i18n/en.js";
+import {
+  formatHaEntityState,
+  localizeRepairIssue,
+  registerStudioEnCatalog,
   t,
   tPrefLabel,
   tPrefOption,
 } from "../../src/i18n/index.js";
-import { DEVICE_PREF_SPECS_CATALOG } from "../../src/protocol-schema.js";
+import {
+  DEVICE_PREF_SPECS_CATALOG,
+  DEVICE_PREF_SPECS_MAP,
+} from "../../src/protocol-schema.js";
+
+registerStudioEnCatalog({
+  strings: EN_STRINGS,
+  nonPrefLabels: NON_PREF_LABELS,
+  prefSpecMap: DEVICE_PREF_SPECS_MAP,
+  prefOptionLabels: PREF_OPTION_LABELS,
+});
 import {
   createDialogBackdropHandlers,
   isImeSafeEnter,

@@ -21,7 +21,7 @@ from ..schema_helpers import (
     str_cap as _str_cap,
     strict_schema as _schema,
 )
-from ..state_gates import DEFAULT_STUDIO_ACTOR, ActorContext, actor_allows_site
+from ..state_gates import DEFAULT_STUDIO_ACTOR, ActorContext
 from .common import (
     CommandHandler,
     StudioCommandError,
@@ -36,15 +36,12 @@ async def _cmd_export_system_backup(
     body: dict[str, Any],
     _global_cfg: dict[str, Any],
     extra: dict[str, Any],
-    actor: ActorContext = DEFAULT_STUDIO_ACTOR,
+    _actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> None:
-    scoped_coords = [
-        c for c in iter_coordinators(hass) if actor_allows_site(actor, c.site_id)
-    ]
     bundle = build_backup_bundle(
         hass=hass,
         scope="system",
-        coordinators=scoped_coords,
+        coordinators=list(iter_coordinators(hass)),
         name=str(body.get("name") or ""),
     )
     extra["bundle"] = bundle
@@ -76,7 +73,7 @@ async def _cmd_import_system_backup(
     body: dict[str, Any],
     _global_cfg: dict[str, Any],
     extra: dict[str, Any],
-    actor: ActorContext = DEFAULT_STUDIO_ACTOR,
+    _actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> None:
     bundle = body.get("bundle")
     if not isinstance(bundle, dict) or str(bundle.get("scope") or "") != "system":
@@ -91,14 +88,11 @@ async def _cmd_import_system_backup(
         if isinstance(raw_dev_revs, Mapping)
         else None
     )
-    scoped_coords = [
-        c for c in iter_coordinators(hass) if actor_allows_site(actor, c.site_id)
-    ]
     try:
         summary = await async_restore_backup_bundle(
             hass,
             bundle=bundle,
-            coordinators=scoped_coords,
+            coordinators=list(iter_coordinators(hass)),
             target_coordinator=None,
             expected_system_rev=int(expected_rev) if expected_rev is not None else None,
             expected_device_revs=expected_dev_revs,
@@ -160,11 +154,8 @@ async def _cmd_import_device_backup(
     )
 
 
-BACKUP_COMMAND_SCHEMAS: dict[str, vol.Schema] = {
+BACKUP_SYSTEM_COMMAND_SCHEMAS: dict[str, vol.Schema] = {
     "export_system_backup": _schema({
-        vol.Optional("name"): _str_cap(128),
-    }),
-    "export_device_backup": _schema({
         vol.Optional("name"): _str_cap(128),
     }),
     "import_system_backup": _schema({
@@ -172,15 +163,34 @@ BACKUP_COMMAND_SCHEMAS: dict[str, vol.Schema] = {
         vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
         vol.Optional("expected_device_revs"): {_str_cap(128): _non_bool_int},
     }),
+}
+
+BACKUP_SYSTEM_COMMAND_HANDLERS: dict[str, CommandHandler] = {
+    "export_system_backup": _cmd_export_system_backup,
+    "import_system_backup": _cmd_import_system_backup,
+}
+
+BACKUP_DEVICE_COMMAND_SCHEMAS: dict[str, vol.Schema] = {
+    "export_device_backup": _schema({
+        vol.Optional("name"): _str_cap(128),
+    }),
     "import_device_backup": _schema({
         vol.Required("bundle"): dict,
         vol.Optional("expected_config_rev"): vol.Any(_non_bool_int, None),
     }),
 }
 
-BACKUP_COMMAND_HANDLERS: dict[str, CommandHandler] = {
-    "export_system_backup": _cmd_export_system_backup,
+BACKUP_DEVICE_COMMAND_HANDLERS: dict[str, CommandHandler] = {
     "export_device_backup": _cmd_export_device_backup,
-    "import_system_backup": _cmd_import_system_backup,
     "import_device_backup": _cmd_import_device_backup,
+}
+
+BACKUP_COMMAND_SCHEMAS: dict[str, vol.Schema] = {
+    **BACKUP_SYSTEM_COMMAND_SCHEMAS,
+    **BACKUP_DEVICE_COMMAND_SCHEMAS,
+}
+
+BACKUP_COMMAND_HANDLERS: dict[str, CommandHandler] = {
+    **BACKUP_SYSTEM_COMMAND_HANDLERS,
+    **BACKUP_DEVICE_COMMAND_HANDLERS,
 }

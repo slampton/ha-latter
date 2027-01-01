@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any, Final
 
 from homeassistant.core import HomeAssistant
@@ -25,14 +26,15 @@ from ...coordinator import LatterCoordinator
 from ...groups.device_groups import get_device_groups
 from ...hub_registry import (
     async_persist_global_config_snapshot,
+    async_save_global_config,
     get_latter_system,
     get_system_config_lock,
     get_system_config_rev,
     iter_coordinators,
     notify_studio_subscribers,
 )
-from ...hub_sync import async_broadcast_global_config, async_save_global_config
 from ...protocol_specs import STUDIO_LIMITS
+from ...system_hub import async_broadcast_global_config
 from ...wallpapers.media_import import (
     async_import_media_photos,
     list_media_folder_sync,
@@ -195,180 +197,203 @@ def resolve_device_photo_pools_and_previews(
 # ---------------------------------------------------------------------------
 
 
-def _prune_group_baseline_deleted_photos(
-    dev_cfg: dict[str, Any], deleted_ids: set[str]
+@dataclass(frozen=True, slots=True)
+class _PoolPruneSpec:
+    mode_key: str
+    source_key: str
+    collection_key: str
+    ids_key: str
+    cycle_key: str | None
+    mode_attr: str
+    cfg_source_attr: str
+    active_source_attr: str
+    col_attr: str
+    ids_attr: str
+    current_attr: str
+    reset_configured_wp: bool
+
+
+_POOL_PRUNE_SPECS: Final[tuple[_PoolPruneSpec, ...]] = (
+    _PoolPruneSpec(
+        mode_key=CONF_WALLPAPER_MODE,
+        source_key=CONF_WALLPAPER_SOURCE,
+        collection_key=CONF_WALLPAPER_COLLECTION,
+        ids_key=CONF_WALLPAPER_FAVORITES,
+        cycle_key=CONF_WALLPAPER_CYCLE_MINUTES,
+        mode_attr="wallpaper_mode",
+        cfg_source_attr="configured_wallpaper_source",
+        active_source_attr="wallpaper_source",
+        col_attr="wallpaper_collection",
+        ids_attr="wallpaper_favorites",
+        current_attr="current_wallpaper",
+        reset_configured_wp=True,
+    ),
+    _PoolPruneSpec(
+        mode_key=CONF_SCREENSAVER_PHOTO_MODE,
+        source_key=CONF_SCREENSAVER_PHOTO_SOURCE,
+        collection_key=CONF_SCREENSAVER_PHOTO_COLLECTION,
+        ids_key=CONF_SCREENSAVER_PHOTO_IDS,
+        cycle_key=None,
+        mode_attr="screensaver_photo_mode",
+        cfg_source_attr="configured_screensaver_photo_source",
+        active_source_attr="screensaver_photo_source",
+        col_attr="screensaver_photo_collection",
+        ids_attr="screensaver_photo_ids",
+        current_attr="current_screensaver_photo",
+        reset_configured_wp=False,
+    ),
+)
+
+
+def _turn_off_pool_dict(
+    dev_cfg: dict[str, Any], spec: _PoolPruneSpec, *, clear_collection: bool
+) -> None:
+    dev_cfg[spec.mode_key] = "off"
+    dev_cfg[spec.source_key] = ""
+    if clear_collection:
+        dev_cfg[spec.collection_key] = ""
+    if spec.cycle_key is not None:
+        dev_cfg[spec.cycle_key] = 0
+
+
+def _prune_group_baseline_pools(
+    dev_cfg: dict[str, Any],
+    *,
+    deleted_ids: set[str] | None = None,
+    deleted_collection: str = "",
 ) -> bool:
-    """Prune deleted photo IDs from one Device Group baseline dict, returning True when mutated."""
+    """Prune deleted photo IDs or a deleted collection from one Device Group baseline dict."""
     changed = False
-    raw_favs = dev_cfg.get(CONF_WALLPAPER_FAVORITES)
-    if isinstance(raw_favs, list):
-        kept_favs = [f for f in raw_favs if f not in deleted_ids]
-        if kept_favs != raw_favs:
-            dev_cfg[CONF_WALLPAPER_FAVORITES] = kept_favs
+    for spec in _POOL_PRUNE_SPECS:
+        if deleted_ids:
+            raw_ids = dev_cfg.get(spec.ids_key)
+            if isinstance(raw_ids, list):
+                kept = [f for f in raw_ids if f not in deleted_ids]
+                if kept != raw_ids:
+                    dev_cfg[spec.ids_key] = kept
+                    changed = True
+                if dev_cfg.get(spec.mode_key) == "custom" and not kept:
+                    _turn_off_pool_dict(dev_cfg, spec, clear_collection=False)
+                    changed = True
+            if (
+                dev_cfg.get(spec.mode_key) == "single"
+                and dev_cfg.get(spec.source_key) in deleted_ids
+            ):
+                _turn_off_pool_dict(dev_cfg, spec, clear_collection=False)
+                changed = True
+        if (
+            deleted_collection
+            and dev_cfg.get(spec.mode_key) == "collection"
+            and dev_cfg.get(spec.collection_key) == deleted_collection
+        ):
+            _turn_off_pool_dict(
+                dev_cfg,
+                spec,
+                clear_collection=True,
+            )
             changed = True
-        if dev_cfg.get(CONF_WALLPAPER_MODE) == "custom" and not kept_favs:
-            dev_cfg[CONF_WALLPAPER_MODE] = "off"
-            dev_cfg[CONF_WALLPAPER_SOURCE] = ""
-            dev_cfg[CONF_WALLPAPER_CYCLE_MINUTES] = 0
-            changed = True
-    if (
-        dev_cfg.get(CONF_WALLPAPER_MODE) == "single"
-        and dev_cfg.get(CONF_WALLPAPER_SOURCE) in deleted_ids
-    ):
-        dev_cfg[CONF_WALLPAPER_MODE] = "off"
-        dev_cfg[CONF_WALLPAPER_SOURCE] = ""
-        dev_cfg[CONF_WALLPAPER_CYCLE_MINUTES] = 0
-        changed = True
-    raw_ss = dev_cfg.get(CONF_SCREENSAVER_PHOTO_IDS)
-    if isinstance(raw_ss, list):
-        kept_ss = [f for f in raw_ss if f not in deleted_ids]
-        if kept_ss != raw_ss:
-            dev_cfg[CONF_SCREENSAVER_PHOTO_IDS] = kept_ss
-            changed = True
-        if dev_cfg.get(CONF_SCREENSAVER_PHOTO_MODE) == "custom" and not kept_ss:
-            dev_cfg[CONF_SCREENSAVER_PHOTO_MODE] = "off"
-            dev_cfg[CONF_SCREENSAVER_PHOTO_SOURCE] = ""
-            changed = True
-    if (
-        dev_cfg.get(CONF_SCREENSAVER_PHOTO_MODE) == "single"
-        and dev_cfg.get(CONF_SCREENSAVER_PHOTO_SOURCE) in deleted_ids
-    ):
-        dev_cfg[CONF_SCREENSAVER_PHOTO_MODE] = "off"
-        dev_cfg[CONF_SCREENSAVER_PHOTO_SOURCE] = ""
-        changed = True
     return changed
+
+
+async def _prune_device_groups_locked(
+    hass: HomeAssistant,
+    *,
+    deleted_ids: set[str] | None = None,
+    deleted_collection: str = "",
+) -> set[str]:
+    groups = [dict(g) for g in get_device_groups(hass)]
+    any_changed = False
+    for grp in groups:
+        raw_cfg = grp.get("device_config")
+        if not isinstance(raw_cfg, Mapping):
+            continue
+        dev_cfg = dict(raw_cfg)
+        if _prune_group_baseline_pools(
+            dev_cfg,
+            deleted_ids=deleted_ids,
+            deleted_collection=deleted_collection,
+        ):
+            grp["device_config"] = dev_cfg
+            any_changed = True
+    if not any_changed:
+        return set()
+    _, changed_keys = await async_save_global_config(
+        hass, {CONF_DEVICE_GROUPS: groups}
+    )
+    return changed_keys
 
 
 async def _prune_deleted_photos_from_device_groups_locked(
     hass: HomeAssistant, deleted_ids: set[str]
 ) -> set[str]:
     """Prune deleted photo IDs from saved Device Group baselines assuming caller holds `system_config_lock`."""
-    if not deleted_ids:
-        return set()
-    groups = [dict(g) for g in get_device_groups(hass)]
-    any_changed = False
-    for grp in groups:
-        raw_cfg = grp.get("device_config")
-        if not isinstance(raw_cfg, Mapping):
-            continue
-        dev_cfg = dict(raw_cfg)
-        if _prune_group_baseline_deleted_photos(dev_cfg, deleted_ids):
-            grp["device_config"] = dev_cfg
-            any_changed = True
-    if not any_changed:
-        return set()
-    _, changed_keys = await async_save_global_config(
-        hass, {CONF_DEVICE_GROUPS: groups}
+    return (
+        await _prune_device_groups_locked(hass, deleted_ids=deleted_ids)
+        if deleted_ids
+        else set()
     )
-    return changed_keys
 
 
 async def _prune_deleted_collection_from_device_groups_locked(
     hass: HomeAssistant, collection_id: str
 ) -> set[str]:
     """Prune a deleted collection from saved Device Group baselines assuming caller holds `system_config_lock`."""
-    groups = [dict(g) for g in get_device_groups(hass)]
-    any_changed = False
-    for grp in groups:
-        raw_cfg = grp.get("device_config")
-        if not isinstance(raw_cfg, Mapping):
-            continue
-        dev_cfg = dict(raw_cfg)
-        mutated = False
-        if (
-            dev_cfg.get(CONF_WALLPAPER_MODE) == "collection"
-            and dev_cfg.get(CONF_WALLPAPER_COLLECTION) == collection_id
-        ):
-            dev_cfg[CONF_WALLPAPER_MODE] = "off"
-            dev_cfg[CONF_WALLPAPER_COLLECTION] = ""
-            dev_cfg[CONF_WALLPAPER_SOURCE] = ""
-            dev_cfg[CONF_WALLPAPER_CYCLE_MINUTES] = 0
-            mutated = True
-        if (
-            dev_cfg.get(CONF_SCREENSAVER_PHOTO_MODE) == "collection"
-            and dev_cfg.get(CONF_SCREENSAVER_PHOTO_COLLECTION) == collection_id
-        ):
-            dev_cfg[CONF_SCREENSAVER_PHOTO_MODE] = "off"
-            dev_cfg[CONF_SCREENSAVER_PHOTO_COLLECTION] = ""
-            mutated = True
-        if mutated:
-            grp["device_config"] = dev_cfg
-            any_changed = True
-    if not any_changed:
-        return set()
-    _, changed_keys = await async_save_global_config(
-        hass, {CONF_DEVICE_GROUPS: groups}
+    return await _prune_device_groups_locked(
+        hass, deleted_collection=collection_id
     )
-    return changed_keys
 
 
-def _prune_wallpaper_deleted_ids(
-    coord: LatterCoordinator, merged: dict[str, Any], deleted_ids: set[str]
-) -> bool:
-    """Prune `deleted_ids` from a coordinator's wallpaper pool, returning True when mutated."""
-    changed = False
-    wp_favs = [f for f in coord.visuals.wallpaper_favorites if f not in deleted_ids]
-    if wp_favs != coord.visuals.wallpaper_favorites:
-        merged[CONF_WALLPAPER_FAVORITES] = wp_favs
-        changed = True
-    if coord.visuals.wallpaper_mode == "single" and coord.visuals.configured_wallpaper_source in deleted_ids:
-        merged[CONF_WALLPAPER_MODE] = "off"
-        merged[CONF_WALLPAPER_SOURCE] = ""
-        merged[CONF_WALLPAPER_CYCLE_MINUTES] = 0
-        coord.visuals.current_wallpaper = ""
-        coord.visuals.set_configured_wallpaper_source("")
-        return True
-    if coord.visuals.wallpaper_mode == "custom" and not wp_favs:
-        merged[CONF_WALLPAPER_MODE] = "off"
-        merged[CONF_WALLPAPER_SOURCE] = ""
-        merged[CONF_WALLPAPER_CYCLE_MINUTES] = 0
-        coord.visuals.current_wallpaper = ""
-        return True
-    if coord.visuals.current_wallpaper in deleted_ids or coord.visuals.wallpaper_source in deleted_ids:
-        coord.visuals.current_wallpaper = ""
-        return True
-    return changed
-
-
-def _prune_screensaver_deleted_ids(
-    coord: LatterCoordinator, merged: dict[str, Any], deleted_ids: set[str]
-) -> bool:
-    """Prune `deleted_ids` from a coordinator's screensaver pool, returning True when mutated."""
-    changed = False
-    ss_ids = [f for f in coord.visuals.screensaver_photo_ids if f not in deleted_ids]
-    if ss_ids != coord.visuals.screensaver_photo_ids:
-        merged[CONF_SCREENSAVER_PHOTO_IDS] = ss_ids
-        changed = True
-    if (
-        coord.visuals.screensaver_photo_mode == "single"
-        and coord.visuals.configured_screensaver_photo_source in deleted_ids
-    ) or (coord.visuals.screensaver_photo_mode == "custom" and not ss_ids):
-        merged[CONF_SCREENSAVER_PHOTO_MODE] = "off"
-        merged[CONF_SCREENSAVER_PHOTO_SOURCE] = ""
-        coord.visuals.current_screensaver_photo = ""
-        return True
-    if (
-        coord.visuals.current_screensaver_photo in deleted_ids
-        or coord.visuals.screensaver_photo_source in deleted_ids
-    ):
-        coord.visuals.current_screensaver_photo = ""
-        return True
-    return changed
-
-
-async def _prune_coordinator_deleted_photos(
-    coord: LatterCoordinator, deleted_ids: set[str]
+async def _prune_coordinator_pools(
+    coord: LatterCoordinator,
+    *,
+    deleted_ids: set[str] | None = None,
+    deleted_collection: str = "",
 ) -> None:
-    """Prune `deleted_ids` from a single coordinator's wallpaper and screensaver pools under lock."""
+    """Prune deleted photo IDs or a deleted collection on a single coordinator under `config_lock`."""
     async with coord.config_lock:
+        visuals = coord.visuals
         merged = dict(coord.device_data)
-        wp_changed = _prune_wallpaper_deleted_ids(coord, merged, deleted_ids)
-        ss_changed = _prune_screensaver_deleted_ids(coord, merged, deleted_ids)
-        if wp_changed or ss_changed:
+        changed = False
+        for spec in _POOL_PRUNE_SPECS:
+            cur_mode = getattr(visuals, spec.mode_attr)
+            if deleted_ids:
+                cur_ids = getattr(visuals, spec.ids_attr)
+                kept = [f for f in cur_ids if f not in deleted_ids]
+                if kept != cur_ids:
+                    merged[spec.ids_key] = kept
+                    changed = True
+                single_hit = (
+                    cur_mode == "single"
+                    and getattr(visuals, spec.cfg_source_attr) in deleted_ids
+                )
+                custom_empty = cur_mode == "custom" and not kept
+                if single_hit or custom_empty:
+                    _turn_off_pool_dict(merged, spec, clear_collection=False)
+                    setattr(visuals, spec.current_attr, "")
+                    if single_hit and spec.reset_configured_wp:
+                        visuals.set_configured_wallpaper_source("")
+                    changed = True
+                elif (
+                    getattr(visuals, spec.current_attr) in deleted_ids
+                    or getattr(visuals, spec.active_source_attr) in deleted_ids
+                ):
+                    setattr(visuals, spec.current_attr, "")
+                    changed = True
+            if (
+                deleted_collection
+                and cur_mode == "collection"
+                and getattr(visuals, spec.col_attr) == deleted_collection
+            ):
+                _turn_off_pool_dict(merged, spec, clear_collection=True)
+                setattr(visuals, spec.current_attr, "")
+                if spec.reset_configured_wp:
+                    visuals.set_configured_wallpaper_source("")
+                changed = True
+        if changed:
             if merged != coord.device_data:
                 coord.update_device_config(merged, mark_applied=True)
-            coord.visuals.bind_wallpaper_cycle_timer()
-            coord.visuals.bind_screensaver_cycle_timer()
+            visuals.bind_wallpaper_cycle_timer()
+            visuals.bind_screensaver_cycle_timer()
             coord.async_notify_listeners()
 
 
@@ -381,41 +406,11 @@ async def _prune_deleted_photos_from_coordinators(
     targets = [c for c in iter_coordinators(hass) if not c.is_ble_tag]
     if targets:
         await asyncio.gather(
-            *(_prune_coordinator_deleted_photos(c, deleted_ids) for c in targets)
+            *(
+                _prune_coordinator_pools(c, deleted_ids=deleted_ids)
+                for c in targets
+            )
         )
-
-
-async def _prune_coordinator_deleted_collection(
-    coord: LatterCoordinator, collection_id: str
-) -> None:
-    """Clear references to a deleted collection on a single coordinator under `config_lock`."""
-    async with coord.config_lock:
-        merged = dict(coord.device_data)
-        changed = False
-        if (
-            coord.visuals.wallpaper_mode == "collection"
-            and coord.visuals.wallpaper_collection == collection_id
-        ):
-            merged[CONF_WALLPAPER_MODE] = "off"
-            merged[CONF_WALLPAPER_COLLECTION] = ""
-            merged[CONF_WALLPAPER_SOURCE] = ""
-            merged[CONF_WALLPAPER_CYCLE_MINUTES] = 0
-            coord.visuals.current_wallpaper = ""
-            coord.visuals.set_configured_wallpaper_source("")
-            changed = True
-        if (
-            coord.visuals.screensaver_photo_mode == "collection"
-            and coord.visuals.screensaver_photo_collection == collection_id
-        ):
-            merged[CONF_SCREENSAVER_PHOTO_MODE] = "off"
-            merged[CONF_SCREENSAVER_PHOTO_COLLECTION] = ""
-            coord.visuals.current_screensaver_photo = ""
-            changed = True
-        if changed:
-            coord.update_device_config(merged, mark_applied=True)
-            coord.visuals.bind_wallpaper_cycle_timer()
-            coord.visuals.bind_screensaver_cycle_timer()
-            coord.async_notify_listeners()
 
 
 async def _prune_deleted_collection_from_coordinators(
@@ -425,7 +420,10 @@ async def _prune_deleted_collection_from_coordinators(
     targets = [c for c in iter_coordinators(hass) if not c.is_ble_tag]
     if targets:
         await asyncio.gather(
-            *(_prune_coordinator_deleted_collection(c, collection_id) for c in targets)
+            *(
+                _prune_coordinator_pools(c, deleted_collection=collection_id)
+                for c in targets
+            )
         )
 
 

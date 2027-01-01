@@ -1,10 +1,11 @@
 {
   "studio_contract": {
-    "studio_rev": 93,
+    "studio_rev": 94,
     "admin_ui_only_commands": [
       "set_security_pin",
       "rotate_signing_key",
       "remove_device",
+      "reset_device",
       "mint_camera_preview_url"
     ],
     "group_drift_exempt_keys": [
@@ -56,19 +57,17 @@
       "import_media_photos",
       "save_system_config",
       "rotate_signing_key",
-      "set_security_pin"
+      "set_security_pin",
+      "export_system_backup",
+      "import_system_backup"
     ],
     "device_commands": [
       "esphome_entity_action",
       "device_action",
       "set_device_photo_pool",
       "save_device_config",
-      "copy_pinned_from_device"
-    ],
-    "lifecycle_commands": [
-      "export_system_backup",
+      "copy_pinned_from_device",
       "export_device_backup",
-      "import_system_backup",
       "import_device_backup",
       "reset_device"
     ],

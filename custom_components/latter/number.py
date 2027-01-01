@@ -10,8 +10,8 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import LatterCoordinator
 from .entity import LatterEntity, register_subentry_platform_entities
-from .hub_registry import LatterSystemHub
 from .protocol_specs import DEVICE_PREF_SPEC_MAP
+from .system_hub import LatterSystemHub
 
 PARALLEL_UPDATES = 0
 

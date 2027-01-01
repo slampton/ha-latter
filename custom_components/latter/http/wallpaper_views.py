@@ -188,6 +188,7 @@ class _ParsedUploadForm:
     crop_zoom: float = 1.0
     photo_name: str | None = None
     collection_id: str | None = None
+    site_id: str = DEFAULT_SITE_ID
 
 
 def _apply_photo_jpeg_draft(
@@ -727,6 +728,7 @@ _MULTIPART_TEXT_FIELD_LIMITS: dict[str, int] = {
     "crop_zoom": 64,
     "name": 256,
     "collection_id": 128,
+    "site_id": 64,
 }
 
 
@@ -744,6 +746,8 @@ def _apply_multipart_text_value(
         form.photo_name = val or None
     elif field_name == "collection_id":
         form.collection_id = val or None
+    elif field_name == "site_id" and val:
+        form.site_id = val.strip().lower()
 
 
 def _open_upload_temp_file_sync() -> tuple[Path, BinaryIO]:
@@ -928,7 +932,7 @@ class LatterWallpaperUploadView(HomeAssistantView):
             )
 
         temp_path = form.temp_path
-        site = _get_wallpaper_transcode_site(self.hass)
+        site = get_site_runtime(self.hass, form.site_id)
         try:
             async with site.media_budget.acquire_async("image"):
                 saved_photo = await self.hass.async_add_executor_job(

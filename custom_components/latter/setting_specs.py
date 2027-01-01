@@ -102,6 +102,7 @@ _PREF_EXTRA_DIRTY_DOMAINS: Final[dict[str, frozenset[str]]] = {
     "ble_beacon_enabled": frozenset({"area_telemetry", "remote_catalog", "remote_live"}),
     "screensaver_mode": frozenset({"device_media_urls"}),
     "screensaver_style": frozenset({"device_media_urls"}),
+    "va_visual_profile": frozenset({"device_media_urls"}),
     "album_art_style": frozenset({"active_media"}),
     "music_overlay_style": frozenset({"active_media"}),
     "music_auto_open": frozenset({"active_media"}),

@@ -17,7 +17,7 @@ from .const import (
 )
 from .coordinator import LatterCoordinator
 from .entity import LatterEntity, register_subentry_platform_entities
-from .hub_registry import LatterSystemHub
+from .system_hub import LatterSystemHub
 
 PARALLEL_UPDATES = 0
 
@@ -108,7 +108,7 @@ class LatterScreensaverSwitch(_BaseLatterSwitch):
     @property
     def available(self) -> bool:
         """Return True while the bound ESPHome device has a live radio connection."""
-        return self.coordinator.radio_connected
+        return self.coordinator.transport.radio_connected
 
     @property
     def is_on(self) -> bool:
@@ -118,12 +118,12 @@ class LatterScreensaverSwitch(_BaseLatterSwitch):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Activate the ambient screensaver immediately."""
         _ = kwargs
-        await self.coordinator.async_set_screensaver(True)
+        await self.coordinator.prefs.async_set_screensaver(True)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Exit the ambient screensaver and wake the screen."""
         _ = kwargs
-        await self.coordinator.async_set_screensaver(False)
+        await self.coordinator.prefs.async_set_screensaver(False)
 
 
 class LatterPrefSwitch(_BaseLatterSwitch):

@@ -31,10 +31,6 @@ from custom_components.latter.hub_registry import (
     peek_domain_data,
     register_studio_subscriber,
 )
-from custom_components.latter.hub_sync import (
-    _get_feed_runtime,
-    seed_bedtime_schedule_trackers,
-)
 from custom_components.latter.media.lyrics import async_push_music_lyrics
 from custom_components.latter.media.state_payload import build_active_media_payload
 from custom_components.latter.presence.ble_fabric import (
@@ -48,9 +44,6 @@ from custom_components.latter.presence.ble_tracker import (
 )
 from custom_components.latter.services.rpc_dispatcher import async_dispatch_bound_rpc
 from custom_components.latter.services.rpc_slots import async_push_browse_slots
-from custom_components.latter.studio.domains.groups_controls import (
-    compute_controls_signature,
-)
 from custom_components.latter.studio.domains.system import (
     _cmd_clear_internal_logs,
     build_studio_state_payload,
@@ -360,9 +353,9 @@ async def test_area_reset_sticky_reconnect_optimistic_guard_media_zero_and_feeds
     # 3. Optimistic screen/screensaver state must NOT mutate when device command returns False
     coord.prefs.display_power_state = 2
     with patch.object(coord, "async_send_device_command", AsyncMock(return_value=False)):
-        await coord.async_set_screen_light(turn_on=False)
+        await coord.prefs.async_set_screen_light(turn_on=False)
         assert coord.prefs.display_power_state == 2
-        await coord.async_set_screensaver(True)
+        await coord.prefs.async_set_screensaver(True)
         assert coord.prefs.display_power_state == 2
 
     # 4. build_active_media_payload preserves media_position == 0.0 and clears expired transfer_hold_spinup_until
@@ -388,10 +381,9 @@ async def test_area_reset_sticky_reconnect_optimistic_guard_media_zero_and_feeds
         bump_prefs_seq=False,
         mark_applied=True,
     )
-    rt = _get_feed_runtime(sys_obj)
-    rt.bedtime_sched_trackers.clear()
-    seed_bedtime_schedule_trackers(sys_obj)
-    assert coord.subentry_id in rt.bedtime_sched_trackers
+    sys_obj._bedtime_sched_trackers.clear()
+    sys_obj.seed_bedtime_schedule_trackers()
+    assert coord.subentry_id in sys_obj._bedtime_sched_trackers
 
     inv_spy = MagicMock()
     with patch.object(coord, "invalidate_domains", inv_spy):
@@ -610,12 +602,19 @@ async def test_studio_ble_dirty_rev_notifications_offline_status_and_controls_si
     assert dev_row["status_code"] == "offline"
     assert payload["live"]["active_wallpaper_id"] == coord.visuals.wallpaper_source
 
-    # 4. compute_controls_signature changes when wallpaper_source changes
-    sig_a = compute_controls_signature(hass, [coord])
+    # 4. system_devices.prefs updates when wallpaper_source changes
+    dev_a = next(
+        d for d in build_studio_state_payload(hass, coord, include_catalog=False)["system_devices"]
+        if d["subentry_id"] == coord.subentry_id
+    )
     coord.update_device_config(
         {**coord.device_data, "wallpaper_source": "preset:aurora"},
         bump_prefs_seq=False,
         mark_applied=True,
     )
-    sig_b = compute_controls_signature(hass, [coord])
-    assert sig_a != sig_b
+    dev_b = next(
+        d for d in build_studio_state_payload(hass, coord, include_catalog=False)["system_devices"]
+        if d["subentry_id"] == coord.subentry_id
+    )
+    assert dev_a["prefs"]["wallpaper_source"] != dev_b["prefs"]["wallpaper_source"]
+    assert dev_b["prefs"]["wallpaper_source"] == "preset:aurora"

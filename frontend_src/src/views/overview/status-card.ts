@@ -1,7 +1,5 @@
 /**
  * Device Overview — Status Card (`views/overview/status-card.ts`, `D-003`, `D-029`, `D-030`, `D-048`).
- *
- * Strict `D-003` unknowns for battery, Wi-Fi/BLE RSSI, Area, and `update.*` Firmware gating.
  */
 
 import { renderCard, renderSvgIcon } from "../../components/controls.js";
@@ -40,6 +38,10 @@ function rssiQualityLabel(store: StudioStore, rssi: number | null): string {
   return store.t("signal.weak");
 }
 
+function isFiniteNum(v: unknown): boolean {
+  return v !== null && v !== undefined && Number.isFinite(Number(v));
+}
+
 export function renderOverviewStatusCard(
   store: StudioStore,
   opts: {
@@ -58,15 +60,8 @@ export function renderOverviewStatusCard(
   const esp = data?.esphome;
 
   const hasBattery = Boolean(caps.has_battery || curDevEntry?.has_battery);
-  const hasBatteryReading =
-    !isBleOnly &&
-    hasBattery &&
-    curDevEntry?.battery_level !== null &&
-    curDevEntry?.battery_level !== undefined &&
-    Number.isFinite(Number(curDevEntry.battery_level));
-  const batPct = hasBatteryReading
-    ? Math.max(0, Math.min(100, Math.round(Number(curDevEntry?.battery_level))))
-    : 0;
+  const hasBatteryReading = !isBleOnly && hasBattery && isFiniteNum(curDevEntry?.battery_level);
+  const batPct = hasBatteryReading ? Math.max(0, Math.min(100, Math.round(Number(curDevEntry?.battery_level)))) : 0;
   const batSignalStyle = `--signal-pct:${batPct}%`;
   const batMeta = curDevEntry?.is_charging
     ? store.t("status.charging")
@@ -76,85 +71,49 @@ export function renderOverviewStatusCard(
         ? store.t("status.on_battery")
         : store.t("dev_overview.waiting_for_reading");
 
-  const surveyWinner =
-    winRow || (curDevEntry?.ble_survey_rows || []).find((r) => r.is_winner);
-  const bleWinningRssi =
-    curDevEntry?.ble_winning_rssi !== null && curDevEntry?.ble_winning_rssi !== undefined
-      ? Number(curDevEntry.ble_winning_rssi)
-      : surveyWinner &&
-          surveyWinner.effective_rssi !== null &&
-          surveyWinner.effective_rssi !== undefined
-        ? Number(surveyWinner.effective_rssi)
-        : null;
-  const bleWinningDistM =
-    curDevEntry?.ble_winning_distance_m !== null &&
-    curDevEntry?.ble_winning_distance_m !== undefined
-      ? Number(curDevEntry.ble_winning_distance_m)
-      : surveyWinner &&
-          surveyWinner.distance_m !== null &&
-          surveyWinner.distance_m !== undefined
-        ? Number(surveyWinner.distance_m)
-        : null;
+  const surveyWinner = winRow || (curDevEntry?.ble_survey_rows || []).find((r) => r.is_winner);
+  const bleWinningRssi = isFiniteNum(curDevEntry?.ble_winning_rssi)
+    ? Number(curDevEntry!.ble_winning_rssi)
+    : isFiniteNum(surveyWinner?.effective_rssi)
+      ? Number(surveyWinner!.effective_rssi)
+      : null;
+  const bleWinningDistM = isFiniteNum(curDevEntry?.ble_winning_distance_m)
+    ? Number(curDevEntry!.ble_winning_distance_m)
+    : isFiniteNum(surveyWinner?.distance_m)
+      ? Number(surveyWinner!.distance_m)
+      : null;
 
-  let rssiVal: number | null = null;
-  if (!isBleOnly && curDevEntry?.wifi_rssi !== null && curDevEntry?.wifi_rssi !== undefined) {
-    rssiVal = Number(curDevEntry.wifi_rssi);
-  } else if (isBleOnly && bleWinningRssi !== null && Number.isFinite(bleWinningRssi)) {
-    rssiVal = bleWinningRssi;
-  }
+  const rssiVal = !isBleOnly && isFiniteNum(curDevEntry?.wifi_rssi)
+    ? Number(curDevEntry!.wifi_rssi)
+    : isBleOnly && bleWinningRssi !== null
+      ? bleWinningRssi
+      : null;
   const hasRssi = rssiVal !== null && Number.isFinite(rssiVal);
-  const rssiText = hasRssi
-    ? `${fmtNumber(rssiVal, store.hass, 0)} dBm`
-    : store.t("common.unknown");
-  const rssiPct = hasRssi ? rssiToPercent(rssiVal) : 0;
-  const wifiSignalStyle = `--signal-pct:${rssiPct}%`;
+  const rssiText = hasRssi ? `${fmtNumber(rssiVal, store.hass, 0)} dBm` : store.t("common.unknown");
+  const wifiSignalStyle = `--signal-pct:${hasRssi ? rssiToPercent(rssiVal) : 0}%`;
 
   const hasAssignedArea = Boolean(curDevEntry?.has_assigned_area);
-  const areaText = hasAssignedArea
-    ? curDevEntry?.area_label || live.active_area_name || store.t("common.unknown")
-    : live.active_area_name || store.t("common.unknown");
+  const areaText = (hasAssignedArea ? curDevEntry?.area_label : undefined) || live.active_area_name || store.t("common.unknown");
 
   const effBleCat = String(cfg.effective_ble_category || curDevEntry?.ble_category || "ble_tag");
-  const distSuffix =
-    live.ble_closest_proxy && bleWinningDistM !== null && Number.isFinite(bleWinningDistM)
-      ? ` (~${fmtDistance(bleWinningDistM, store.hass)})`
-      : "";
-  const rawBleEnabled =
-    cfg.ble_beacon_enabled ?? store.entity.getPref("ble_beacon_enabled")?.value;
-  const showProxyMeta = Boolean(
-    (isBleOnly || (caps.has_ble_beacon && rawBleEnabled)) && live.ble_closest_proxy,
+  const distSuffix = live.ble_closest_proxy && bleWinningDistM !== null ? ` (~${fmtDistance(bleWinningDistM, store.hass)})` : "";
+  const rawBleEnabled = cfg.ble_beacon_enabled ?? store.entity.getPref("ble_beacon_enabled")?.value;
+  const areaMetaBase = store.t(
+    isBleOnly
+      ? effBleCat === "phone" ? "status.phone" : "status.ble_tag"
+      : hasAssignedArea ? "status.stationary" : "status.roaming",
   );
-  const areaMetaBase = isBleOnly
-    ? effBleCat === "phone"
-      ? store.t("status.phone")
-      : store.t("status.ble_tag")
-    : hasAssignedArea
-      ? store.t("status.stationary")
-      : store.t("status.roaming");
-  const areaMeta = showProxyMeta
+  const areaMeta = (isBleOnly || (caps.has_ble_beacon && rawBleEnabled)) && live.ble_closest_proxy
     ? `${areaMetaBase} • ${live.ble_closest_proxy}${distSuffix}`
     : areaMetaBase;
 
-  const rawSw = String(live.device_sw_version || esp?.device?.sw_version || "").replace(
-    /^v/i,
-    "",
-  );
+  const rawSw = String(live.device_sw_version || esp?.device?.sw_version || "").replace(/^v/i, "");
   const fwValue = rawSw ? `v${rawSw}` : store.t("common.unknown");
-  const allUpdateEntities = (esp?.sections || []).flatMap((s) =>
-    (s.items || []).filter((it) => it.domain === "update"),
-  );
-  const fwEntityId = String(
-    live.fw_update_entity || allUpdateEntities[0]?.entity_id || "",
-  ).trim();
-  const fwEntityItem = fwEntityId
-    ? allUpdateEntities.find((it) => it.entity_id === fwEntityId)
-    : allUpdateEntities[0];
-  const fwEntityState = String(
-    fwEntityItem?.state ?? (fwEntityId ? store.hass?.states?.[fwEntityId]?.state : "") ?? "",
-  ).trim();
-  const hasAvailableUpdateEntity = Boolean(
-    fwEntityId && fwEntityState && fwEntityState !== "unavailable" && fwEntityState !== "unknown",
-  );
+  const allUpdateEntities = (esp?.sections || []).flatMap((s) => (s.items || []).filter((it) => it.domain === "update"));
+  const fwEntityId = String(live.fw_update_entity || allUpdateEntities[0]?.entity_id || "").trim();
+  const fwEntityItem = fwEntityId ? allUpdateEntities.find((it) => it.entity_id === fwEntityId) : allUpdateEntities[0];
+  const fwEntityState = String(fwEntityItem?.state ?? (fwEntityId ? store.hass?.states?.[fwEntityId]?.state : "") ?? "").trim();
+  const hasAvailableUpdateEntity = Boolean(fwEntityId && fwEntityState && fwEntityState !== "unavailable" && fwEntityState !== "unknown");
   const isOnline = curDevEntry?.is_online !== false;
   const fwMeta = live.firmware_outdated
     ? store.t("status.firmware_update_required")
@@ -168,198 +127,93 @@ export function renderOverviewStatusCard(
   let statusDotClass = "status-dot";
   let statusLabel = store.t("common.unknown");
   if (isBleOnly) {
-    if (
-      curDevEntry?.status_code === "online" ||
-      Boolean(curDevEntry?.is_online) ||
-      Boolean(surveyWinner) ||
-      bleWinningRssi !== null
-    ) {
+    if (curDevEntry?.status_code === "online" || curDevEntry?.is_online || surveyWinner || bleWinningRssi !== null) {
       statusChipClass = "chip chip-success";
       statusDotClass = "status-dot online";
       statusLabel = store.t("status.online");
-    } else if (curDevEntry?.status_code === "scanning") {
-      statusLabel = store.t("status.scanning");
-    } else if (curDevEntry?.status_code === "away") {
-      statusLabel = store.t("status.away");
-    } else if (curDevEntry?.status_label) {
-      statusLabel = curDevEntry.status_label;
-    }
-  } else if (curDevEntry?.is_online && live.firmware_outdated) {
+    } else if (curDevEntry?.status_code === "scanning") statusLabel = store.t("status.scanning");
+    else if (curDevEntry?.status_code === "away") statusLabel = store.t("status.away");
+    else if (curDevEntry?.status_label) statusLabel = curDevEntry.status_label;
+  } else if (curDevEntry?.is_online && (live.firmware_outdated || live.fw_update_available)) {
     statusChipClass = "chip chip-warning";
     statusDotClass = "status-dot update";
-    statusLabel = store.t("status.firmware_update_required");
-  } else if (curDevEntry?.is_online && live.fw_update_available) {
-    statusChipClass = "chip chip-warning";
-    statusDotClass = "status-dot update";
-    statusLabel = store.t("status.update");
+    statusLabel = store.t(live.firmware_outdated ? "status.firmware_update_required" : "status.update");
   } else if (curDevEntry?.is_online) {
     statusChipClass = "chip chip-success";
     statusDotClass = "status-dot online";
     statusLabel = store.t("status.online");
   } else if (curDevEntry?.is_online === false) {
-    statusLabel = live.is_ble_sleep_expected
-      ? store.t("status.sleeping")
-      : store.t("status.offline");
+    statusLabel = store.t(live.is_ble_sleep_expected ? "status.sleeping" : "status.offline");
   }
 
   const powerTileBody = hasBattery
-    ? html`<span class="status-tile-head">
-          ${renderSvgIcon(DEV_ICON_BATTERY)}
-          <span>${store.t("dev_overview.tile_battery")}</span>
-        </span>
-        <strong class="status-tile-value">
-          ${hasBatteryReading
-            ? fmtPercent(curDevEntry?.battery_level, store.hass)
-            : store.t("common.unknown")}
-        </strong>
+    ? html`<span class="status-tile-head">${renderSvgIcon(DEV_ICON_BATTERY)}<span>${store.t("dev_overview.tile_battery")}</span></span>
+        <strong class="status-tile-value">${hasBatteryReading ? fmtPercent(curDevEntry?.battery_level, store.hass) : store.t("common.unknown")}</strong>
         <span class="status-tile-meta">${batMeta}</span>
         ${hasBatteryReading
-          ? html`<span class="signal-track" aria-hidden="true">
-              <span
-                class="signal-fill${batPct <= 20 && !curDevEntry?.is_charging ? " low" : ""}"
-                style=${batSignalStyle}
-              ></span>
-            </span>`
+          ? html`<span class="signal-track" aria-hidden="true"><span class="signal-fill${batPct <= 20 && !curDevEntry?.is_charging ? " low" : ""}" style=${batSignalStyle}></span></span>`
           : nothing}`
-    : html`<span class="status-tile-head">
-          ${renderSvgIcon(DEV_ICON_PLUG)}
-          <span>${store.t("dev_overview.tile_power")}</span>
-        </span>
+    : html`<span class="status-tile-head">${renderSvgIcon(DEV_ICON_PLUG)}<span>${store.t("dev_overview.tile_power")}</span></span>
         <strong class="status-tile-value">${store.t("status.plugged_in")}</strong>
-        <span class="status-tile-meta">
-          ${store.t("status.sleep_wake_active")}
-        </span>`;
+        <span class="status-tile-meta">${store.t("status.sleep_wake_active")}</span>`;
 
   return renderCard({
     id: "card-device-status",
     heading: html`<h2 class="card-title">${store.t("card.status")}</h2>`,
     headerActions: html`${hasOpenInHa
-        ? html`<button
-            type="button"
-            id="btn-open-in-ha"
-            @click=${() => store.openDeviceInHa(isBleOnly)}
-            class="btn btn-text btn-compact"
-          >
-            ${!isBleOnly && links.esphome_device_id
-              ? store.t("action.open_esphome_device")
-              : store.t("action.open_device_page")}
+        ? html`<button type="button" id="btn-open-in-ha" @click=${() => store.openDeviceInHa(isBleOnly)} class="btn btn-text btn-compact">
+            ${store.t(!isBleOnly && links.esphome_device_id ? "action.open_esphome_device" : "action.open_device_page")}
           </button>`
         : nothing}
       ${store.activeSubentryId && store.can("backup.manage")
-        ? html`<button
-            type="button"
-            id="btn-overview-download-backup"
-            @click=${() => void store.tools.exportBackup(store.activeSubentryId)}
-            class="btn btn-text btn-compact"
-          >
-            ${store.t("action.download_backup")}
-          </button>`
+        ? html`<button type="button" id="btn-overview-download-backup" @click=${() => void store.tools.exportBackup(store.activeSubentryId)} class="btn btn-text btn-compact">${store.t("action.download_backup")}</button>`
         : nothing}
-      <span id="st-status-chip" class=${statusChipClass}>
-        <span class=${statusDotClass} aria-hidden="true"></span>${statusLabel}
-      </span>`,
+      <span id="st-status-chip" class=${statusChipClass}><span class=${statusDotClass} aria-hidden="true"></span>${statusLabel}</span>`,
     contentClass: "stack",
     body: html`<div class="status-tiles">
-      <button
-        type="button"
-        @click=${() => store.switchView("presence")}
-        class="status-tile"
-      >
+      <button type="button" @click=${() => store.switchView("presence")} class="status-tile">
         <span class="status-tile-head">
           ${renderSvgIcon(DEV_ICON_AREA)}
-          <span id="st-area-label">
-            ${hasAssignedArea
-              ? store.t("dev_overview.tile_area")
-              : store.t("dev_overview.tile_current_area")}
-          </span>
+          <span id="st-area-label">${store.t(hasAssignedArea ? "dev_overview.tile_area" : "dev_overview.tile_current_area")}</span>
         </span>
         <strong class="status-tile-value">${areaText}</strong>
         <span class="status-tile-meta">${areaMeta}</span>
       </button>
 
       ${isBleOnly
-        ? html`<button
-            type="button"
-            @click=${() => store.switchView("presence")}
-            class="status-tile"
-          >
-            <span class="status-tile-head">
-              ${renderSvgIcon(DEV_ICON_RADAR)}
-              <span>${store.t("dev_overview.tile_closest_proxy")}</span>
-            </span>
-            <strong class="status-tile-value">
-              ${live.ble_closest_proxy || store.t("common.unknown")}
-            </strong>
-            <span class="status-tile-meta">
-              ${bleWinningDistM !== null && Number.isFinite(bleWinningDistM)
-                ? `~${fmtDistance(bleWinningDistM, store.hass)}`
-                : store.t("dev_overview.ble_presence_meta")}
-            </span>
+        ? html`<button type="button" @click=${() => store.switchView("presence")} class="status-tile">
+            <span class="status-tile-head">${renderSvgIcon(DEV_ICON_RADAR)}<span>${store.t("dev_overview.tile_closest_proxy")}</span></span>
+            <strong class="status-tile-value">${live.ble_closest_proxy || store.t("common.unknown")}</strong>
+            <span class="status-tile-meta">${bleWinningDistM !== null ? `~${fmtDistance(bleWinningDistM, store.hass)}` : store.t("dev_overview.ble_presence_meta")}</span>
           </button>`
         : store.deviceHasView("power")
-          ? html`<button
-              type="button"
-              @click=${() => store.switchView("power")}
-              class="status-tile"
-            >
-              ${powerTileBody}
-            </button>`
+          ? html`<button type="button" @click=${() => store.switchView("power")} class="status-tile">${powerTileBody}</button>`
           : html`<div class="status-tile">${powerTileBody}</div>`}
 
       <button
         type="button"
-        @click=${() =>
-          isBleOnly
-            ? store.switchView("presence")
-            : store.openDeviceSection("system", "card-device-diagnostics")}
+        @click=${() => (isBleOnly ? store.switchView("presence") : store.openDeviceSection("system", "card-device-diagnostics"))}
         class="status-tile"
       >
         <span class="status-tile-head">
           ${renderSvgIcon(isBleOnly ? DEV_ICON_BLUETOOTH : DEV_ICON_WIFI)}
-          <span id="st-wifi-label">
-            ${isBleOnly
-              ? store.t("dev_overview.tile_ble_signal")
-              : store.t("dev_overview.tile_wifi_signal")}
-          </span>
+          <span id="st-wifi-label">${store.t(isBleOnly ? "dev_overview.tile_ble_signal" : "dev_overview.tile_wifi_signal")}</span>
         </span>
         <strong class="status-tile-value">${rssiText}</strong>
         <span class="status-tile-meta">${rssiQualityLabel(store, rssiVal)}</span>
         ${hasRssi
-          ? html`<span class="signal-track" aria-hidden="true">
-              <span
-                class="signal-fill${rssiVal !== null && rssiVal < -80 ? " low" : ""}"
-                style=${wifiSignalStyle}
-              ></span>
-            </span>`
+          ? html`<span class="signal-track" aria-hidden="true"><span class="signal-fill${rssiVal !== null && rssiVal < -80 ? " low" : ""}" style=${wifiSignalStyle}></span></span>`
           : nothing}
       </button>
 
       ${isBleOnly
-        ? html`<button
-            type="button"
-            @click=${() => store.openDeviceSection("presence", "card-ble-identity")}
-            class="status-tile"
-          >
-            <span class="status-tile-head">
-              ${renderSvgIcon(DEV_ICON_TAG)}
-              <span>${store.t("dev_overview.tile_ble_target")}</span>
-            </span>
-            <strong class="status-tile-value">
-              <code>${cfg.ble_target_address || store.t("common.unknown")}</code>
-            </strong>
-            <span class="status-tile-meta">
-              ${store.t("dev_overview.ble_address_meta")}
-            </span>
+        ? html`<button type="button" @click=${() => store.openDeviceSection("presence", "card-ble-identity")} class="status-tile">
+            <span class="status-tile-head">${renderSvgIcon(DEV_ICON_TAG)}<span>${store.t("dev_overview.tile_ble_target")}</span></span>
+            <strong class="status-tile-value"><code>${cfg.ble_target_address || store.t("common.unknown")}</code></strong>
+            <span class="status-tile-meta">${store.t("dev_overview.ble_address_meta")}</span>
           </button>`
-        : html`<button
-            type="button"
-            @click=${() => store.openDeviceSection("system", "card-device-diagnostics")}
-            class="status-tile"
-          >
-            <span class="status-tile-head">
-              ${renderSvgIcon(DEV_ICON_CHIP)}
-              <span>${store.t("dev_overview.tile_firmware")}</span>
-            </span>
+        : html`<button type="button" @click=${() => store.openDeviceSection("system", "card-device-diagnostics")} class="status-tile">
+            <span class="status-tile-head">${renderSvgIcon(DEV_ICON_CHIP)}<span>${store.t("dev_overview.tile_firmware")}</span></span>
             <strong class="status-tile-value">${fwValue}</strong>
             <span class="status-tile-meta">${fwMeta}</span>
           </button>`}

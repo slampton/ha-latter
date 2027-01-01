@@ -1,7 +1,8 @@
 /**
- * URL Routing, Active-Device Lifecycle Transitions, & Section Handoff Scrolling.
+ * Multi-Site URL Routing, Active-Device Lifecycle Transitions, & Section Handoff Scrolling.
  *
- * Imports strictly leaf constants/types (`constants.ts`, `types.ts`), `utils/format.ts`, and `store-types.ts`.
+ * Supports `/latter/sites`, `/latter/sites/<site_id>/devices/...`, `/latter/sites/<site_id>/system/...`,
+ * and short `/latter/devices/...` + `/latter/system/...` URLs when `activeSiteId === "primary"`.
  */
 
 import { DEVICE_VIEW_SLUGS, SYSTEM_VIEW_SLUGS } from "../constants.js";
@@ -23,18 +24,18 @@ import {
   type StudioStoreContext,
 } from "./store-types.js";
 
-const DISCOVERED_BLE_POLL_MS = 10_000;
-const DISCOVERED_POLL_SECTIONS: ReadonlyArray<string> = [
-  "discovered_ble_devices",
-  "discovered_latter_devices",
-  "ignored_latter_devices",
-];
-const activeDiscoveredPolls = new WeakSet<StudioStoreContext>();
-
 export interface RoutingRuntime {
   routeApplying: boolean;
   scrollGen: number;
   handoffArming: boolean;
+}
+
+export function buildSiteScopedPath(siteId: string | undefined, subpath: string): string {
+  const cleanSite = String(siteId || "primary").trim().toLowerCase() || "primary";
+  const suffix = subpath.startsWith("/") ? subpath : `/${subpath}`;
+  return cleanSite !== "primary"
+    ? `/latter/sites/${encodeURIComponent(cleanSite)}${suffix}`
+    : `/latter${suffix}`;
 }
 
 function clearTransientRouteState(
@@ -103,51 +104,6 @@ function clearTransientRouteState(
   }
 }
 
-export function syncDiscoveredBlePollTimerOp(store: StudioStoreContext): void {
-  const isPollActive = (): boolean =>
-    store.currentScope === "device" &&
-    store.currentViewId === "discovered_devices" &&
-    !store.discoveredBlePaused &&
-    Boolean(store.host.isConnected) &&
-    !store.studioRevMismatch;
-
-  if (!isPollActive()) {
-    store.cancelTransientTimer("discovered_ble_poll");
-    return;
-  }
-  if (activeDiscoveredPolls.has(store)) return;
-  activeDiscoveredPolls.add(store);
-
-  const runPollIfVisible = (): void => {
-    if (!isPollActive()) {
-      store.cancelTransientTimer("discovered_ble_poll");
-      return;
-    }
-    if (typeof document !== "undefined" && document.visibilityState === "hidden") {
-      return;
-    }
-    void store.refreshPartialSections(DISCOVERED_POLL_SECTIONS);
-  };
-
-  const onVisibilityChange = (): void => {
-    if (typeof document !== "undefined" && document.visibilityState === "visible") {
-      runPollIfVisible();
-    }
-  };
-
-  const timerId = setInterval(runPollIfVisible, DISCOVERED_BLE_POLL_MS);
-  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
-    document.addEventListener("visibilitychange", onVisibilityChange);
-  }
-  store.registerTransientTimer("discovered_ble_poll", () => {
-    activeDiscoveredPolls.delete(store);
-    clearInterval(timerId);
-    if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-    }
-  });
-}
-
 function slugToView<T extends string>(map: Readonly<Record<T, string>>, slug: string): T | null {
   const cleaned = String(slug || "").trim().toLowerCase();
   for (const [viewId, s] of Object.entries(map) as Array<[T, string]>) {
@@ -156,10 +112,6 @@ function slugToView<T extends string>(map: Readonly<Record<T, string>>, slug: st
   return null;
 }
 
-/**
- * Shared capability predicate used by both sidebar navigation and payload capability redirects.
- * Never redirects or hides a tab when capability flags are `undefined` (not yet loaded).
- */
 export function deviceHasView(
   viewId: DeviceViewId,
   _caps?: DeviceCapabilities,
@@ -182,10 +134,7 @@ export function storeDeviceHasView(store: StudioStoreContext, viewId: DeviceView
     const entry = store.state?.system_devices?.find(
       (d) => d.subentry_id === store.activeSubentryId,
     );
-    if (entry?.kind === "ble_tag") {
-      return deviceHasView(viewId, undefined, "ble_tag");
-    }
-    return deviceHasView(viewId, undefined, undefined);
+    return deviceHasView(viewId, undefined, entry?.kind === "ble_tag" ? "ble_tag" : undefined);
   }
   return deviceHasView(viewId, store.state?.capabilities, store.state?.config?.kind);
 }
@@ -196,9 +145,7 @@ function scrollIntoViewAsync(
   options: ScrollIntoViewOptions,
 ): Promise<void> {
   const result = element.scrollIntoView(options) as unknown;
-  if (result instanceof Promise) {
-    return result as Promise<void>;
-  }
+  if (result instanceof Promise) return result as Promise<void>;
   const targets: EventTarget[] = [];
   if (globalThis.window && typeof globalThis.window.addEventListener === "function") {
     targets.push(globalThis.window);
@@ -212,9 +159,7 @@ function scrollIntoViewAsync(
   if (mainArea && typeof mainArea.addEventListener === "function") {
     targets.push(mainArea);
   }
-  if (targets.length === 0) {
-    return Promise.resolve();
-  }
+  if (targets.length === 0) return Promise.resolve();
   return new Promise<void>((resolve) => {
     let settled = false;
     let timeoutId: ReturnType<typeof setTimeout>;
@@ -375,15 +320,11 @@ export function onMainFocusInOp(
     return;
   }
   for (const node of path) {
-    if (node instanceof Element && node.id && store.handoffTargetIds.has(node.id)) {
-      return;
-    }
+    if (node instanceof Element && node.id && store.handoffTargetIds.has(node.id)) return;
   }
   let cur: Element | null = target;
   while (cur) {
-    if (cur.id && store.handoffTargetIds.has(cur.id)) {
-      return;
-    }
+    if (cur.id && store.handoffTargetIds.has(cur.id)) return;
     cur = cur.parentElement;
   }
   store.handoffTargetIds.clear();
@@ -476,7 +417,7 @@ export function applyRouteOp(
       rawPath = locPath.slice("/latter/".length);
     }
   }
-  const parts = rawPath
+  const rawParts = rawPath
     .split("/")
     .filter(Boolean)
     .map((seg) => {
@@ -490,16 +431,43 @@ export function applyRouteOp(
   const prevScope = store.currentScope;
   const prevViewId = store.currentViewId;
   const prevSubId = store.activeSubentryId;
-  const seg0 = parts[0];
-  const seg1 = parts[1];
-  const seg2 = parts[2];
+  let siteChanged = false;
+  let parts = rawParts;
 
   rt.routeApplying = true;
   try {
-    if (seg0 === "devices" && seg1?.toLowerCase() === "discovered") {
-      if (prevScope === "system") {
-        void store.entity.flushSystemSettings();
+    if (parts[0] === "sites") {
+      if (!parts[1]) {
+        if (prevScope === "system") void store.entity.flushSystemSettings();
+        store.onActiveDeviceChanged(prevSubId, "");
+        if (prevScope !== "sites" || prevViewId !== "sites_overview") {
+          store.clearHandoffTargets();
+        }
+        store.currentScope = "sites";
+        store.currentViewId = "sites_overview";
+        if (prevScope !== store.currentScope || prevViewId !== store.currentViewId) {
+          clearTransientRouteState(store, prevViewId === "area_tracking");
+        }
+        store.syncLiveClockTimer();
+        store.host.requestUpdate();
+        return;
       }
+      const nextSite = String(parts[1] || "primary").trim().toLowerCase() || "primary";
+      if (nextSite !== store.activeSiteId) {
+        store.activeSiteId = nextSite;
+        store.deviceSearchQuery = "";
+        store.deviceCategoryFilter = "all";
+        siteChanged = true;
+      }
+      parts = parts.length > 2 ? parts.slice(2) : ["devices"];
+    }
+
+    const seg0 = parts[0];
+    const seg1 = parts[1];
+    const seg2 = parts[2];
+
+    if (seg0 === "devices" && seg1?.toLowerCase() === "discovered") {
+      if (prevScope === "system") void store.entity.flushSystemSettings();
       store.onActiveDeviceChanged(prevSubId, "");
       if (prevScope !== "device" || prevViewId !== "discovered_devices") {
         store.clearHandoffTargets();
@@ -509,19 +477,16 @@ export function applyRouteOp(
     } else if (seg0 === "devices" && seg1) {
       const nextSubId = seg1;
       if (
+        !siteChanged &&
         store.state &&
         Array.isArray(store.state.system_devices) &&
         !store.state.system_devices.some((d) => d.subentry_id === nextSubId)
       ) {
-        if (prevScope === "system") {
-          void store.entity.flushSystemSettings();
-        }
+        if (prevScope === "system") void store.entity.flushSystemSettings();
         store.redirectInvalidDeviceRoute(nextSubId);
         return;
       }
-      if (prevScope === "system") {
-        void store.entity.flushSystemSettings();
-      }
+      if (prevScope === "system") void store.entity.flushSystemSettings();
       const requestedView = slugToView(DEVICE_VIEW_SLUGS, seg2 || "overview") || "dashboard";
       store.onActiveDeviceChanged(prevSubId, nextSubId);
       const validView = store.deviceHasView(requestedView) ? requestedView : "dashboard";
@@ -532,7 +497,10 @@ export function applyRouteOp(
       store.currentViewId = validView;
       if (validView !== requestedView) {
         navigateHaPath(
-          `/latter/devices/${encodeURIComponent(nextSubId)}/${DEVICE_VIEW_SLUGS[validView]}`,
+          buildSiteScopedPath(
+            store.activeSiteId,
+            `/devices/${encodeURIComponent(nextSubId)}/${DEVICE_VIEW_SLUGS[validView]}`,
+          ),
           true,
         );
       }
@@ -550,9 +518,7 @@ export function applyRouteOp(
         store.ensureDefaultSurveyDevice();
       }
     } else {
-      if (prevScope === "system") {
-        void store.entity.flushSystemSettings();
-      }
+      if (prevScope === "system") void store.entity.flushSystemSettings();
       store.onActiveDeviceChanged(prevSubId, "");
       if (prevScope !== "device" || prevViewId !== "select_device_prompt") {
         store.clearHandoffTargets();
@@ -567,7 +533,6 @@ export function applyRouteOp(
       );
     }
     store.syncLiveClockTimer();
-    store.syncDiscoveredBlePollTimer();
     store.host.requestUpdate();
   } finally {
     rt.routeApplying = false;
@@ -579,7 +544,7 @@ export function applyRouteOp(
     store.ws.hass &&
     !store.studioRevMismatch
   ) {
-    void store.ensureSubscription(false);
+    void store.ensureSubscription(siteChanged);
   }
 }
 
@@ -593,8 +558,7 @@ export function redirectInvalidDeviceRouteOp(
   clearTransientRouteState(store, prevViewId === "area_tracking");
   store.currentScope = "device";
   store.currentViewId = "select_device_prompt";
-  store.syncDiscoveredBlePollTimer();
-  navigateHaPath("/latter/devices", true);
+  navigateHaPath(buildSiteScopedPath(store.activeSiteId, "/devices"), true);
   if (dropId) {
     store.showToast(store.t("sync.device_not_found"), false);
   }
@@ -610,12 +574,14 @@ export function syncUrlOp(
   replace = false,
 ): void {
   if (rt.routeApplying) return;
-  let targetPath = "/latter/devices";
-  if (store.currentScope === "system") {
+  let targetPath = buildSiteScopedPath(store.activeSiteId, "/devices");
+  if (store.currentScope === "sites") {
+    targetPath = "/latter/sites";
+  } else if (store.currentScope === "system") {
     const slug = SYSTEM_VIEW_SLUGS[store.currentViewId as SystemViewId] || "overview";
-    targetPath = `/latter/system/${slug}`;
+    targetPath = buildSiteScopedPath(store.activeSiteId, `/system/${slug}`);
   } else if (store.currentViewId === "discovered_devices") {
-    targetPath = "/latter/devices/discovered";
+    targetPath = buildSiteScopedPath(store.activeSiteId, "/devices/discovered");
   } else if (
     store.deviceSelected &&
     store.activeSubentryId &&
@@ -628,7 +594,10 @@ export function syncUrlOp(
           "select_device_prompt" | "discovered_devices"
         >
       ] || "overview";
-    targetPath = `/latter/devices/${encodeURIComponent(store.activeSubentryId)}/${slug}`;
+    targetPath = buildSiteScopedPath(
+      store.activeSiteId,
+      `/devices/${encodeURIComponent(store.activeSubentryId)}/${slug}`,
+    );
   }
   if (globalThis.location?.pathname !== targetPath) {
     navigateHaPath(targetPath, replace);
@@ -638,9 +607,7 @@ export function syncUrlOp(
 export function openDevicesLandingOp(store: StudioStoreContext): void {
   const prevScope = store.currentScope;
   const prevViewId = store.currentViewId;
-  if (store.currentScope === "system") {
-    void store.entity.flushSystemSettings();
-  }
+  if (store.currentScope === "system") void store.entity.flushSystemSettings();
   store.onActiveDeviceChanged(store.activeSubentryId, "");
   store.clearHandoffTargets();
   store.currentScope = "device";
@@ -649,7 +616,6 @@ export function openDevicesLandingOp(store: StudioStoreContext): void {
     clearTransientRouteState(store, prevViewId === "area_tracking");
   }
   store.syncLiveClockTimer();
-  store.syncDiscoveredBlePollTimer();
   store.syncUrl();
   store.host.requestUpdate();
   void store.ensureSubscription(false);
@@ -658,9 +624,7 @@ export function openDevicesLandingOp(store: StudioStoreContext): void {
 export function openDiscoveredDevicesOp(store: StudioStoreContext, cardId = ""): void {
   const prevScope = store.currentScope;
   const prevViewId = store.currentViewId;
-  if (store.currentScope === "system") {
-    void store.entity.flushSystemSettings();
-  }
+  if (store.currentScope === "system") void store.entity.flushSystemSettings();
   store.onActiveDeviceChanged(store.activeSubentryId, "");
   store.clearHandoffTargets();
   store.currentScope = "device";
@@ -669,7 +633,6 @@ export function openDiscoveredDevicesOp(store: StudioStoreContext, cardId = ""):
     clearTransientRouteState(store, prevViewId === "area_tracking");
   }
   store.syncLiveClockTimer();
-  store.syncDiscoveredBlePollTimer();
   store.syncUrl();
   store.host.requestUpdate();
   store.applySectionHandoff(cardId);
@@ -683,15 +646,18 @@ export function setScopeOp(
 ): void {
   const prevScope = store.currentScope;
   const prevViewId = store.currentViewId;
-  if (scope === "device" && store.currentScope !== "device") {
+  if (scope !== "system" && store.currentScope === "system") {
     void store.entity.flushSystemSettings();
-  } else if (scope === "system") {
+  }
+  if (scope === "system" || scope === "sites") {
     store.onActiveDeviceChanged(store.activeSubentryId, "");
   }
   store.clearHandoffTargets();
   store.currentScope = scope;
   if (explicitViewId) {
     store.currentViewId = explicitViewId;
+  } else if (scope === "sites") {
+    store.currentViewId = "sites_overview";
   } else if (scope === "system") {
     store.currentViewId = "system_overview";
   } else {
@@ -708,7 +674,6 @@ export function setScopeOp(
     store.ensureDefaultSurveyDevice();
   }
   store.syncLiveClockTimer();
-  store.syncDiscoveredBlePollTimer();
   store.syncUrl();
   store.host.requestUpdate();
   void store.ensureSubscription(false);
@@ -721,6 +686,10 @@ export function switchViewOp(store: StudioStoreContext, viewId: StudioViewId): v
   }
   if (viewId === "discovered_devices") {
     store.openDiscoveredDevices();
+    return;
+  }
+  if (viewId === "sites_overview") {
+    setScopeOp(store, "sites", "sites_overview");
     return;
   }
   const prevScope = store.currentScope;
@@ -744,7 +713,6 @@ export function switchViewOp(store: StudioStoreContext, viewId: StudioViewId): v
     store.ensureDefaultSurveyDevice();
   }
   store.syncLiveClockTimer();
-  store.syncDiscoveredBlePollTimer();
   store.syncUrl();
   store.host.requestUpdate();
   void store.ensureSubscription(false);
@@ -759,9 +727,7 @@ export async function switchSystemDeviceOp(
   if (!cleanNext) return;
   const prevScope = store.currentScope;
   const prevViewId = store.currentViewId;
-  if (store.currentScope === "system") {
-    void store.entity.flushSystemSettings();
-  }
+  if (store.currentScope === "system") void store.entity.flushSystemSettings();
   store.onActiveDeviceChanged(store.activeSubentryId, cleanNext);
   store.currentScope = "device";
   const desired =
@@ -773,7 +739,6 @@ export async function switchSystemDeviceOp(
     clearTransientRouteState(store, prevViewId === "area_tracking");
   }
   store.syncLiveClockTimer();
-  store.syncDiscoveredBlePollTimer();
   store.syncUrl();
   store.host.requestUpdate();
   await store.ensureSubscription(false);
@@ -784,9 +749,10 @@ export function openDeviceInHaOp(store: StudioStoreContext, preferLatterEntry = 
   const devId = preferLatterEntry
     ? links?.latter_device_id || links?.esphome_device_id || ""
     : links?.esphome_device_id || links?.latter_device_id || "";
-  if (devId) {
-    navigateHaPath(`/config/devices/device/${encodeURIComponent(devId)}`, false);
-  } else {
-    navigateHaPath("/config/integrations/integration/latter", false);
-  }
+  navigateHaPath(
+    devId
+      ? `/config/devices/device/${encodeURIComponent(devId)}`
+      : "/config/integrations/integration/latter",
+    false,
+  );
 }

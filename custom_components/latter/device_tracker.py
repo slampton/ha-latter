@@ -14,8 +14,8 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .const import PRESENCE_UNRECORDED_ATTRS
 from .coordinator import LatterCoordinator
 from .entity import LatterEntity, register_subentry_platform_entities
-from .hub_registry import LatterSystemHub
 from .presence.ble_fabric import get_ble_fabric
+from .system_hub import LatterSystemHub
 
 PARALLEL_UPDATES = 0
 
@@ -59,7 +59,10 @@ class LatterBleDeviceTracker(LatterEntity, TrackerEntity):
         """Return `['zone.home']` when home, `[]` when away, or `None` when disabled/awaiting initial fix."""
         if not self.coordinator.presence.native_ble_tracking_enabled:
             return None
-        if not self.coordinator.is_ble_tag and self.coordinator.is_device_online():
+        if (
+            not self.coordinator.is_ble_tag
+            and self.coordinator.transport.is_device_online()
+        ):
             return ["zone.home"]
         if self.coordinator.is_device_away():
             return []

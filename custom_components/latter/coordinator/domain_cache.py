@@ -1,8 +1,7 @@
-"""Per-Device Protocol v1 domain payload cache store (`CachedDomain` + `DomainCacheStore`)."""
+"""Per-Device Protocol v1 domain payload cache store (`DomainCacheStore`)."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
 from homeassistant.core import callback
@@ -55,22 +54,13 @@ DOMAIN_CACHE_NAMES: Final[tuple[str, ...]] = (
 )
 
 
-@dataclass(slots=True)
-class CachedDomain:
-    """Cached Protocol v1 payload entry for one domain."""
-
-    payload: Any = None
-
-
 class DomainCacheStore:
     """Owns cached Protocol v1 domain payloads, weather/calendar snapshots, and invalidation."""
 
     def __init__(self, coord: LatterCoordinator) -> None:
         """Initialize empty domain cache entries and default weather/calendar feed state."""
         self._coord = coord
-        self.domains: dict[str, CachedDomain] = {
-            name: CachedDomain() for name in DOMAIN_CACHE_NAMES
-        }
+        self.domains: dict[str, Any] = dict.fromkeys(DOMAIN_CACHE_NAMES)
         self.shortcuts_icon_slugs: tuple[str, ...] = ()
         self.area_icon_slug: str = ""
         self.cached_media_anchor: tuple[tuple[Any, ...], float] | None = None
@@ -88,27 +78,18 @@ class DomainCacheStore:
 
     def get_payload(self, domain: str) -> Any:
         """Return the cached payload tuple for `domain`, or `None` when dirty/empty."""
-        entry = self.domains.get(domain)
-        return entry.payload if entry is not None else None
+        return self.domains.get(domain)
 
     @callback
-    def set_payload(
-        self, domain: str, value: Any, *, rev: int | None = None
-    ) -> None:
+    def set_payload(self, domain: str, value: Any) -> None:
         """Store or clear the cached payload for `domain`."""
-        _ = rev
-        entry = self.domains.get(domain)
-        if entry is None:
-            entry = CachedDomain()
-            self.domains[domain] = entry
-        entry.payload = value
+        self.domains[domain] = value
 
     @callback
     def clear(self, domain: str) -> None:
         """Clear a single cached domain payload."""
-        entry = self.domains.get(domain)
-        if entry is not None:
-            entry.payload = None
+        if domain in self.domains:
+            self.domains[domain] = None
         if domain == "shortcuts":
             self.shortcuts_icon_slugs = ()
         elif domain == "area_telemetry":
@@ -117,8 +98,8 @@ class DomainCacheStore:
     @callback
     def clear_all(self, *, clear_media_anchor: bool = False) -> None:
         """Clear every cached Protocol v1 domain payload."""
-        for entry in self.domains.values():
-            entry.payload = None
+        for key in self.domains:
+            self.domains[key] = None
         self.shortcuts_icon_slugs = ()
         self.area_icon_slug = ""
         if clear_media_anchor:
@@ -198,7 +179,7 @@ class DomainCacheStore:
             acked_boot_id=self._coord.prefs.acked_boot_id,
             acked_client_seq=self._coord.prefs.acked_client_seq,
         )
-        self.set_payload("device_prefs", res, rev=int(res[1].get("rev") or 0))
+        self.set_payload("device_prefs", res)
         return res
 
     def get_remote_catalog_payload(self) -> tuple[str | None, dict[str, Any]]:

@@ -13,10 +13,7 @@ import type { SystemDeviceEntry } from "../../types.js";
 
 export function renderOverviewAssignmentsCard(
   store: StudioStore,
-  opts: {
-    curDevEntry: SystemDeviceEntry | undefined;
-    isBleOnly: boolean;
-  },
+  opts: { curDevEntry: SystemDeviceEntry | undefined; isBleOnly: boolean },
 ): TemplateResult {
   const { curDevEntry, isBleOnly } = opts;
   const data = store.state;
@@ -28,20 +25,16 @@ export function renderOverviewAssignmentsCard(
 
   const groups = data?.device_groups || [];
   const rawGroupId = String(cfg.device_group || "custom").trim() || "custom";
-  const curGroupId =
-    rawGroupId === "custom" || groups.some((g) => g.id === rawGroupId) ? rawGroupId : "custom";
+  const curGroupId = rawGroupId === "custom" || groups.some((g) => g.id === rawGroupId) ? rawGroupId : "custom";
 
   const remoteGroups = data?.system_config?.remote_groups || [];
-  const curRemoteMode =
-    String(cfg.device_remote_group || curDevEntry?.device_remote_group || "area_auto").trim() ||
-    "area_auto";
-  let remoteSummary = store.t("dev_overview.remote_follow_area");
-  if (curRemoteMode === "all") {
-    remoteSummary = store.t("dev_overview.remote_all_system");
-  } else if (curRemoteMode.startsWith("group:")) {
-    const gid = curRemoteMode.slice(6);
-    remoteSummary = remoteGroups.find((g) => g.id === gid)?.name || gid;
-  }
+  const curRemoteMode = String(cfg.device_remote_group || curDevEntry?.device_remote_group || "area_auto").trim() || "area_auto";
+  const remoteSummary =
+    curRemoteMode === "all"
+      ? store.t("dev_overview.remote_all_system")
+      : curRemoteMode.startsWith("group:")
+        ? remoteGroups.find((g) => g.id === curRemoteMode.slice(6))?.name || curRemoteMode.slice(6)
+        : store.t("dev_overview.remote_follow_area");
 
   const canWriteDev = store.can("devices.write");
   const canWriteGroups = store.can("groups.write");
@@ -54,81 +47,38 @@ export function renderOverviewAssignmentsCard(
         ? renderSettingsRow({
             label: store.t("dev_overview.device_group_label"),
             forId: "cfg-device_group",
-            description:
-              curGroupId === "custom"
-                ? store.t("dev_overview.device_group_custom_desc")
-                : store.t("dev_overview.device_group_preset_desc"),
+            description: store.t(curGroupId === "custom" ? "dev_overview.device_group_custom_desc" : "dev_overview.device_group_preset_desc"),
             control: html`<select
                 id="cfg-device_group"
                 ?disabled=${!canWriteDev}
                 .value=${live(curGroupId)}
-                @change=${(ev: Event) =>
-                  store.entity.stageDeviceSetting(
-                    "device_group",
-                    (ev.currentTarget as HTMLSelectElement).value,
-                    "cfg-device_group",
-                  )}
+                @change=${(ev: Event) => store.entity.stageDeviceSetting("device_group", (ev.currentTarget as HTMLSelectElement).value, "cfg-device_group")}
               >
-                <option value="custom" .selected=${live(curGroupId === "custom")}>
-                  ${store.t("common.custom")}
-                </option>
-                ${groups.map(
-                  (g) =>
-                    html`<option value=${g.id} .selected=${live(g.id === curGroupId)}>
-                      ${g.name}
-                    </option>`,
-                )}
+                <option value="custom" .selected=${live(curGroupId === "custom")}>${store.t("common.custom")}</option>
+                ${groups.map((g) => html`<option value=${g.id} .selected=${live(g.id === curGroupId)}>${g.name}</option>`)}
               </select>
               ${curGroupId === "custom"
-                ? html`<button
-                    type="button"
-                    id="btn-save-custom-group"
-                    ?disabled=${!canWriteGroups}
-                    @click=${() => store.groups.openSaveGroupModal()}
-                    class="btn btn-secondary btn-compact"
-                  >
-                    ${store.t("action.save_custom_group")}
-                  </button>`
+                ? html`<button type="button" id="btn-save-custom-group" ?disabled=${!canWriteGroups} @click=${() => store.groups.openSaveGroupModal()} class="btn btn-secondary btn-compact">${store.t("action.save_custom_group")}</button>`
                 : nothing}
-              <button
-                type="button"
-                id="btn-manage-groups"
-                @click=${() => store.openManageGroups(curGroupId)}
-                class="btn btn-text btn-compact"
-              >
-                ${store.t("action.manage_groups")}
-              </button>`,
+              <button type="button" id="btn-manage-groups" @click=${() => store.openManageGroups(curGroupId)} class="btn btn-text btn-compact">${store.t("action.manage_groups")}</button>`,
           })
-        : renderSettingsRow({
+        : renderSelectRow({
+            id: "cfg-ble_category",
             label: store.t("dev_overview.device_category_label"),
-            forId: "cfg-ble_category",
             description: store.t("dev_overview.device_category_desc"),
-            control: html`<select
-              id="cfg-ble_category"
-              ?disabled=${!canWriteDev}
-              .value=${live(curBleCat)}
-              @change=${(ev: Event) =>
-                store.entity.stageDeviceSetting(
-                  "ble_category",
-                  (ev.currentTarget as HTMLSelectElement).value,
-                  "cfg-ble_category",
-                )}
-            >
-              <option value="auto" .selected=${live(curBleCat === "auto")}>
-                ${store.t("dev_overview.auto_category_option", {
-                  category:
-                    effBleCat === "phone"
-                      ? store.t("status.phone")
-                      : store.t("status.ble_tag"),
-                })}
-              </option>
-              <option value="phone" .selected=${live(curBleCat === "phone")}>
-                ${store.t("status.phone")}
-              </option>
-              <option value="ble_tag" .selected=${live(curBleCat === "ble_tag")}>
-                ${store.t("status.ble_tag")}
-              </option>
-            </select>`,
+            disabled: !canWriteDev,
+            value: curBleCat,
+            rawOptions: [
+              {
+                value: "auto",
+                label: store.t("dev_overview.auto_category_option", {
+                  category: store.t(effBleCat === "phone" ? "status.phone" : "status.ble_tag"),
+                }),
+              },
+              { value: "phone", label: store.t("status.phone") },
+              { value: "ble_tag", label: store.t("status.ble_tag") },
+            ],
+            onChange: (val) => store.entity.stageDeviceSetting("ble_category", val, "cfg-ble_category"),
           })}
       ${renderSelectRow({
         id: "cfg-assigned_person",
@@ -138,22 +88,14 @@ export function renderOverviewAssignmentsCard(
         value: cfg.assigned_person,
         choices: data?.catalog?.persons,
         emptyOptionLabel: store.t("dev_overview.unassigned_option"),
-        onChange: (val) =>
-          store.entity.stageDeviceSetting("assigned_person", val, "cfg-assigned_person"),
+        onChange: (val) => store.entity.stageDeviceSetting("assigned_person", val, "cfg-assigned_person"),
       })}
       ${!isBleOnly
         ? renderSettingsRow({
             label: store.t("dev_overview.remote_group_label"),
             description: store.t("dev_overview.remote_group_desc"),
             control: html`<span class="chip">${remoteSummary}</span>
-              <button
-                type="button"
-                id="btn-configure-remote-group"
-                @click=${() => store.entity.openAppConfigModal("remote")}
-                class="btn btn-text btn-compact"
-              >
-                ${store.t("action.configure")}
-              </button>`,
+              <button type="button" id="btn-configure-remote-group" @click=${() => store.entity.openAppConfigModal("remote")} class="btn btn-text btn-compact">${store.t("action.configure")}</button>`,
           })
         : nothing}`,
   });

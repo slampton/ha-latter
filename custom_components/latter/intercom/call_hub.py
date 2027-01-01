@@ -90,7 +90,10 @@ def _coord_is_dnd_or_bedtime(coord: Any) -> bool:
 
 def _coord_is_online(coord: Any) -> bool:
     """Return True when `coord`'s ESPHome transport is online and not hibernating."""
-    fn = getattr(coord, "is_device_online", None)
+    transport = getattr(coord, "transport", None)
+    fn = getattr(transport, "is_device_online", None) or getattr(
+        coord, "is_device_online", None
+    )
     if callable(fn):
         return bool(fn())
     return True

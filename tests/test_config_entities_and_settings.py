@@ -387,7 +387,7 @@ async def test_dnd_allow_critical_and_doorbell_reply_phrases_wire_and_backup(
     assert get_global_config(hass)[CONF_DOORBELL_REPLY_PHRASES] == custom_phrases
 
     # Verify dnd_allow_critical=False suppresses non-doorbell critical alerts during DND
-    coord.async_dispatch_notification = MagicMock(return_value=True)  # type: ignore[method-assign]
+    coord.intercom.async_dispatch_notification = MagicMock(return_value=True)  # type: ignore[method-assign]
     await coord.async_update_device_prefs(
         {"do_not_disturb": True, "dnd_allow_critical": False}
     )
@@ -402,7 +402,7 @@ async def test_dnd_allow_critical_and_doorbell_reply_phrases_wire_and_backup(
         },
         blocking=True,
     )
-    assert coord.async_dispatch_notification.call_count == 0
+    assert coord.intercom.async_dispatch_notification.call_count == 0
 
     # Enabling dnd_allow_critical=True delivers critical alert despite DND
     await coord.async_update_device_prefs({"dnd_allow_critical": True})
@@ -417,7 +417,7 @@ async def test_dnd_allow_critical_and_doorbell_reply_phrases_wire_and_backup(
         },
         blocking=True,
     )
-    assert coord.async_dispatch_notification.call_count == 1
+    assert coord.intercom.async_dispatch_notification.call_count == 1
 
 
 async def test_system_backup_restore_ble_tag_first_refreshes_shared_feeds_once(
@@ -432,17 +432,17 @@ async def test_system_backup_restore_ble_tag_first_refreshes_shared_feeds_once(
 
     sys_obj.async_refresh_weather_forecast = AsyncMock()
     sys_obj.async_refresh_calendar_agenda = AsyncMock()
-    tag_coord.async_on_global_config_updated = AsyncMock()
-    coord.async_on_global_config_updated = AsyncMock()
+    tag_coord.prefs.async_on_global_config_updated = AsyncMock()
+    coord.prefs.async_on_global_config_updated = AsyncMock()
 
     res = await async_restore_backup_bundle(hass, bundle, [tag_coord, coord])
     assert res["scope"] == "system"
     assert sys_obj.async_refresh_weather_forecast.await_count == 1
     assert sys_obj.async_refresh_calendar_agenda.await_count == 1
-    assert coord.async_on_global_config_updated.await_count == 1
-    assert tag_coord.async_on_global_config_updated.await_count == 1
+    assert coord.prefs.async_on_global_config_updated.await_count == 1
+    assert tag_coord.prefs.async_on_global_config_updated.await_count == 1
     assert (
-        coord.async_on_global_config_updated.call_args.kwargs[
+        coord.prefs.async_on_global_config_updated.call_args.kwargs[
             "skip_shared_feed_refresh"
         ]
         is True

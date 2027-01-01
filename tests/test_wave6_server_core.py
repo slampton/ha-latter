@@ -26,7 +26,6 @@ from custom_components.latter import (
     device_tracker as device_tracker_mod,
     doorbell as doorbell_mod,
     feeds as feeds_mod,
-    hub_sync as hub_sync_mod,
     media_cache as media_cache_mod,
     remotes as remotes_mod,
     sensor as sensor_mod,
@@ -317,7 +316,9 @@ async def test_ble_away_wifi_online_stays_home_unassigned_and_media_handoff_dwel
     hass.states.async_set("media_player.office_speaker", STATE_PLAYING)
     hass.states.async_set("media_player.kitchen_speaker", STATE_IDLE)
     await hass.async_block_till_done()
-    coord.async_set_active_speaker("media_player.office_speaker", transfer_queue=False)
+    coord.media.async_set_active_speaker(
+        "media_player.office_speaker", transfer_queue=False
+    )
     assert coord.media.active_speaker == "media_player.office_speaker"
 
     coord.async_set_active_area("kitchen", sync_device_registry=True, ble_driven=True)
@@ -376,7 +377,7 @@ async def test_weather_state_tick_throttles_forecasts_and_twice_daily_fallback(
     with patch.object(
         type(sys_obj), "weather_entity", new_callable=lambda: property(lambda _s: "weather.home")
     ):
-        await hub_sync_mod.async_refresh_hub_weather(sys_obj)
+        await sys_obj.async_refresh_weather_forecast()
         assert len(fc_calls) == 1
         assert fc_calls[0]["type"] == "twice_daily"
         assert sys_obj.weather_snapshot[1]["high"] == 21.0
@@ -391,7 +392,7 @@ async def test_weather_state_tick_throttles_forecasts_and_twice_daily_fallback(
                 "supported_features": int(WeatherEntityFeature.FORECAST_TWICE_DAILY),
             },
         )
-        await hub_sync_mod.async_refresh_hub_weather(sys_obj, state_tick_only=True)
+        await sys_obj.async_refresh_weather_forecast(state_tick_only=True)
         assert len(fc_calls) == 1
         assert sys_obj.weather_snapshot[1]["temperature"] == 19.5
         assert sys_obj.weather_snapshot[1]["high"] == 21.0
@@ -414,10 +415,12 @@ async def test_favorite_rollback_lyrics_singleflight_and_dynamic_bio_format(
             "media_content_id": "library://track/7",
         },
     )
-    coord.async_set_active_speaker("media_player.office_speaker", transfer_queue=False)
+    coord.media.async_set_active_speaker(
+        "media_player.office_speaker", transfer_queue=False
+    )
 
     with patch.object(commands_mod, "async_set_favorite", AsyncMock(return_value=False)):
-        await coord.async_execute_media_command(
+        await coord.media.async_execute_media_command(
             "favorite_toggle", speaker="media_player.office_speaker"
         )
     assert coord.media.favorite_overrides == {}
@@ -548,7 +551,7 @@ async def test_doorbell_listen_rollback_remotes_power_and_calendar_iso(
     start_dt = dt_util.now().replace(microsecond=0)
     end_dt = start_dt + timedelta(hours=1)
     with (
-        patch.object(coord, "async_refresh_calendar_agenda", AsyncMock()),
+        patch.object(coord.domain_cache, "async_refresh_calendar_agenda", AsyncMock()),
         patch.object(coord.transport, "async_push_calendar_window", AsyncMock()),
     ):
         await async_execute_calendar_create_event(

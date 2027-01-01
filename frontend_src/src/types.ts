@@ -2,135 +2,53 @@
  * TypeScript domain & Home Assistant panel types for Latter Studio.
  */
 
-import type {
-  CatalogItem,
-  DevicePrefSpecItem,
-  WorldClockZoneItem,
-} from "./protocol-schema.js";
-import type { CropPreviewAspect, PhotoCrop } from "./utils/crop-math.js";
+import type { CatalogItem, DevicePrefSpecItem, WorldClockZoneItem } from "./protocol-schema.js";
 
-export type {
-  CatalogItem,
-  CropPreviewAspect,
-  DevicePrefSpecItem,
-  PhotoCrop,
-  WorldClockZoneItem,
-};
+export type CropPreviewAspect = "square" | "round" | "widescreen";
+export interface PhotoCrop { x: number; y: number; zoom: number; }
+export type { CatalogItem, DevicePrefSpecItem, WorldClockZoneItem };
 
-export type StudioScope = "device" | "system";
-
+export type StudioScope = "device" | "sites" | "system";
 export type ScopeKind = "system" | "site" | "device";
-
-export interface ScopeContext {
-  scope: ScopeKind;
-  site_id: string;
-  subentry_id?: string;
-}
+export interface ScopeContext { scope: ScopeKind; site_id: string; subentry_id?: string; }
 
 export type StudioPermission =
-  | "system.read"
-  | "logs.read"
-  | "backup.manage"
-  | "devices.operate"
-  | "system.write"
-  | "devices.write"
-  | "groups.write"
-  | "presence.write"
-  | "photos.write"
-  | "intercom.test"
-  | "security.admin";
+  | "system.read" | "logs.read" | "backup.manage" | "devices.operate"
+  | "system.write" | "devices.write" | "groups.write" | "presence.write"
+  | "photos.write" | "intercom.test" | "security.admin" | "privacy.shielded";
 
 export type ActorRole = "msp_admin" | "admin" | "member" | "guest";
+export type PrivacyScope = "standard" | "perimeter_checked" | "sensitive_admin" | "privacy_shielded";
 
-export type PrivacyScope =
-  | "standard"
-  | "perimeter_checked"
-  | "sensitive_admin"
-  | "privacy_shielded";
-
-export interface StudioSiteInfo {
-  id: string;
-  name: string;
-  is_default?: boolean;
-  device_count?: number;
-}
-
-export interface StudioSessionInfo {
-  role: ActorRole;
-  permissions: StudioPermission[];
-  sites: StudioSiteInfo[];
-  active_site_id: string;
-}
+export interface StudioSiteInfo { id: string; name: string; is_default?: boolean; device_count?: number; }
+export interface StudioSessionInfo { role: ActorRole; permissions: StudioPermission[]; sites: StudioSiteInfo[]; active_site_id: string; }
 
 export type DeviceViewId =
-  | "select_device_prompt"
-  | "discovered_devices"
-  | "dashboard"
-  | "display"
-  | "interface"
-  | "audio_voice"
-  | "power"
-  | "presence"
-  | "system";
-
+  | "select_device_prompt" | "discovered_devices" | "dashboard" | "display"
+  | "interface" | "audio_voice" | "power" | "presence" | "system";
 export type SystemViewId =
-  | "system_overview"
-  | "shared_entities"
-  | "photos"
-  | "remotes"
-  | "system_sync"
-  | "area_tracking"
-  | "system_tools";
-
-export type StudioViewId = DeviceViewId | SystemViewId;
+  | "system_overview" | "shared_entities" | "photos" | "remotes"
+  | "system_sync" | "area_tracking" | "system_tools";
+export type SitesViewId = "sites_overview";
+export type StudioViewId = DeviceViewId | SitesViewId | SystemViewId;
 
 export type SecurityPinPolicy = "auto" | "allow" | "require_pin" | "block";
-
 export type DeviceStatusCode = "online" | "offline" | "update" | "away" | "scanning";
-
 export type ConfigurableAppId =
-  | "pinned"
-  | "music"
-  | "home_hub"
-  | "cameras"
-  | "area"
-  | "remote"
-  | "weather"
-  | "time"
-  | "calendar"
-  | "tools"
-  | "games"
-  | "clock";
-
+  | "pinned" | "music" | "home_hub" | "cameras" | "area" | "remote"
+  | "weather" | "time" | "calendar" | "tools" | "games" | "clock";
 export type PhotoPoolMode = "off" | "single" | "collection" | "custom";
 export type PhotoPoolTarget =
-  | "wallpaper"
-  | "screensaver"
-  | "group_wallpaper"
-  | "group_screensaver"
-  | "batch_wallpaper"
-  | "batch_screensaver";
+  | "wallpaper" | "screensaver" | "group_wallpaper"
+  | "group_screensaver" | "batch_wallpaper" | "batch_screensaver";
 
-export interface HassEntityState {
-  entity_id: string;
-  state: string;
-  attributes: Record<string, unknown>;
-}
-
+export interface HassEntityState { entity_id: string; state: string; attributes: Record<string, unknown>; }
 export interface HassConnection {
-  subscribeMessage<T = unknown>(
-    callback: (event: T) => void,
-    subscribeMessage: Record<string, unknown>,
-  ): Promise<() => void>;
+  subscribeMessage<T = unknown>(callback: (event: T) => void, subscribeMessage: Record<string, unknown>): Promise<() => void>;
   addEventListener?: (eventType: string, callback: () => void) => void;
   removeEventListener?: (eventType: string, callback: () => void) => void;
 }
-
-interface HassAuth {
-  data?: { access_token?: string };
-  expired?: boolean;
-  refreshAccessToken?: () => Promise<void>;
-}
+interface HassAuth { data?: { access_token?: string }; expired?: boolean; refreshAccessToken?: () => Promise<void>; }
 
 export interface HomeAssistant {
   auth?: HassAuth;
@@ -140,43 +58,20 @@ export interface HomeAssistant {
   formatEntityState?: (stateObj: HassEntityState, state?: string) => string;
   locale?: {
     language?: string;
-    number_format?:
-      | "language"
-      | "system"
-      | "comma_decimal"
-      | "decimal_comma"
-      | "space_comma"
-      | "none"
-      | string;
+    number_format?: "language" | "system" | "comma_decimal" | "decimal_comma" | "space_comma" | "none" | string;
     time_format?: "language" | "system" | "am_pm" | "24" | string;
     date_format?: "language" | "system" | "DMY" | "MDY" | "YMD" | string;
     time_zone?: "local" | "server" | string;
-    first_weekday?:
-      | "language"
-      | "monday"
-      | "tuesday"
-      | "wednesday"
-      | "thursday"
-      | "friday"
-      | "saturday"
-      | "sunday"
-      | string;
+    first_weekday?: "language" | "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday" | string;
   };
-  config?: {
-    unit_system?: { length?: string };
-    time_zone?: string;
-    version?: string;
-  };
+  config?: { unit_system?: { length?: string }; time_zone?: string; version?: string };
   themes?: { darkMode?: boolean };
   states?: Record<string, HassEntityState>;
   connection?: HassConnection;
   callWS<T = unknown>(msg: Record<string, unknown>): Promise<T>;
 }
 
-export interface HassRoute {
-  prefix?: string;
-  path?: string;
-}
+export interface HassRoute { prefix?: string; path?: string; }
 
 export interface CatalogChoice {
   id: string;
@@ -187,27 +82,11 @@ export interface CatalogChoice {
   has_talkback?: boolean;
   is_doorbell?: boolean;
 }
-
-interface AreaChoice {
-  id: string;
-  name: string;
-}
-
-export interface AreaEntityChoice {
-  id: string;
-  name: string;
-  domain: string;
-}
+interface AreaChoice { id: string; name: string; }
+export interface AreaEntityChoice { id: string; name: string; domain: string; }
 
 export type ShortcutBadgeStyle = "" | "inverted";
-export type ShortcutAccent =
-  | ""
-  | "primary"
-  | "gold"
-  | "green"
-  | "red"
-  | "orange"
-  | `#${string}`;
+export type ShortcutAccent = "" | "primary" | "gold" | "green" | "red" | "orange" | `#${string}`;
 
 export interface ShortcutItem {
   kind: "route" | "entity" | "page";
@@ -225,7 +104,7 @@ export interface ShortcutItem {
   row_span?: number;
 }
 
-interface ShortcutEntityOption {
+export interface ShortcutEntityOption {
   id: string;
   name: string;
   domain: string;
@@ -288,6 +167,7 @@ export interface BleAreaSignatureSummary {
 
 export interface SystemDeviceEntry {
   subentry_id: string;
+  site_id?: string;
   device_config_rev?: number;
   device_slug: string;
   title: string;
@@ -327,6 +207,7 @@ export interface SystemDeviceEntry {
   ble_survey_rows: BleSurveyRow[];
   ble_packets_seen: number;
   pinned_count?: number;
+  prefs?: Record<string, unknown>;
   is_current: boolean;
 }
 
@@ -358,30 +239,10 @@ export interface DiscoveredBleCandidate {
   area_name?: string;
 }
 
-export interface VolumeOverride {
-  speaker: string;
-  target: string;
-}
-
-export interface RemoteGroup {
-  id: string;
-  name: string;
-  area_id: string;
-  remotes: string[];
-}
-
-export interface CustomColor {
-  name: string;
-  hex: string;
-}
-
-export interface CameraConfig {
-  label?: string;
-  show_listen?: boolean;
-  show_talk?: boolean;
-  show_reply?: boolean;
-  unlock_entity?: string;
-}
+export interface VolumeOverride { speaker: string; target: string; }
+export interface RemoteGroup { id: string; name: string; area_id: string; remotes: string[]; }
+export interface CustomColor { name: string; hex: string; }
+export interface CameraConfig { label?: string; show_listen?: boolean; show_talk?: boolean; show_reply?: boolean; unlock_entity?: string; }
 
 export interface SystemConfig {
   weather_entity: string;
@@ -497,13 +358,7 @@ export interface DeviceCapabilities {
   is_stationary?: boolean;
 }
 
-export type EspHomeSectionId =
-  | "voice"
-  | "music"
-  | "battery"
-  | "network"
-  | "actions"
-  | "other";
+export type EspHomeSectionId = "voice" | "music" | "battery" | "network" | "actions" | "other";
 
 export interface EspHomeEntityItem {
   entity_id: string;
@@ -519,29 +374,13 @@ export interface EspHomeEntityItem {
   max?: number;
   step?: number;
 }
-
-interface EspHomeSection {
-  id: string;
-  title: string;
-  items: EspHomeEntityItem[];
-}
-
+interface EspHomeSection { id: string; title: string; items: EspHomeEntityItem[]; }
 interface EspHomeInspector {
-  device?: {
-    node_name?: string;
-    model?: string;
-    sw_version?: string;
-    mac?: string;
-  };
+  device?: { node_name?: string; model?: string; sw_version?: string; mac?: string };
   sections?: EspHomeSection[];
 }
 
-export interface PhotoCollection {
-  id: string;
-  name: string;
-  count: number;
-}
-
+export interface PhotoCollection { id: string; name: string; count: number; }
 export interface PhotoItem {
   id: string;
   name: string;
@@ -556,14 +395,7 @@ export interface PhotoItem {
   source_kind?: "preset" | "dynamic_preset" | "upload" | "media_import" | string;
   media_source_path?: string;
 }
-
-export interface PhotoPoolPreviewThumb {
-  id: string;
-  name: string;
-  kind?: string;
-  thumb_url?: string;
-}
-
+export interface PhotoPoolPreviewThumb { id: string; name: string; kind?: string; thumb_url?: string; }
 export interface PhotoPoolPreviewSummary {
   mode: PhotoPoolMode | string;
   collection: string;
@@ -571,12 +403,7 @@ export interface PhotoPoolPreviewSummary {
   total_count: number;
   previews: PhotoPoolPreviewThumb[];
 }
-
-export interface DevicePhotoPreviews {
-  wallpaper: PhotoPoolPreviewSummary;
-  screensaver: PhotoPoolPreviewSummary;
-}
-
+export interface DevicePhotoPreviews { wallpaper: PhotoPoolPreviewSummary; screensaver: PhotoPoolPreviewSummary; }
 export interface PhotoLibraryPageResult {
   items: PhotoItem[];
   total: number;
@@ -587,24 +414,9 @@ export interface PhotoLibraryPageResult {
   wallpaper_token: number;
 }
 
-export interface MediaBrowseRoot {
-  id: string;
-  name: string;
-}
-
-export interface MediaBrowseFolder {
-  name: string;
-  subpath: string;
-}
-
-export interface MediaBrowseImage {
-  name: string;
-  relpath: string;
-  too_large: boolean;
-  already_imported: boolean;
-  thumb_url: string;
-}
-
+export interface MediaBrowseRoot { id: string; name: string; }
+export interface MediaBrowseFolder { name: string; subpath: string; }
+export interface MediaBrowseImage { name: string; relpath: string; too_large: boolean; already_imported: boolean; thumb_url: string; }
 export interface MediaBrowseResult {
   roots: MediaBrowseRoot[];
   root: string;
@@ -613,26 +425,15 @@ export interface MediaBrowseResult {
   folders: MediaBrowseFolder[];
   images: MediaBrowseImage[];
 }
-
 export interface MediaImportResult {
   imported: number;
   skipped: number;
   failed: Array<{ path: string; error: string }>;
   collection_id?: string | null;
 }
+export interface BulkPhotoUpdateResult { updated: number; deleted_ids: string[]; }
 
-export interface BulkPhotoUpdateResult {
-  updated: number;
-  deleted_ids: string[];
-}
-
-interface AreaFusionSensorChoice {
-  entity_id: string;
-  name: string;
-  state?: string;
-  device_class?: string;
-}
-
+interface AreaFusionSensorChoice { entity_id: string; name: string; state?: string; device_class?: string; }
 export interface AreaIlluminanceSensorChoice {
   entity_id: string;
   name: string;
@@ -643,7 +444,6 @@ export interface AreaIlluminanceSensorChoice {
   area_id?: string;
   area_name?: string;
 }
-
 export interface AreaClimateSensorChoice {
   entity_id: string;
   name: string;
@@ -750,18 +550,8 @@ export interface DeviceGroup {
   device_config?: Record<string, unknown>;
 }
 
-interface LogEntry {
-  ts?: number | string;
-  level?: string;
-  source?: string;
-  message?: string;
-}
-
-interface BleTransmitterStatus {
-  state: string;
-  tx_power: string;
-  advertise_mode: string;
-}
+interface LogEntry { ts?: number | string; level?: string; source?: string; message?: string; }
+interface BleTransmitterStatus { state: string; tx_power: string; advertise_mode: string; }
 
 export interface DeviceRuntimeTelemetry {
   link?: Record<string, unknown>;
@@ -771,6 +561,17 @@ export interface DeviceRuntimeTelemetry {
   psram_min_kb?: number | null;
   ble_active?: boolean | null;
   profiler_on?: boolean;
+}
+
+export interface LiveTimerSlot {
+  id?: number | string;
+  slot?: number;
+  label?: string;
+  duration_sec?: number;
+  remaining_sec?: number;
+  ends_at?: string;
+  running?: boolean;
+  paused?: boolean;
 }
 
 export interface LiveDeviceTelemetry {
@@ -800,6 +601,7 @@ export interface LiveDeviceTelemetry {
   is_ble_sleep_expected?: boolean;
   screensaver_active?: boolean;
   telemetry?: DeviceRuntimeTelemetry | null;
+  timer_slots?: LiveTimerSlot[];
   timer_running?: boolean;
   timer_paused?: boolean;
   timer_remaining_sec?: number;
@@ -822,12 +624,7 @@ interface QuickActionPayloadItem {
   state: string;
   device_class?: string;
 }
-
-interface DeviceLinks {
-  entry_id?: string;
-  esphome_device_id?: string;
-  latter_device_id?: string;
-}
+interface DeviceLinks { entry_id?: string; esphome_device_id?: string; latter_device_id?: string; }
 
 export interface SystemInfo {
   ha_version: string;
@@ -839,7 +636,6 @@ export interface SystemInfo {
 
 export interface StudioStatePayload {
   type?: "state";
-  partial_sections?: boolean;
   subentry_id: string;
   title: string;
   version: string;
@@ -858,7 +654,7 @@ export interface StudioStatePayload {
   discovered_latter_devices?: DiscoveredLatterDevice[];
   ignored_latter_devices?: DiscoveredLatterDevice[];
   discovered_ble_devices: DiscoveredBleCandidate[];
-  system_controls: SharedControlItem[];
+  system_controls?: SharedControlItem[];
   device_groups: DeviceGroup[];
   system_config: SystemConfig;
   has_security_pin?: boolean;

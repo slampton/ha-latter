@@ -12,6 +12,13 @@ interface GuardrailEntry {
 }
 
 interface GuardrailMod {
+  MAX_EAGER_INITIAL_BROTLI_BYTES: number;
+  checkInitialBundleBudget(
+    metafile: unknown,
+    allBuiltBundles: Array<{ label: string; text: string }>,
+    errors: string[],
+    budgetBytes?: number,
+  ): number | undefined;
   checkStudioCssTokens(item: GuardrailEntry, errors: string[]): void;
   checkInlineStyles(item: GuardrailEntry, errors: string[]): void;
   checkSettingsRowDescIds(item: GuardrailEntry, errors: string[]): void;
@@ -305,5 +312,41 @@ describe("Studio build guardrails ([STUDIO INLINE STYLES], HS-23)", () => {
     );
     assert.equal(i18nErr.length, 3);
     assert.ok(i18nErr.every((e) => e.includes("[STUDIO I18N CONTRACT PARITY]")));
+
+    // (j) True eager initial Brotli budget ([STUDIO BUNDLE BUDGET] <= 80 KB across entry + static chunk imports)
+    assert.equal(g.MAX_EAGER_INITIAL_BROTLI_BYTES, 80 * 1024);
+    const meta = {
+      outputs: {
+        "out/latter-studio.js": {
+          imports: [
+            { path: "out/latter-studio-chunk-shared.js", kind: "import-statement" },
+            { path: "out/latter-studio-chunk-lazy.js", kind: "dynamic-import" },
+          ],
+          inputs: { "src/latter-studio.ts": { bytesInOutput: 100 } },
+        },
+        "out/latter-studio-chunk-shared.js": {
+          imports: [],
+          inputs: { "src/state/core-store.ts": { bytesInOutput: 100 } },
+        },
+        "out/latter-studio-chunk-lazy.js": {
+          imports: [],
+          inputs: { "src/mdi-catalog.ts": { bytesInOutput: 100 } },
+        },
+      },
+    };
+    const bundles = [
+      { label: "out/latter-studio.js", text: "export const a = 1;" },
+      { label: "out/latter-studio-chunk-shared.js", text: "export const b = 2;" },
+      { label: "out/latter-studio-chunk-lazy.js", text: "x".repeat(500_000) },
+    ];
+    const budgetOk: string[] = [];
+    const eagerBytes = g.checkInitialBundleBudget(meta, bundles, budgetOk);
+    assert.deepEqual(budgetOk, []);
+    assert.ok(typeof eagerBytes === "number" && eagerBytes > 0 && eagerBytes < 1024);
+
+    const budgetExceeded: string[] = [];
+    g.checkInitialBundleBudget(meta, bundles, budgetExceeded, 10);
+    assert.equal(budgetExceeded.length, 1);
+    assert.match(budgetExceeded[0]!, /STUDIO BUNDLE BUDGET/);
   });
 });

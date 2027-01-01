@@ -461,6 +461,7 @@ export function createDefaultMockHubState(): MockHubState {
         "photos.write",
         "intercom.test",
         "security.admin",
+        "privacy.shielded",
       ],
       sites: [{ id: "primary", name: "Primary", is_default: true }],
       active_site_id: "primary",

@@ -543,7 +543,7 @@ async def test_studio_ws_get_state_and_subscribe_catalog_diet(
     assert [m for m in conn.sent if m.get("id") == 2 and m.get("type") == "event"] == []
 
     # Unrelated system_config_rev bump (non-volume_overrides) must NOT dirty CatalogGate
-    from custom_components.latter.hub_sync import async_save_global_config
+    from custom_components.latter.hub_registry import async_save_global_config
 
     conn.sent.clear()
     await async_save_global_config(hass, {"ble_away_timeout_s": 240})

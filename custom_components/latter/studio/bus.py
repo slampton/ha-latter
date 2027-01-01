@@ -1,18 +1,16 @@
-"""Transport-agnostic Studio CommandBus and QueryBus with declarative RBAC, rev checks, and audit trail."""
+"""Transport-agnostic Studio `CommandBus`, `QueryBus` (`resource_snapshot`), Privacy Shield, and `SiteBackend`."""
 
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Collection, Mapping
-from typing import Any, Final
+from typing import Any, Final, Protocol
 
 from homeassistant.core import HomeAssistant
 import probatio as vol
 
 from ..audit_log import get_audit_store
-from ..backup import build_backup_bundle, normalize_backup_site_id
-from ..const import CONF_SITE_ID, DEFAULT_SITE_ID
-from ..coordinator import LatterCoordinator, match_coordinator_target
-from ..groups.device_groups import get_device_groups_readonly
+from ..const import DEFAULT_SITE_ID
+from ..coordinator import LatterCoordinator
 from ..hub_registry import (
     async_persist_global_config_snapshot,
     get_domain_data,
@@ -20,27 +18,17 @@ from ..hub_registry import (
     get_system_config_lock,
     get_system_config_rev,
     iter_coordinators,
+    peek_domain_data,
     peek_global_config,
 )
-from ..presence.ble_fabric import get_all_areas_presence_summary
-from ..presence.ble_registry import get_area_signatures_summary
 from ..site_runtime import normalize_site_id
-from ..wallpapers.pools import list_photo_collections, photo_library_counts
-from ..wallpapers.store import wallpaper_snapshot_token
 from .domains import ALL_COMMAND_HANDLERS, ALL_COMMAND_SCHEMAS
 from .domains.common import (
     CommandHandler,
     StudioCommandError,
-    get_combined_system_and_studio_logs,
     resolve_target_coordinator,
 )
-from .domains.devices_queries import build_discovered_latter_devices
-from .domains.groups_controls import build_system_shared_controls
-from .domains.presence import build_discovered_ble_devices
 from .domains.system import (
-    build_entity_catalog,
-    build_issues,
-    build_partial_studio_state_payload,
     build_studio_state_payload,
     build_system_section,
 )
@@ -61,66 +49,76 @@ from .state_gates import (
     parse_subscription_resources,
 )
 
-_SITE_SCOPED_FANOUT_COMMANDS: Final[frozenset[str]] = frozenset(
-    {
-        "apply_batch_device_setting",
-        "export_system_backup",
-    }
-)
-_BATCH_RESERVED_TARGETS: Final[frozenset[str]] = frozenset(
-    {"all", "online", "roaming", "stationary"}
-)
-_GLOBAL_ANNOUNCE_TARGETS: Final[frozenset[str]] = frozenset(
-    {"", "all", "occupied_areas"}
-)
-_LOG_QUERY_SECTIONS: Final[frozenset[str]] = frozenset(
-    {"system_log", "internal_logs"}
+_PRIVACY_SHIELDED_LIVE_URL_KEYS: Final[tuple[str, ...]] = (
+    "alert_camera_url",
+    "camera_snapshot_url",
+    "camera_stream_url",
+    "camera_grid_url",
+    "preview_url",
+    "ws_url",
+    "intercom_ws_url",
+    "tx_url",
 )
 
 
-def _audit_site_for_actor(actor: ActorContext) -> str:
+def _audit_site_for_actor(
+    actor: ActorContext, explicit_site_id: str | None = None
+) -> str:
     """Resolve the concrete site ID used for storing an actor's audit entry."""
+    clean_explicit = str(explicit_site_id or "").strip().lower()
+    if clean_explicit and clean_explicit != "*":
+        return normalize_site_id(clean_explicit)
     site = normalize_actor_site_scope(actor)
     return DEFAULT_SITE_ID if site == "*" else site
 
 
-def _effective_query_site_filter(
-    actor: ActorContext, params: Mapping[str, Any]
-) -> str | None:
-    """Resolve normalized site filter (`None` for wildcard, else concrete site ID)."""
-    actor_site = normalize_actor_site_scope(actor)
-    raw_param_site = str(params.get("site_id") or "").strip().lower()
-    if raw_param_site and raw_param_site != "*":
-        return normalize_site_id(raw_param_site)
-    spec = params.get("resource_spec")
-    if isinstance(spec, ResourceSubscriptionSpec) and spec.site_id:
-        return normalize_site_id(spec.site_id)
-    return None if actor_site == "*" else actor_site
+def _resolve_target_site_id(
+    explicit_site_id: str | None,
+    *,
+    target: LatterCoordinator | None = None,
+) -> str:
+    """Resolve the concrete target Site ID for a local `CommandBus` or `QueryBus` call."""
+    clean = str(explicit_site_id or "").strip().lower()
+    if clean and clean != "*":
+        return normalize_site_id(clean)
+    if target is not None:
+        return normalize_site_id(getattr(target, "site_id", DEFAULT_SITE_ID))
+    return DEFAULT_SITE_ID
 
 
-def _query_requests_logs(qname: str, eff_params: Mapping[str, Any]) -> bool:
-    """Return True when a Studio read query requests admin-only audit/system logs."""
-    if qname == "resource_snapshot":
-        spec = eff_params.get("resource_spec")
-        if isinstance(spec, ResourceSubscriptionSpec):
-            return spec.include_logs
-        raw_res = eff_params.get("resources")
-        if isinstance(raw_res, Collection) and not isinstance(raw_res, (str, bytes)):
-            return any(str(r or "").strip() == "logs" for r in raw_res)
-        return False
-    if qname not in ("studio_state", "studio_partial_state", "system"):
-        return False
-    if bool(eff_params.get("include_logs", False)):
-        return True
-    if qname == "studio_partial_state":
-        raw_sections = eff_params.get("sections")
-        if isinstance(raw_sections, Collection) and not isinstance(
-            raw_sections, (str, bytes)
-        ):
-            return any(
-                str(s or "").strip() in _LOG_QUERY_SECTIONS for s in raw_sections
-            )
-    return False
+def _record_security_denial(
+    hass: HomeAssistant,
+    actor: ActorContext,
+    action: str,
+    target: str,
+    reason: str,
+    *,
+    site_id: str | None = None,
+) -> None:
+    """Persist a security denial entry in `SecurityAuditStore`."""
+    get_audit_store(hass, _audit_site_for_actor(actor, site_id)).record(
+        action=action,
+        category="security",
+        level="WARNING",
+        actor_user_id=actor.user_id,
+        actor_role=actor.role,
+        actor_origin=actor.origin,
+        target=target,
+        outcome="denied",
+        message=reason,
+    )
+
+
+def list_registered_site_ids(hass: HomeAssistant) -> list[str]:
+    """Return all registered Site IDs (`DEFAULT_SITE_ID` plus any bridged `SiteBackend`s)."""
+    site_ids: list[str] = [DEFAULT_SITE_ID]
+    domain_data = peek_domain_data(hass)
+    if domain_data is not None:
+        for sid in sorted(domain_data.site_backends):
+            norm = normalize_site_id(sid)
+            if norm not in site_ids:
+                site_ids.append(norm)
+    return site_ids
 
 
 def build_actor_session(
@@ -131,21 +129,21 @@ def build_actor_session(
     active_site_id: str | None = None,
 ) -> dict[str, Any]:
     """Build the Studio `session` metadata payload (`role`, `permissions`, `sites`)."""
-    site_ids: list[str] = []
-    if actor_allows_site(actor, DEFAULT_SITE_ID):
-        site_ids.append(DEFAULT_SITE_ID)
-    for coord in iter_coordinators(hass):
-        sid = _target_site_for_coordinator(coord)
-        if sid not in site_ids and actor_allows_site(actor, sid):
-            site_ids.append(sid)
+    site_ids: list[str] = [
+        sid
+        for sid in list_registered_site_ids(hass)
+        if actor_allows_site(actor, sid)
+    ]
     actor_site = normalize_actor_site_scope(actor)
     if actor_site != "*" and actor_site not in site_ids:
         site_ids.append(actor_site)
     if not site_ids:
         site_ids.append(DEFAULT_SITE_ID)
 
-    eff_active = active_site_id or (
-        DEFAULT_SITE_ID if actor_site == "*" else actor_site
+    eff_active = (
+        normalize_site_id(active_site_id)
+        if active_site_id and str(active_site_id).strip() != "*"
+        else (DEFAULT_SITE_ID if actor_site == "*" else actor_site)
     )
     if eff_active not in site_ids:
         eff_active = site_ids[0]
@@ -166,139 +164,45 @@ def build_actor_session(
     }
 
 
-def _target_site_for_coordinator(coordinator: LatterCoordinator | None) -> str:
-    """Return the normalized site ID of `coordinator`, or `DEFAULT_SITE_ID`."""
-    if coordinator is None:
-        return DEFAULT_SITE_ID
-    return normalize_site_id(
-        str(coordinator.get_opt(CONF_SITE_ID, DEFAULT_SITE_ID) or DEFAULT_SITE_ID)
-    )
-
-
-def _coordinators_for_actor(
-    hass: HomeAssistant,
-    actor: ActorContext,
-    *,
-    site_filter: str | None = None,
-) -> list[LatterCoordinator]:
-    """Return all coordinators visible within `actor.site_scope` (and optional `site_filter`)."""
-    return [
-        c
-        for c in iter_coordinators(hass)
-        if actor_allows_site(actor, _target_site_for_coordinator(c))
-        and (
-            site_filter is None
-            or _target_site_for_coordinator(c) == site_filter
-        )
-    ]
-
-
-def _extract_bundle_referenced_sites(raw_bundle: Any) -> list[str]:
-    """Extract normalized `site_id` targets embedded in backup bundle device configs."""
-    if not isinstance(raw_bundle, Mapping):
-        return []
-    sites: list[str] = []
-    dev_snap = raw_bundle.get("device")
-    if isinstance(dev_snap, Mapping):
-        dev_cfg = dev_snap.get("device_config")
-        if (
-            isinstance(dev_cfg, Mapping)
-            and CONF_SITE_ID in dev_cfg
-            and dev_cfg[CONF_SITE_ID] is not None
-        ):
-            sites.append(normalize_backup_site_id(dev_cfg[CONF_SITE_ID]))
-    devs_map = raw_bundle.get("devices")
-    if isinstance(devs_map, Mapping):
-        for snap in devs_map.values():
-            if not isinstance(snap, Mapping):
-                continue
-            dev_cfg = snap.get("device_config")
-            if (
-                isinstance(dev_cfg, Mapping)
-                and CONF_SITE_ID in dev_cfg
-                and dev_cfg[CONF_SITE_ID] is not None
-            ):
-                sites.append(normalize_backup_site_id(dev_cfg[CONF_SITE_ID]))
-    return sites
-
-
-def _extract_payload_referenced_sites(
-    hass: HomeAssistant,
-    payload: Mapping[str, Any] | None,
-    *,
-    command_name: str = "",
-) -> list[str]:
-    """Collect normalized site IDs of all Devices explicitly referenced in `payload`."""
-    if not isinstance(payload, Mapping):
-        return []
-    sub_ids: list[str] = []
-    for key in ("subentry_id", "source_subentry_id", "survey_subentry_id"):
-        val = str(payload.get(key) or "").strip()
-        if val:
-            sub_ids.append(val)
-    for map_key in ("per_device_patches", "expected_device_revs"):
-        raw_map = payload.get(map_key)
-        if isinstance(raw_map, Mapping):
-            for raw_sub in raw_map:
-                sub_str = str(raw_sub or "").strip()
-                if sub_str:
-                    sub_ids.append(sub_str)
-    sites = [
-        _target_site_for_coordinator(coord)
-        for sid in sub_ids
-        if (coord := resolve_target_coordinator(hass, sid)) is not None
-    ]
-    all_coords: list[LatterCoordinator] | None = None
-    if not command_name or command_name == "apply_batch_device_setting":
-        raw_tgt = str(payload.get("target") or "").strip()
-        if (
-            raw_tgt
-            and raw_tgt.lower() not in _BATCH_RESERVED_TARGETS
-            and not raw_tgt.lower().startswith("group:")
-        ):
-            all_coords = list(iter_coordinators(hass))
-            matched_tgt = match_coordinator_target(hass, all_coords, raw_tgt)
-            if matched_tgt is not None:
-                sites.append(_target_site_for_coordinator(matched_tgt))
-    if not command_name or command_name == "send_announcement":
-        raw_tgt_dev = str(payload.get("target_device") or "").strip()
-        if (
-            raw_tgt_dev
-            and raw_tgt_dev.lower() not in _GLOBAL_ANNOUNCE_TARGETS
-            and not raw_tgt_dev.lower().startswith("person.")
-        ):
-            if all_coords is None:
-                all_coords = list(iter_coordinators(hass))
-            matched = match_coordinator_target(hass, all_coords, raw_tgt_dev)
-            if matched is not None:
-                sites.append(_target_site_for_coordinator(matched))
-    sites.extend(_extract_bundle_referenced_sites(payload.get("bundle")))
-    return list(dict.fromkeys(sites))
-
-
-def _record_security_denial(
-    hass: HomeAssistant,
-    actor: ActorContext,
-    action: str,
-    target: str,
-    reason: str,
-) -> None:
-    """Persist a security denial entry in `SecurityAuditStore`."""
-    get_audit_store(hass, _audit_site_for_actor(actor)).record(
-        action=action,
-        category="security",
-        level="WARNING",
-        actor_user_id=actor.user_id,
-        actor_role=actor.role,
-        actor_origin=actor.origin,
-        target=target,
-        outcome="denied",
-        message=reason,
-    )
+def _redact_privacy_shielded_snapshot(payload: dict[str, Any]) -> None:
+    """Redact camera secrets, private calendars/events, and intercom WS URLs under Privacy Shield."""
+    sys_cfg = payload.get("system_config")
+    if isinstance(sys_cfg, Mapping):
+        payload["system_config"] = {
+            **sys_cfg,
+            "camera_configs": {},
+            "calendar_entities": [],
+        }
+    cat = payload.get("catalog")
+    if isinstance(cat, Mapping):
+        payload["catalog"] = {
+            **cat,
+            "calendars": [],
+        }
+    dev_cfg = payload.get("config")
+    if isinstance(dev_cfg, Mapping) and "calendar_entities" in dev_cfg:
+        payload["config"] = {**dev_cfg, "calendar_entities": []}
+    live = payload.get("live")
+    if isinstance(live, Mapping):
+        redacted_live = dict(live)
+        for url_key in _PRIVACY_SHIELDED_LIVE_URL_KEYS:
+            if url_key in redacted_live:
+                redacted_live[url_key] = ""
+        for list_key in ("calendar_events", "calendar_records"):
+            if list_key in redacted_live:
+                redacted_live[list_key] = []
+        icall = redacted_live.get("intercom_call")
+        if isinstance(icall, Mapping):
+            redacted_call = dict(icall)
+            for k in ("ws_url", "tx_url", "camera_url"):
+                if k in redacted_call:
+                    redacted_call[k] = ""
+            redacted_live["intercom_call"] = redacted_call
+        payload["live"] = redacted_live
 
 
 class CommandBus:
-    """Declarative transport-agnostic dispatcher for all System, Device, and Lifecycle commands."""
+    """Declarative transport-agnostic dispatcher for all System and Device commands."""
 
     def __init__(
         self,
@@ -401,7 +305,6 @@ class CommandBus:
         extra: dict[str, Any],
         eff_actor: ActorContext,
     ) -> None:
-        _ = expected_rev
         handler_coord = target if policy.scope == "device" else None
         if not policy.requires_rev:
             await handler(
@@ -474,6 +377,7 @@ class CommandBus:
         *,
         actor: ActorContext | None = None,
         scope: Scope | None = None,
+        site_id: str | None = None,
         subentry_id: str | None = None,
         coordinator: LatterCoordinator | None = None,
     ) -> dict[str, Any]:
@@ -485,40 +389,30 @@ class CommandBus:
         target = coordinator if policy.scope == "device" else None
         if policy.scope == "device" and target is None:
             target = resolve_target_coordinator(self._hass, subentry_id)
-
-        target_sites: list[str] = []
-        if target is not None:
-            target_sites.append(_target_site_for_coordinator(target))
-        for ref_site in _extract_payload_referenced_sites(
-            self._hass, payload, command_name=policy.name
-        ):
-            if ref_site not in target_sites:
-                target_sites.append(ref_site)
-        if (
-            policy.scope == "system"
-            and policy.name not in _SITE_SCOPED_FANOUT_COMMANDS
-            and DEFAULT_SITE_ID not in target_sites
-        ):
-            target_sites.append(DEFAULT_SITE_ID)
-        elif not target_sites:
-            target_sites.append(
-                _audit_site_for_actor(eff_actor)
-                if policy.name in _SITE_SCOPED_FANOUT_COMMANDS
-                else DEFAULT_SITE_ID
-            )
+        target_site_id = _resolve_target_site_id(site_id, target=target)
 
         audit_target = (
             target.device_slug
             if target is not None
-            else str(subentry_id or (payload.get("subentry_id") if isinstance(payload, Mapping) else "") or "system")
+            else str(
+                subentry_id
+                or (payload.get("subentry_id") if isinstance(payload, Mapping) else "")
+                or "system"
+            )
         )
         try:
-            for site_candidate in target_sites:
-                self._authorizer.authorize_command(
-                    eff_actor, policy, payload, target_site_id=site_candidate
-                )
+            self._authorizer.authorize_command(
+                eff_actor, policy, payload, target_site_id=target_site_id
+            )
         except TargetNotAllowed as err:
-            _record_security_denial(self._hass, eff_actor, cmd, audit_target, str(err))
+            _record_security_denial(
+                self._hass,
+                eff_actor,
+                cmd,
+                audit_target,
+                str(err),
+                site_id=target_site_id,
+            )
             raise StudioCommandError("not_allowed", str(err)) from err
 
         if policy.scope == "device" and target is None:
@@ -548,7 +442,14 @@ class CommandBus:
                 await post_fn()
         except TargetNotAllowed as err:
             extra.pop("_post_commit", None)
-            _record_security_denial(self._hass, eff_actor, cmd, audit_target, str(err))
+            _record_security_denial(
+                self._hass,
+                eff_actor,
+                cmd,
+                audit_target,
+                str(err),
+                site_id=target_site_id,
+            )
             raise StudioCommandError("not_allowed", str(err)) from err
         except SettingsScopeError as err:
             extra.pop("_post_commit", None)
@@ -558,7 +459,7 @@ class CommandBus:
             extra.pop("_rev_mutated", None)
 
         if policy.audit:
-            get_audit_store(self._hass, _audit_site_for_actor(eff_actor)).record(
+            get_audit_store(self._hass, target_site_id).record(
                 action=cmd,
                 category=policy.domain,
                 level="INFO",
@@ -583,7 +484,7 @@ class CommandBus:
 
 
 class QueryBus:
-    """Authorized typed read dispatcher for Studio state, slices, catalogs, logs, and backups."""
+    """Authorized read dispatcher executing the single canonical `resource_snapshot` query."""
 
     def __init__(self, hass: HomeAssistant, authorizer: Authorizer) -> None:
         """Initialize the query bus with its `hass` reference and policy authorizer."""
@@ -591,175 +492,68 @@ class QueryBus:
         self._authorizer = authorizer
 
     def _resolve_target(
-        self, params: Mapping[str, Any]
+        self, params: Mapping[str, Any], spec: ResourceSubscriptionSpec
     ) -> LatterCoordinator | None:
         raw_coord = params.get("coordinator")
         if isinstance(raw_coord, LatterCoordinator):
             return raw_coord
         if raw_coord is not None and hasattr(raw_coord, "subentry_id"):
             return raw_coord  # type: ignore[no-any-return]
-        spec = params.get("resource_spec")
-        if isinstance(spec, ResourceSubscriptionSpec) and spec.device_subentry_id:
+        if spec.device_subentry_id:
             return resolve_target_coordinator(self._hass, spec.device_subentry_id)
         return resolve_target_coordinator(self._hass, params.get("subentry_id"))
 
-    def _query_devices(
-        self,
-        target: LatterCoordinator | None,
-        scoped_coords: list[LatterCoordinator],
-    ) -> dict[str, Any]:
-        sys_sec = build_system_section(
-            self._hass,
-            target.subentry_id if target is not None else "",
-            all_coords=scoped_coords,
-            skip_sections={
-                "locale_strings",
-                "system_controls",
-                "ble_area_signatures",
-                "discovered_ble_devices",
-                "photo_collections",
-                "device_groups",
-                "system_config",
-            },
-            survey_subentry_id="",
-        )
-        return {
-            "system_devices": sys_sec["system_devices"],
-            "discovered_latter_devices": build_discovered_latter_devices(self._hass),
-            "ignored_latter_devices": build_discovered_latter_devices(
-                self._hass, only_ignored=True
-            ),
-        }
-
-    def _query_device_detail(
-        self,
-        params: Mapping[str, Any],
-        target: LatterCoordinator | None,
-        scoped_coords: list[LatterCoordinator],
-        audit_site_id: str | None,
-    ) -> dict[str, Any]:
-        if target is None:
-            raise StudioCommandError(
-                "not_found",
-                f"No Latter Device with subentry_id '{params.get('subentry_id')}'",
-            )
-        skip_sections = {
-            "locale_strings",
-            "discovered_latter_devices",
-            "ignored_latter_devices",
-            "system_controls",
-            "ble_area_signatures",
-            "discovered_ble_devices",
-            "photo_collections",
-            "device_groups",
-            "system_config",
-        }
-        sys_override: dict[str, Any] | None = None
-        if audit_site_id is not None:
-            sys_override = build_system_section(
-                self._hass,
-                target.subentry_id,
-                all_coords=scoped_coords,
-                include_logs=False,
-                skip_sections=skip_sections,
-                survey_subentry_id="",
-                audit_site_id=audit_site_id,
-            )
-        return build_studio_state_payload(
-            self._hass,
-            target,
-            include_catalog=False,
-            include_logs=False,
-            skip_sections=skip_sections,
-            system_section_override=sys_override,
-            survey_subentry_id="",
-        )
-
-    def _query_backup_export(
-        self,
-        params: Mapping[str, Any],
-        target: LatterCoordinator | None,
-        scoped_coords: list[LatterCoordinator],
-    ) -> dict[str, Any]:
-        req_scope = str(params.get("scope") or ("device" if target is not None else "system"))
-        if req_scope == "device" and target is None:
-            raise StudioCommandError(
-                "not_found",
-                f"No Latter Device with subentry_id '{params.get('subentry_id')}'",
-            )
-        bundle = build_backup_bundle(
-            hass=self._hass,
-            scope="device" if req_scope == "device" else "system",
-            coordinators=scoped_coords,
-            target_coordinator=target if req_scope == "device" else None,
-        )
-        return {"bundle": bundle}
-
-    def _query_studio_state(
-        self,
-        params: Mapping[str, Any],
-        target: LatterCoordinator | None,
-        scoped_coords: list[LatterCoordinator],
-        audit_site_id: str | None,
-        actor: ActorContext,
-    ) -> dict[str, Any]:
-        sys_override = params.get("system_section_override")
-        if sys_override is None and audit_site_id is not None:
-            sys_override = build_system_section(
-                self._hass,
-                target.subentry_id if target is not None else "",
-                all_coords=scoped_coords,
-                include_logs=bool(params.get("include_logs", False)),
-                skip_sections=params.get("skip_sections", ()),
-                online_by_sub=params.get("online_by_sub"),
-                lookups_by_sub=params.get("lookups_by_sub"),
-                survey_subentry_id=params.get("survey_subentry_id", ""),
-                audit_site_id=audit_site_id,
-            )
-        payload = build_studio_state_payload(
-            self._hass,
-            target,
-            include_catalog=bool(params.get("include_catalog", True)),
-            include_logs=bool(params.get("include_logs", False)),
-            skip_sections=params.get("skip_sections", ()),
-            online_by_sub=params.get("online_by_sub"),
-            lookups_by_sub=params.get("lookups_by_sub"),
-            system_section_override=sys_override,
-            presence_grid_override=params.get("presence_grid_override"),
-            catalog_override=params.get("catalog_override"),
-            survey_subentry_id=params.get("survey_subentry_id", ""),
-        )
-        payload["session"] = build_actor_session(
-            self._hass, actor, self._authorizer, active_site_id=audit_site_id
-        )
-        return payload
-
-    def _query_resource_snapshot(
-        self,
-        params: Mapping[str, Any],
-        target: LatterCoordinator | None,
-        scoped_coords: list[LatterCoordinator],
-        audit_site_id: str | None,
-        actor: ActorContext,
-    ) -> dict[str, Any]:
+    def _parse_spec(
+        self, params: Mapping[str, Any]
+    ) -> ResourceSubscriptionSpec:
         raw_spec = params.get("resource_spec")
         if isinstance(raw_spec, ResourceSubscriptionSpec):
             spec = raw_spec
         else:
+            raw_res = params.get("resources")
+            tokens: list[str] | None = None
+            if isinstance(raw_res, Collection) and not isinstance(
+                raw_res, (str, bytes)
+            ):
+                tokens = [str(r) for r in raw_res]
             try:
                 spec = parse_subscription_resources(
-                    params.get("resources"),
+                    tokens,
                     fallback_subentry_id=params.get("subentry_id"),
                     fallback_site_id=params.get("site_id"),
                 )
             except ValueError as err:
                 raise StudioCommandError("invalid_format", str(err)) from err
+        if bool(params.get("include_logs", False)) and not spec.include_logs:
+            return ResourceSubscriptionSpec(
+                include_system=spec.include_system,
+                site_id=spec.site_id,
+                device_subentry_id=spec.device_subentry_id,
+                include_presence=spec.include_presence,
+                include_photos=spec.include_photos,
+                include_discovered=spec.include_discovered,
+                include_groups=spec.include_groups,
+                include_logs=True,
+                resources=(*spec.resources, "logs")
+                if "logs" not in spec.resources
+                else spec.resources,
+            )
+        return spec
 
-        eff_target = (
-            target
-            if spec.device_subentry_id is not None
-            else None
-        )
+    def _build_resource_snapshot(
+        self,
+        params: Mapping[str, Any],
+        spec: ResourceSubscriptionSpec,
+        target: LatterCoordinator | None,
+        target_site_id: str,
+        actor: ActorContext,
+    ) -> dict[str, Any]:
+        eff_target = target if spec.device_subentry_id is not None else None
+        if spec.device_subentry_id is not None and eff_target is None:
+            raise StudioCommandError(
+                "not_found",
+                f"No Latter Device with subentry_id '{spec.device_subentry_id}'",
+            )
         skip_sections: set[str] = set()
         if not bool(params.get("include_locale", True)):
             skip_sections.add("locale_strings")
@@ -771,8 +565,8 @@ class QueryBus:
                     "discovered_ble_devices",
                 }
             )
-        if not spec.include_groups:
-            skip_sections.add("system_controls")
+        if not spec.include_groups and not spec.include_system and eff_target is None:
+            skip_sections.add("device_groups")
         if not spec.include_presence:
             skip_sections.add("ble_area_signatures")
             if eff_target is None and not spec.include_system:
@@ -789,19 +583,25 @@ class QueryBus:
             if spec.include_presence
             else ""
         )
-        if params.get("survey_subentry_id") is None and spec.include_presence:
-            survey_sub_id_arg: str | None = None
-        else:
-            survey_sub_id_arg = survey_sub_id
+        survey_sub_id_arg: str | None = (
+            None
+            if params.get("survey_subentry_id") is None and spec.include_presence
+            else survey_sub_id
+        )
 
+        all_coords = [
+            c
+            for c in iter_coordinators(self._hass)
+            if c.site_id == target_site_id
+        ]
         sys_section = build_system_section(
             self._hass,
             eff_target.subentry_id if eff_target is not None else "",
-            all_coords=scoped_coords,
+            all_coords=all_coords,
             include_logs=spec.include_logs,
             skip_sections=skip_sections,
             survey_subentry_id=survey_sub_id_arg,
-            audit_site_id=audit_site_id,
+            audit_site_id=target_site_id,
         )
         payload = build_studio_state_payload(
             self._hass,
@@ -812,113 +612,15 @@ class QueryBus:
             system_section_override=sys_section,
             survey_subentry_id=survey_sub_id_arg,
         )
+        if not spec.include_logs and not spec.include_system:
+            payload.pop("internal_logs", None)
         payload["subscribed_resources"] = list(spec.resources)
         payload["session"] = build_actor_session(
-            self._hass, actor, self._authorizer, active_site_id=audit_site_id
+            self._hass, actor, self._authorizer, active_site_id=target_site_id
         )
+        if not actor.can_access_privacy_shielded:
+            _redact_privacy_shielded_snapshot(payload)
         return payload
-
-    def _dispatch_read(
-        self,
-        query_name: str,
-        params: Mapping[str, Any],
-        target: LatterCoordinator | None,
-        actor: ActorContext,
-    ) -> dict[str, Any]:
-        audit_site_id = _effective_query_site_filter(actor, params)
-        scoped_coords = _coordinators_for_actor(
-            self._hass, actor, site_filter=audit_site_id
-        )
-        handlers: dict[str, Callable[[], dict[str, Any]]] = {
-            "studio_state": lambda: self._query_studio_state(
-                params, target, scoped_coords, audit_site_id, actor
-            ),
-            "resource_snapshot": lambda: self._query_resource_snapshot(
-                params, target, scoped_coords, audit_site_id, actor
-            ),
-            "studio_partial_state": lambda: build_partial_studio_state_payload(
-                self._hass,
-                target,
-                params.get("sections", ()),
-                all_coords=scoped_coords,
-                include_logs=bool(params.get("include_logs", False)),
-                include_catalog=bool(params.get("include_catalog", False)),
-                audit_site_id=audit_site_id,
-            ),
-            "system": lambda: build_system_section(
-                self._hass,
-                target.subentry_id if target is not None else "",
-                all_coords=scoped_coords,
-                include_logs=bool(params.get("include_logs", False)),
-                skip_sections=params.get("skip_sections", ()),
-                survey_subentry_id=params.get("survey_subentry_id", ""),
-                audit_site_id=audit_site_id,
-            ),
-            "devices": lambda: self._query_devices(target, scoped_coords),
-            "device_detail": lambda: self._query_device_detail(
-                params, target, scoped_coords, audit_site_id
-            ),
-            "groups": lambda: {
-                "device_groups": get_device_groups_readonly(self._hass),
-                "system_controls": build_system_shared_controls(
-                    self._hass, scoped_coords
-                ),
-            },
-            "presence": lambda: {
-                "area_presence_grid": get_all_areas_presence_summary(self._hass),
-                "ble_area_signatures": get_area_signatures_summary(self._hass),
-                "discovered_ble_devices": build_discovered_ble_devices(
-                    self._hass, scoped_coords
-                ),
-            },
-            "photos": lambda: {
-                "photo_collections": list_photo_collections(self._hass),
-                "photo_library_counts": photo_library_counts(hass=self._hass),
-                "wallpaper_token": wallpaper_snapshot_token(self._hass),
-            },
-            "catalog": lambda: {"catalog": build_entity_catalog(self._hass, target)},
-            "issues": lambda: {
-                "issues": build_issues(self._hass, scoped_coords)
-            },
-            "logs": lambda: {
-                "internal_logs": get_combined_system_and_studio_logs(
-                    self._hass,
-                    site_id=audit_site_id,
-                )
-            },
-            "backup_export": lambda: self._query_backup_export(
-                params, target, scoped_coords
-            ),
-        }
-        fn = handlers.get(query_name)
-        if fn is None:
-            raise StudioCommandError("unknown_query", f"Unsupported Studio query: {query_name}")
-        return fn()
-
-    def _resolve_query_target_sites(
-        self, eff_params: Mapping[str, Any], target: LatterCoordinator | None
-    ) -> list[str]:
-        target_sites: list[str] = []
-        if target is not None:
-            target_sites.append(_target_site_for_coordinator(target))
-        survey_sub_id = str(eff_params.get("survey_subentry_id") or "").strip()
-        if survey_sub_id:
-            survey_coord = resolve_target_coordinator(self._hass, survey_sub_id)
-            if survey_coord is not None:
-                survey_site = _target_site_for_coordinator(survey_coord)
-                if survey_site not in target_sites:
-                    target_sites.append(survey_site)
-        spec = eff_params.get("resource_spec")
-        if (
-            isinstance(spec, ResourceSubscriptionSpec)
-            and spec.site_id
-            and spec.site_id not in target_sites
-        ):
-            target_sites.append(spec.site_id)
-        raw_site = str(eff_params.get("site_id") or "").strip()
-        if raw_site and raw_site not in target_sites:
-            target_sites.append(raw_site)
-        return target_sites
 
     def query(
         self,
@@ -927,38 +629,25 @@ class QueryBus:
         *,
         actor: ActorContext | None = None,
     ) -> dict[str, Any]:
-        """Authorize and execute a typed Studio read query."""
+        """Authorize and execute the canonical `resource_snapshot` Studio query."""
         qname = str(query_name or "").strip()
         eff_params: Mapping[str, Any] = params if params is not None else {}
         eff_actor = actor if actor is not None else DEFAULT_STUDIO_ACTOR
-        if qname == "resource_snapshot" and not isinstance(
-            eff_params.get("resource_spec"), ResourceSubscriptionSpec
-        ):
-            try:
-                parsed_spec = parse_subscription_resources(
-                    eff_params.get("resources"),
-                    fallback_subentry_id=eff_params.get("subentry_id"),
-                    fallback_site_id=eff_params.get("site_id"),
-                )
-            except ValueError as err:
-                raise StudioCommandError("invalid_format", str(err)) from err
-            eff_params = {**eff_params, "resource_spec": parsed_spec}
-        target = self._resolve_target(eff_params)
-        target_sites = self._resolve_query_target_sites(eff_params, target)
+        if qname != "resource_snapshot":
+            raise StudioCommandError(
+                "unknown_query", f"Unsupported Studio query: {qname}"
+            )
+        spec = self._parse_spec(eff_params)
+        target = self._resolve_target(eff_params, spec)
+        explicit_site = str(eff_params.get("site_id") or spec.site_id or "").strip()
+        target_site_id = _resolve_target_site_id(explicit_site or None, target=target)
         try:
-            if target_sites:
-                for site_candidate in target_sites:
-                    self._authorizer.authorize_query(
-                        eff_actor, qname, target_site_id=site_candidate
-                    )
-            else:
-                self._authorizer.authorize_query(
-                    eff_actor, qname, target_site_id=None
-                )
-            if _query_requests_logs(qname, eff_params):
-                self._authorizer.authorize_query(
-                    eff_actor, "logs", target_site_id=None
-                )
+            self._authorizer.authorize_query(
+                eff_actor,
+                qname,
+                target_site_id=target_site_id,
+                include_logs=spec.include_logs,
+            )
         except UnknownStudioCommand:
             raise StudioCommandError(
                 "unknown_query", f"Unsupported Studio query: {qname}"
@@ -970,9 +659,89 @@ class QueryBus:
                 f"query:{qname}",
                 target.device_slug if target is not None else "system",
                 str(err),
+                site_id=target_site_id,
             )
             raise StudioCommandError("not_allowed", str(err)) from err
-        return self._dispatch_read(qname, eff_params, target, eff_actor)
+        return self._build_resource_snapshot(
+            eff_params, spec, target, target_site_id, eff_actor
+        )
+
+
+class SiteBackend(Protocol):
+    """Multi-Site routing boundary above `CommandBus` and `QueryBus` (`LocalSiteBackend` or bridge)."""
+
+    site_id: str
+
+    async def async_execute_command(
+        self,
+        command: str,
+        payload: Mapping[str, Any] | None = None,
+        *,
+        actor: ActorContext | None = None,
+        scope: Scope | None = None,
+        subentry_id: str | None = None,
+        coordinator: LatterCoordinator | None = None,
+    ) -> dict[str, Any]:
+        """Execute a Studio/MCP command on this Site."""
+
+    def query_snapshot(
+        self,
+        params: Mapping[str, Any] | None = None,
+        *,
+        actor: ActorContext | None = None,
+    ) -> dict[str, Any]:
+        """Execute `resource_snapshot` on this Site."""
+
+
+class LocalSiteBackend:
+    """Default `SiteBackend` executing commands and queries on the local Home Assistant hub."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        command_bus: CommandBus,
+        query_bus: QueryBus,
+        *,
+        site_id: str = DEFAULT_SITE_ID,
+    ) -> None:
+        """Bind a local site backend to `command_bus` and `query_bus`."""
+        self._hass = hass
+        self._command_bus = command_bus
+        self._query_bus = query_bus
+        self.site_id: str = normalize_site_id(site_id)
+
+    async def async_execute_command(
+        self,
+        command: str,
+        payload: Mapping[str, Any] | None = None,
+        *,
+        actor: ActorContext | None = None,
+        scope: Scope | None = None,
+        subentry_id: str | None = None,
+        coordinator: LatterCoordinator | None = None,
+    ) -> dict[str, Any]:
+        """Execute `command` on the local `CommandBus` scoped to `self.site_id`."""
+        return await self._command_bus.async_execute(
+            command,
+            payload,
+            actor=actor,
+            scope=scope,
+            site_id=self.site_id,
+            subentry_id=subentry_id,
+            coordinator=coordinator,
+        )
+
+    def query_snapshot(
+        self,
+        params: Mapping[str, Any] | None = None,
+        *,
+        actor: ActorContext | None = None,
+    ) -> dict[str, Any]:
+        """Query `resource_snapshot` on the local `QueryBus` scoped to `self.site_id`."""
+        merged_params = {**(params or {}), "site_id": self.site_id}
+        return self._query_bus.query(
+            "resource_snapshot", merged_params, actor=actor
+        )
 
 
 def create_studio_buses(
@@ -1021,11 +790,66 @@ def get_query_bus(hass: HomeAssistant) -> QueryBus:
     return qry_bus
 
 
+def register_site_backend(hass: HomeAssistant, backend: SiteBackend) -> None:
+    """Register a local or bridged `SiteBackend` for `backend.site_id` on `LatterDomainData`."""
+    get_domain_data(hass).site_backends[normalize_site_id(backend.site_id)] = backend
+
+
+def get_site_backend(
+    hass: HomeAssistant,
+    site_id: str | None = None,
+    *,
+    actor: ActorContext | None = None,
+    action_label: str = "site_route",
+) -> SiteBackend:
+    """Resolve and authorize the `SiteBackend` handling `site_id` (`LocalSiteBackend` for `'primary'`)."""
+    eff_actor = actor if actor is not None else DEFAULT_STUDIO_ACTOR
+    clean_site = str(site_id or "").strip().lower()
+    if clean_site and clean_site != "*":
+        eff_site_id = normalize_site_id(clean_site)
+    else:
+        actor_site = normalize_actor_site_scope(eff_actor)
+        eff_site_id = DEFAULT_SITE_ID if actor_site == "*" else actor_site
+    if not actor_allows_site(eff_actor, eff_site_id):
+        actor_site = normalize_actor_site_scope(eff_actor)
+        reason = f"Actor site scope '{actor_site}' cannot target site '{eff_site_id}'"
+        _record_security_denial(
+            hass,
+            eff_actor,
+            action_label,
+            eff_site_id,
+            reason,
+            site_id=eff_site_id,
+        )
+        raise StudioCommandError("not_allowed", reason)
+    domain_data = get_domain_data(hass)
+    registered = domain_data.site_backends.get(eff_site_id)
+    if registered is not None:
+        return registered  # type: ignore[no-any-return]
+    if eff_site_id == DEFAULT_SITE_ID:
+        local = LocalSiteBackend(
+            hass,
+            get_command_bus(hass),
+            get_query_bus(hass),
+            site_id=DEFAULT_SITE_ID,
+        )
+        domain_data.site_backends[DEFAULT_SITE_ID] = local
+        return local
+    raise StudioCommandError(
+        "not_found", f"No SiteBackend registered for site '{eff_site_id}'"
+    )
+
+
 __all__ = [
     "CommandBus",
+    "LocalSiteBackend",
     "QueryBus",
+    "SiteBackend",
     "build_actor_session",
     "create_studio_buses",
     "get_command_bus",
     "get_query_bus",
+    "get_site_backend",
+    "list_registered_site_ids",
+    "register_site_backend",
 ]

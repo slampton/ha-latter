@@ -6,17 +6,15 @@
  */
 
 import type { StudioWsClient } from "../api/ws-client.js";
+import { type StudioTranslationKey, t } from "../i18n/index.js";
+import type { ReactiveControllerHost } from "../lib/lit.js";
+import type { MdiIconStyleFilter } from "../mdi-catalog.js";
 import {
   type DevicePrefSpecItem,
   PROTOCOL_CAP_BITS,
   PROTOCOL_LIMITS,
   STUDIO_LIMITS,
-  VIRTUAL_COLLECTION_ALL,
-} from "../constants.js";
-import { type StudioTranslationKey, t } from "../i18n/index.js";
-import { createContext } from "../lib/context.js";
-import type { ReactiveControllerHost } from "../lib/lit.js";
-import type { MdiIconStyleFilter } from "../mdi-catalog.js";
+} from "../protocol-schema.js";
 import type {
   BleSurveyDeltaEvent,
   BleSurveyRow,
@@ -26,6 +24,7 @@ import type {
   DevicePrefItem,
   DeviceViewId,
   DiscoveredBleCandidate,
+  HassRoute,
   HomeAssistant,
   LiveDeviceTelemetry,
   MediaBrowseFolder,
@@ -36,6 +35,7 @@ import type {
   PhotoLibraryPageResult,
   PhotoPoolTarget,
   ScopeContext,
+  SharedControlItem,
   ShortcutAccent,
   ShortcutBadgeStyle,
   ShortcutItem,
@@ -47,17 +47,37 @@ import type {
   SystemConfig,
   SystemViewId,
 } from "../types.js";
-import { DEFAULT_PHOTO_CROP } from "../utils/crop-math.js";
+
+export const BLE_SURVEY_DEVICE_STORAGE_KEY = "latter.studio.ble_survey_subentry_id";
+
+export function readPersistedBleSurveyDeviceId(): string {
+  try {
+    const storage = globalThis.localStorage;
+    return storage && typeof storage.getItem === "function"
+      ? String(storage.getItem(BLE_SURVEY_DEVICE_STORAGE_KEY) || "").trim()
+      : "";
+  } catch {
+    return "";
+  }
+}
+
+export function writePersistedBleSurveyDeviceId(subentryId: string): void {
+  try {
+    const storage = globalThis.localStorage;
+    if (!storage) return;
+    const clean = String(subentryId || "").trim();
+    if (clean && typeof storage.setItem === "function") storage.setItem(BLE_SURVEY_DEVICE_STORAGE_KEY, clean);
+    else if (!clean && typeof storage.removeItem === "function") storage.removeItem(BLE_SURVEY_DEVICE_STORAGE_KEY);
+  } catch {
+    // Ignore storage restriction errors.
+  }
+}
 
 export interface PrefProtocolSupportResult {
   supported: boolean;
   hint?: string;
 }
 
-/**
- * Gate a Device preference row against the active Device's negotiated `proto_rev` & `proto_caps`.
- * When `live.proto_rev` is unknown (offline / pre-hello), never falsely disables controls.
- */
 export function checkPrefProtocolSupport(
   spec: { min_protocol_rev?: number | undefined; required_cap?: string | undefined } | undefined,
   live: LiveDeviceTelemetry | undefined,
@@ -65,70 +85,35 @@ export function checkPrefProtocolSupport(
 ): PrefProtocolSupportResult {
   if (!spec || !live) return { supported: true };
   const devRev = live.proto_rev;
-  if (typeof devRev !== "number" || !Number.isFinite(devRev) || devRev <= 0) {
-    return { supported: true };
-  }
+  if (typeof devRev !== "number" || !Number.isFinite(devRev) || devRev <= 0) return { supported: true };
   if (typeof spec.min_protocol_rev === "number" && devRev < spec.min_protocol_rev) {
-    return {
-      supported: false,
-      hint: t("protocol.requires_rev", { rev: spec.min_protocol_rev }, overlay),
-    };
+    return { supported: false, hint: t("protocol.requires_rev", { rev: spec.min_protocol_rev }, overlay) };
   }
   const reqCap = spec.required_cap;
-  if (
-    reqCap &&
-    Object.hasOwn(PROTOCOL_CAP_BITS, reqCap) &&
-    typeof live.proto_caps === "number" &&
-    Number.isFinite(live.proto_caps)
-  ) {
-    const bitPos = PROTOCOL_CAP_BITS[reqCap as keyof typeof PROTOCOL_CAP_BITS];
-    const mask = 1n << BigInt(bitPos);
-    const capsMask = BigInt(Math.trunc(live.proto_caps));
-    if ((capsMask & mask) === 0n) {
-      return {
-        supported: false,
-        hint: t("protocol.requires_capability", { capability: reqCap }, overlay),
-      };
+  if (reqCap && Object.hasOwn(PROTOCOL_CAP_BITS, reqCap) && typeof live.proto_caps === "number" && Number.isFinite(live.proto_caps)) {
+    const mask = 1n << BigInt(PROTOCOL_CAP_BITS[reqCap as keyof typeof PROTOCOL_CAP_BITS]);
+    if ((BigInt(Math.trunc(live.proto_caps)) & mask) === 0n) {
+      return { supported: false, hint: t("protocol.requires_capability", { capability: reqCap }, overlay) };
     }
   }
   return { supported: true };
 }
 
-/**
- * Single canonical trait-driven capability gate.
- * Never hides or rejects items when `caps` or an individual trait is `undefined` (unknown).
- */
-export function isCatalogItemSupported(
-  item: { capability?: string },
-  caps?: DeviceCapabilities,
-): boolean {
+export function isCatalogItemSupported(item: { capability?: string }, caps?: DeviceCapabilities): boolean {
   const cap = item.capability;
   if (!cap || cap === "always" || !caps) return true;
   switch (cap) {
-    case "round":
-      return caps.is_round !== false;
-    case "imu":
-      return caps.has_imu !== false;
-    case "no_imu":
-      return caps.has_imu !== true;
-    case "battery":
-      return caps.has_battery !== false;
-    case "beacon_battery":
-      return caps.has_ble_beacon !== false && caps.has_battery !== false;
-    case "hw_jpeg":
-      return caps.hw_jpeg === true;
-    default:
-      return true;
+    case "round": return caps.is_round !== false;
+    case "imu": return caps.has_imu !== false;
+    case "no_imu": return caps.has_imu !== true;
+    case "battery": return caps.has_battery !== false;
+    case "beacon_battery": return caps.has_ble_beacon !== false && caps.has_battery !== false;
+    case "hw_jpeg": return caps.hw_jpeg === true;
+    default: return true;
   }
 }
 
-export type TokenListKey =
-  | "area_categories"
-  | "home_categories"
-  | "tools_items"
-  | "games_items"
-  | "activity_sources";
-
+export type TokenListKey = "area_categories" | "home_categories" | "tools_items" | "games_items" | "activity_sources";
 export interface TokenListOps {
   getEnabled(): string[];
   toggle(token: string, forceEnabled?: boolean): void;
@@ -137,17 +122,9 @@ export interface TokenListOps {
 }
 
 export const STRING_LIST_KEYS = [
-  "calendar_entities",
-  "camera_entities",
-  "remotes_list",
-  "alarm_entities",
-  "thermostat_entities",
-  "lock_entities",
-  "garage_entities",
-  "vacuum_entities",
-  "broadcast_speakers",
-  "broadcast_phrases",
-  "doorbell_reply_phrases",
+  "calendar_entities", "camera_entities", "remotes_list", "alarm_entities",
+  "thermostat_entities", "lock_entities", "garage_entities", "vacuum_entities",
+  "broadcast_speakers", "broadcast_phrases", "doorbell_reply_phrases",
 ] as const;
 
 export type StringListKey = (typeof STRING_LIST_KEYS)[number];
@@ -167,19 +144,7 @@ export const STRING_LIST_MAX_ITEMS: Readonly<Record<StringListKey, number>> = {
 };
 
 export function isStringListKey(key: string): key is StringListKey {
-  return (
-    key === "calendar_entities" ||
-    key === "camera_entities" ||
-    key === "remotes_list" ||
-    key === "alarm_entities" ||
-    key === "thermostat_entities" ||
-    key === "lock_entities" ||
-    key === "garage_entities" ||
-    key === "vacuum_entities" ||
-    key === "broadcast_speakers" ||
-    key === "broadcast_phrases" ||
-    key === "doorbell_reply_phrases"
-  );
+  return (STRING_LIST_KEYS as readonly string[]).includes(key);
 }
 
 export function cleanPersistedStringList(items: readonly unknown[], maxItems: number): string[] {
@@ -202,9 +167,7 @@ export function mergePersistedWithBlankSlots(
 ): { uiList: string[]; clampedBlankCount: number } {
   const cleaned = cleanPersistedStringList(persisted, maxItems);
   const clampedBlankCount = Math.max(0, Math.min(blankCount, maxItems - cleaned.length));
-  if (clampedBlankCount === 0) {
-    return { uiList: cleaned, clampedBlankCount: 0 };
-  }
+  if (clampedBlankCount === 0) return { uiList: cleaned, clampedBlankCount: 0 };
   if (prevUiList && prevUiList.some((v) => !String(v || "").trim())) {
     const uiList: string[] = [];
     let cleanIdx = 0;
@@ -217,19 +180,13 @@ export function mergePersistedWithBlankSlots(
           blanksPlaced += 1;
         }
       } else if (cleanIdx < cleaned.length) {
-        const cleanItem = cleaned[cleanIdx];
-        if (cleanItem !== undefined) {
-          uiList.push(cleanItem);
-        }
-        cleanIdx += 1;
+        const cleanItem = cleaned[cleanIdx++];
+        if (cleanItem !== undefined) uiList.push(cleanItem);
       }
     }
     while (cleanIdx < cleaned.length && uiList.length < maxItems) {
-      const cleanItem = cleaned[cleanIdx];
-      if (cleanItem !== undefined) {
-        uiList.push(cleanItem);
-      }
-      cleanIdx += 1;
+      const cleanItem = cleaned[cleanIdx++];
+      if (cleanItem !== undefined) uiList.push(cleanItem);
     }
     while (blanksPlaced < clampedBlankCount && uiList.length < maxItems) {
       uiList.push("");
@@ -237,10 +194,7 @@ export function mergePersistedWithBlankSlots(
     }
     return { uiList, clampedBlankCount: blanksPlaced };
   }
-  return {
-    uiList: [...cleaned, ...Array<string>(clampedBlankCount).fill("")],
-    clampedBlankCount,
-  };
+  return { uiList: [...cleaned, ...Array<string>(clampedBlankCount).fill("")], clampedBlankCount };
 }
 
 export interface DevicePendingBucket {
@@ -264,219 +218,67 @@ export interface PendingEntityEntry {
   expires: number;
 }
 
-export interface PendingDomRevert {
-  controlIds: Record<string, string | boolean>;
-}
-
-export interface BatchPillState {
-  token: string;
-  label: string;
-  state: "on" | "off" | "mixed";
-  staged: boolean;
-}
-
-export interface StagedUploadPhoto {
-  id: string;
-  file: File;
-  name: string;
-  crop: PhotoCrop;
-  objectUrl: string;
-  width: number;
-  height: number;
-}
+export interface PendingDomRevert { controlIds: Record<string, string | boolean>; }
+export interface BatchPillState { token: string; label: string; state: "on" | "off" | "mixed"; staged: boolean; }
+export interface StagedUploadPhoto { id: string; file: File; name: string; crop: PhotoCrop; objectUrl: string; width: number; height: number; }
 
 export interface PhotoUploadModalState {
-  open: boolean;
-  files: StagedUploadPhoto[];
-  activeIndex: number;
-  collectionId: string;
-  newCollectionOpen: boolean;
-  newCollectionName: string;
-  creatingCollection: boolean;
-  previewAspect: CropPreviewAspect;
-  uploading: boolean;
-  currentIndex: number;
-  totalCount: number;
-  currentPercent: number;
-  draggingFiles: boolean;
+  open: boolean; files: StagedUploadPhoto[]; activeIndex: number; collectionId: string;
+  newCollectionOpen: boolean; newCollectionName: string; creatingCollection: boolean;
+  previewAspect: CropPreviewAspect; uploading: boolean; currentIndex: number; totalCount: number;
+  currentPercent: number; draggingFiles: boolean;
   onComplete: ((uploadedIds: string[]) => void) | null;
   onCancel?: (() => void) | null;
 }
 
 export interface PhotoEditModalState {
-  open: boolean;
-  photoId: string;
-  photo: PhotoItem | null;
-  name: string;
-  crop: PhotoCrop;
-  collections: string[];
-  previewAspect: CropPreviewAspect;
-  busy: boolean;
+  open: boolean; photoId: string; photo: PhotoItem | null; name: string;
+  crop: PhotoCrop; collections: string[]; previewAspect: CropPreviewAspect; busy: boolean;
 }
 
 export interface MediaImportModalState {
-  open: boolean;
-  loading: boolean;
-  importing: boolean;
-  error: string;
-  roots: MediaBrowseRoot[];
-  root: string;
-  subpath: string;
-  parentSubpath: string | null;
-  folders: MediaBrowseFolder[];
-  images: MediaBrowseImage[];
-  selectedPaths: string[];
-  collectionId: string;
-  useNewFolderCollection: boolean;
-  newCollectionName: string;
-  deduplicate: boolean;
-  page: number;
+  open: boolean; loading: boolean; importing: boolean; error: string;
+  roots: MediaBrowseRoot[]; root: string; subpath: string; parentSubpath: string | null;
+  folders: MediaBrowseFolder[]; images: MediaBrowseImage[]; selectedPaths: string[];
+  collectionId: string; useNewFolderCollection: boolean; newCollectionName: string; deduplicate: boolean; page: number;
 }
 
 export interface PhotoPickerModalState {
-  open: boolean;
-  target: PhotoPoolTarget;
-  mode: "photos" | "collection";
-  collectionId: string;
-  selectedIds: string[];
-  search: string;
-  filterCollection: string;
-  busy: boolean;
-  loading: boolean;
-  error: string;
-  page: number;
-  total: number;
-  totalPages: number;
-  items: PhotoItem[];
-  counts: Record<string, number>;
-  collectionPreviewItems: PhotoItem[];
-  collectionPreviewTotal: number;
-  groupId: string;
-  singleOnly: boolean;
-  batchKey: string;
+  open: boolean; target: PhotoPoolTarget; mode: "photos" | "collection"; collectionId: string;
+  selectedIds: string[]; search: string; filterCollection: string; busy: boolean; loading: boolean;
+  error: string; page: number; total: number; totalPages: number; items: PhotoItem[];
+  counts: Record<string, number>; collectionPreviewItems: PhotoItem[]; collectionPreviewTotal: number;
+  groupId: string; singleOnly: boolean; batchKey: string;
 }
 
 export interface ConfirmModalState {
-  open: boolean;
-  kind: string;
-  title: string;
-  consequence: string;
-  confirmLabel: string;
-  cancelLabel: string;
-  danger: boolean;
-  blastRadiusCount: number | null;
-  blastRadiusLabel: string;
-  busy: boolean;
+  open: boolean; kind: string; title: string; consequence: string; confirmLabel: string; cancelLabel: string;
+  danger: boolean; blastRadiusCount: number | null; blastRadiusLabel: string; busy: boolean;
   onConfirm: (() => Promise<void> | void) | null;
   onDownloadBackupFirst: (() => Promise<void> | void) | null;
 }
 
 export interface OpenConfirmOptions {
-  kind?: string;
-  title: string;
-  consequence: string;
-  confirmLabel: string;
-  cancelLabel?: string;
-  danger?: boolean;
-  blastRadiusCount?: number | null;
-  blastRadiusLabel?: string;
+  kind?: string; title: string; consequence: string; confirmLabel: string; cancelLabel?: string;
+  danger?: boolean; blastRadiusCount?: number | null; blastRadiusLabel?: string;
   onConfirm: () => Promise<void> | void;
   onDownloadBackupFirst?: (() => Promise<void> | void) | null;
 }
 
 export function emptyPhotoUploadModalState(): PhotoUploadModalState {
-  return {
-    open: false,
-    files: [],
-    activeIndex: 0,
-    collectionId: "",
-    newCollectionOpen: false,
-    newCollectionName: "",
-    creatingCollection: false,
-    previewAspect: "square",
-    uploading: false,
-    currentIndex: 0,
-    totalCount: 0,
-    currentPercent: 0,
-    draggingFiles: false,
-    onComplete: null,
-  };
+  return { open: false, files: [], activeIndex: 0, collectionId: "", newCollectionOpen: false, newCollectionName: "", creatingCollection: false, previewAspect: "square", uploading: false, currentIndex: 0, totalCount: 0, currentPercent: 0, draggingFiles: false, onComplete: null };
 }
-
 export function emptyPhotoEditModalState(): PhotoEditModalState {
-  return {
-    open: false,
-    photoId: "",
-    photo: null,
-    name: "",
-    crop: { ...DEFAULT_PHOTO_CROP },
-    collections: [],
-    previewAspect: "square",
-    busy: false,
-  };
+  return { open: false, photoId: "", photo: null, name: "", crop: { x: 0.5, y: 0.5, zoom: 1 }, collections: [], previewAspect: "square", busy: false };
 }
-
 export function emptyMediaImportModalState(): MediaImportModalState {
-  return {
-    open: false,
-    loading: false,
-    importing: false,
-    error: "",
-    roots: [],
-    root: "",
-    subpath: "",
-    parentSubpath: null,
-    folders: [],
-    images: [],
-    selectedPaths: [],
-    collectionId: "",
-    useNewFolderCollection: false,
-    newCollectionName: "",
-    deduplicate: true,
-    page: 1,
-  };
+  return { open: false, loading: false, importing: false, error: "", roots: [], root: "", subpath: "", parentSubpath: null, folders: [], images: [], selectedPaths: [], collectionId: "", useNewFolderCollection: false, newCollectionName: "", deduplicate: true, page: 1 };
 }
-
 export function emptyPhotoPickerModalState(): PhotoPickerModalState {
-  return {
-    open: false,
-    target: "wallpaper",
-    mode: "photos",
-    collectionId: VIRTUAL_COLLECTION_ALL,
-    selectedIds: [],
-    search: "",
-    filterCollection: VIRTUAL_COLLECTION_ALL,
-    busy: false,
-    loading: false,
-    error: "",
-    page: 1,
-    total: 0,
-    totalPages: 1,
-    items: [],
-    counts: {},
-    collectionPreviewItems: [],
-    collectionPreviewTotal: 0,
-    groupId: "",
-    singleOnly: false,
-    batchKey: "",
-  };
+  return { open: false, target: "wallpaper", mode: "photos", collectionId: "__all__", selectedIds: [], search: "", filterCollection: "__all__", busy: false, loading: false, error: "", page: 1, total: 0, totalPages: 1, items: [], counts: {}, collectionPreviewItems: [], collectionPreviewTotal: 0, groupId: "", singleOnly: false, batchKey: "" };
 }
-
 export function emptyConfirmModalState(): ConfirmModalState {
-  return {
-    open: false,
-    kind: "",
-    title: "",
-    consequence: "",
-    confirmLabel: "",
-    cancelLabel: "",
-    danger: true,
-    blastRadiusCount: null,
-    blastRadiusLabel: "",
-    busy: false,
-    onConfirm: null,
-    onDownloadBackupFirst: null,
-  };
+  return { open: false, kind: "", title: "", consequence: "", confirmLabel: "", cancelLabel: "", danger: true, blastRadiusCount: null, blastRadiusLabel: "", busy: false, onConfirm: null, onDownloadBackupFirst: null };
 }
 
 export interface EntityControllerContract {
@@ -486,21 +288,11 @@ export interface EntityControllerContract {
   getEffectiveDevicePatch(subentryId: string): Record<string, unknown>;
   getAllEffectiveDevicePatches(): Map<string, Record<string, unknown>>;
   clearPendingEntityStates(subentryId?: string): void;
-  stageDeviceSetting(
-    key: string,
-    value: unknown,
-    controlDomId?: string,
-    debounceMs?: number,
-  ): void;
+  stageDeviceSetting(key: string, value: unknown, controlDomId?: string, debounceMs?: number): void;
   flushDeviceBucket(subentryId: string, opts?: { fromModal?: boolean }): Promise<void>;
   discardDeviceBucket(subentryId: string): void;
   enqueueDeviceTask<T>(subentryId: string, fn: () => Promise<T>): Promise<T>;
-  stageSystemSetting<K extends keyof SystemConfig>(
-    key: K,
-    value: SystemConfig[K],
-    controlDomId?: string,
-    debounceMs?: number,
-  ): void;
+  stageSystemSetting<K extends keyof SystemConfig>(key: K, value: SystemConfig[K], controlDomId?: string, debounceMs?: number): void;
   flushSystemSettings(opts?: { fromModal?: boolean }): Promise<void>;
   flushAllPendingSettings(): Promise<void>;
   isDevicePrefManagedByGroup(prefKey: string): string | null;
@@ -517,15 +309,13 @@ export interface EntityControllerContract {
   applyDeviceCustomColor(hex: string, switchAccentColor?: boolean): void;
   clearCameraPreviewCache(): void;
   isDeviceActionPending(action: string): boolean;
-  loadPhotosPage(force?: boolean): Promise<void>;
-  loadPhotoPickerPage(force?: boolean): Promise<void>;
-  resolvePhotoMetaByIds(ids: readonly string[]): Promise<void>;
 }
 
 export interface GroupsControllerContract {
   resetBatchDraft(): void;
   updateGroupBaseline(groupId: string, patch: Record<string, unknown>): Promise<void>;
   stageBatchSetting(key: string, value: unknown): void;
+  getBatchControls(): SharedControlItem[];
 }
 
 export interface ToolsControllerContract {
@@ -556,6 +346,7 @@ export interface StudioStoreContext {
   loading: boolean;
   loadError: string;
   studioRevMismatch: boolean;
+  onWallpaperTokenChanged: (() => void) | null;
 
   toastMessage: string;
   toastIsError: boolean;
@@ -581,6 +372,7 @@ export interface StudioStoreContext {
   deviceSortField: "title" | "model" | "area" | "group" | "status";
   deviceSortAsc: boolean;
   deviceCategoryFilter: string;
+  deviceSearchQuery: string;
   discoveredBleSearch: string;
   discoveredBleKindFilter: "all" | "tracker" | "named";
   discoveredBleSort: "name" | "rssi" | "area";
@@ -590,10 +382,7 @@ export interface StudioStoreContext {
   readonly discoveredBlePersonDrafts: Map<string, string>;
   readonly discoveredLatterGroupDrafts: Map<string, string>;
   readonly discoveredLatterPersonDrafts: Map<string, string>;
-  readonly discoveredBleSeenCache: Map<
-    string,
-    { candidate: DiscoveredBleCandidate; lastSeenMs: number }
-  >;
+  readonly discoveredBleSeenCache: Map<string, { candidate: DiscoveredBleCandidate; lastSeenMs: number }>;
 
   devicePinDraft: string;
   systemPinDraft: string;
@@ -642,10 +431,7 @@ export interface StudioStoreContext {
   bleCalibrateAreaId: string;
   bleCalibrateHandoffActive: boolean;
   bleLiveStreamActive: boolean;
-  readonly bleSurveyFrozen: Map<
-    string,
-    { rows: BleSurveyRow[]; packetsSeen: number; activeAreaName: string }
-  >;
+  readonly bleSurveyFrozen: Map<string, { rows: BleSurveyRow[]; packetsSeen: number; activeAreaName: string }>;
   readonly openProxyTrims: Set<string>;
   advancedBleOpen: boolean;
   readonly openFusionAreas: Set<string>;
@@ -666,75 +452,22 @@ export interface StudioStoreContext {
   pendingPinnedAreaEntityId: string;
 
   confirmModal: ConfirmModalState;
-  resetModal: {
-    open: boolean;
-    deviceSettings: boolean;
-    latterOptions: boolean;
-    busy: boolean;
-  };
-  addBleModal: {
-    open: boolean;
-    candidateAddr: string;
-    name: string;
-    address: string;
-    assignedPerson: string;
-    bleCategory: string;
-    busy: boolean;
-  };
-  colorWheelModal: {
-    open: boolean;
-    targetScope: StudioScope;
-    targetSubentryId: string;
-    hex: string;
-    name: string;
-    busy: boolean;
-    painted: boolean;
-  };
-  saveGroupModal: {
-    open: boolean;
-    subentryId: string;
-    name: string;
-    description: string;
-    includeDisplay: boolean;
-    includeInterface: boolean;
-    busy: boolean;
-  };
+  resetModal: { open: boolean; deviceSettings: boolean; latterOptions: boolean; busy: boolean };
+  addBleModal: { open: boolean; candidateAddr: string; name: string; address: string; assignedPerson: string; bleCategory: string; busy: boolean };
+  colorWheelModal: { open: boolean; targetScope: StudioScope; targetSubentryId: string; hex: string; name: string; busy: boolean; painted: boolean };
+  saveGroupModal: { open: boolean; subentryId: string; name: string; description: string; includeDisplay: boolean; includeInterface: boolean; busy: boolean };
   shortcutModal: {
-    open: boolean;
-    listKey: "dock_items" | "pinned_items";
-    editIndex: number | null;
-    kind: "route" | "entity" | "page";
-    routeTarget: string;
-    pageTarget: number;
-    entityDomainFilter: string;
-    entityTarget: string;
-    action: string;
-    label: string;
-    icon: string;
-    iconSearch: string;
-    iconStyleFilter: MdiIconStyleFilter;
-    badgeStyle: ShortcutBadgeStyle;
-    accent: ShortcutAccent;
-    confirm: boolean;
-    tilePage: number;
-    tileCol: number | null;
-    tileRow: number | null;
-    tileColSpan: number;
-    tileRowSpan: number;
+    open: boolean; listKey: "dock_items" | "pinned_items"; editIndex: number | null; kind: "route" | "entity" | "page";
+    routeTarget: string; pageTarget: number; entityDomainFilter: string; entityTarget: string; action: string;
+    label: string; icon: string; iconSearch: string; iconStyleFilter: MdiIconStyleFilter;
+    badgeStyle: ShortcutBadgeStyle; accent: ShortcutAccent; confirm: boolean;
+    tilePage: number; tileCol: number | null; tileRow: number | null; tileColSpan: number; tileRowSpan: number;
   };
   appConfigModal: { open: boolean; app: ConfigurableAppId | null };
   pinnedActivePage: number;
   pinnedExtraPages: number;
   pinnedCopySourceSubentryId: string;
-  cameraConfigModal: {
-    open: boolean;
-    cameraId: string;
-    label: string;
-    showListen: boolean;
-    showTalk: boolean;
-    showReply: boolean;
-    unlockEntity: string;
-  };
+  cameraConfigModal: { open: boolean; cameraId: string; label: string; showListen: boolean; showTalk: boolean; showReply: boolean; unlockEntity: string };
   photoUploadModal: PhotoUploadModalState;
   photoEditModal: PhotoEditModalState;
   mediaImportModal: MediaImportModalState;
@@ -764,7 +497,6 @@ export interface StudioStoreContext {
   recordKnownDeviceConfigRev(subentryId: string, rev: number): void;
   pruneKnownDeviceConfigRevs(validIds: ReadonlySet<string>): void;
   syncLiveClockTimer(): void;
-  syncDiscoveredBlePollTimer(): void;
   subscribe(listener: () => void): () => void;
   notifySubscribers(): void;
   registerTransientTimer(key: string, cancel: () => void): void;
@@ -778,12 +510,7 @@ export interface StudioStoreContext {
   announcePolite(message: string): void;
   recordPoliteAnnouncementSilent(message: string): string;
   announceAssertive(message: string): void;
-  showToast(
-    message: string,
-    isError?: boolean,
-    durationMs?: number,
-    opts?: { targetModal?: boolean },
-  ): void;
+  showToast(message: string, isError?: boolean, durationMs?: number, opts?: { targetModal?: boolean }): void;
   showSavedToast(): void;
   dismissToast(): void;
   pauseToastTimer(): void;
@@ -795,44 +522,34 @@ export interface StudioStoreContext {
   isDevicePrefManagedByGroup(prefKey: string): string | null;
   shouldIncludeLogs(): boolean;
   deviceHasView(viewId: DeviceViewId): boolean;
-  onActiveDeviceChanged(
-    prevId: string,
-    nextId: string,
-    options?: { discardPrevPending?: boolean },
-  ): void;
+  onActiveDeviceChanged(prevId: string, nextId: string, options?: { discardPrevPending?: boolean }): void;
+  applyRoute(route: HassRoute | null | undefined, options?: { subscribe?: boolean }): void;
   redirectInvalidDeviceRoute(invalidId?: string): void;
   syncUrl(replace?: boolean): void;
   openDevicesLanding(): void;
   openDiscoveredDevices(cardId?: string): void;
+  openDevicesWithCategory(category: string): void;
+  setScope(scope: StudioScope, explicitViewId?: StudioViewId): void;
   switchView(viewId: StudioViewId): void;
-  openSystemSection(
-    viewId: SystemViewId,
-    cardId?: string,
-    highlightIds?: readonly string[],
-  ): void;
-  openDeviceSection(
-    viewId: Exclude<DeviceViewId, "select_device_prompt" | "discovered_devices">,
-    cardId?: string,
-    highlightIds?: readonly string[],
-  ): void;
+  openSystemSection(viewId: SystemViewId, cardId?: string, highlightIds?: readonly string[]): void;
+  openDeviceSection(viewId: Exclude<DeviceViewId, "select_device_prompt" | "discovered_devices">, cardId?: string, highlightIds?: readonly string[]): void;
+  openManageGroups(groupId?: string): void;
   switchSystemDevice(nextSubentryId: string, targetView?: DeviceViewId): Promise<void>;
   switchToSiblingDevice(nextSubentryId: string): Promise<void>;
+  openHaPage(path: string): void;
+  openDeviceInHa(preferLatterEntry?: boolean): void;
+  toggleParentHaSidebar(): void;
   teardownSubscription(): void;
   desiredSubscriptionKey(): string;
   ensureSubscription(forceResubscribe?: boolean): Promise<void>;
   refreshState(options?: { includeLogs?: boolean }): Promise<void>;
-  refreshPartialSections(
-    sections: readonly string[],
-    opts?: { notifyError?: boolean },
-  ): Promise<void>;
   refreshLogsOnly(): Promise<void>;
   patchState(mutator: (prev: StudioStatePayload) => StudioStatePayload): void;
   applyBleSurveyDelta(delta: BleSurveyDeltaEvent): void;
   ingestPayload(incoming: StudioStatePayload, logsWereRequested: boolean): void;
+  toggleDiscoveredBlePause(paused?: boolean): void;
   evictAdoptedBleCandidate(targetAddress: string): void;
   ensureDefaultSurveyDevice(): void;
   ensureDefaultDoorbellTester(): void;
   ensureValidBatchTargetFilter(): void;
 }
-
-export const studioStoreContext = createContext<StudioStoreContext>("latter-studio-store");

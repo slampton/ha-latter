@@ -1,10 +1,9 @@
 /**
  * `store.tools` Controller (`ToolsController`, `D-064`, `D-066`):
- * - Shared confirmation dialog orchestration (`confirmModal`, `openConfirm`, `closeConfirm`, `runConfirmedAction`)
+ * - Delegates confirmation dialog lifecycle to `CoreStudioStore`
  * - Security PIN, HMAC signing key rotation, System & Device diagnostics, & Support version copy
- * - Modals (`colorWheelModal.painted`, `resetModal`, `addBleModal`)
- * - Discovered `adopt` (with post-adopt jump to `adopted_subentry_id`) + `ignore` / `unignore`
- * - Announcements, strict v1 backup/restore, & timezone-formatted System/Device logs
+ * - Modals (`colorWheelModal`, `resetModal`, `addBleModal`)
+ * - Discovered `adopt` + `ignore` / `unignore`, announcements, v1 backup/restore, & System/Device logs
  */
 
 import {
@@ -13,6 +12,7 @@ import {
   isStudioRevMismatchError,
 } from "../api/ws-client.js";
 import { PROTOCOL_LIMITS, STUDIO_LIMITS, STUDIO_REV } from "../constants.js";
+import type { StudioTranslationKey } from "../i18n/index.js";
 import type { CustomColor, StudioScope } from "../types.js";
 import {
   copyTextToClipboard,
@@ -38,66 +38,72 @@ export class ToolsController implements ToolsControllerContract {
     this.store = store;
   }
 
-  // ---------- Shared Confirmation Dialog (`D-064`) ----------
-
   openConfirm(opts: OpenConfirmOptions): void {
-    this.store.modalError = "";
-    this.store.confirmModal = {
-      open: true,
-      kind: opts.kind || "confirm",
-      title: opts.title,
-      consequence: opts.consequence,
-      confirmLabel: opts.confirmLabel,
-      cancelLabel: opts.cancelLabel || this.store.t("action.cancel"),
-      danger: opts.danger !== false,
-      blastRadiusCount: opts.blastRadiusCount ?? null,
-      blastRadiusLabel: opts.blastRadiusLabel || "",
-      busy: false,
-      onConfirm: opts.onConfirm,
-      onDownloadBackupFirst: opts.onDownloadBackupFirst ?? null,
-    };
-    this.store.host.requestUpdate();
+    this.store.openConfirm(opts);
   }
-
   closeConfirm(): void {
-    if (this.store.confirmModal.busy) return;
-    this.store.modalError = "";
-    this.store.confirmModal = emptyConfirmModalState();
-    this.store.host.requestUpdate();
+    this.store.closeConfirm();
+  }
+  async runConfirmedAction(): Promise<void> {
+    await this.store.runConfirmedAction();
   }
 
-  async runConfirmedAction(): Promise<void> {
-    const action = this.store.confirmModal.onConfirm;
-    if (!action || this.store.confirmModal.busy) return;
-    this.store.modalError = "";
-    this.store.confirmModal = { ...this.store.confirmModal, busy: true };
+  private async handleCmdError(
+    err: unknown,
+    fallbackKey: StudioTranslationKey,
+    rethrow = false,
+  ): Promise<void> {
+    if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
+    if (isConflictError(err)) {
+      await this.store.refreshState();
+      this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
+      return;
+    }
+    this.store.showToast(formatWsError(err, this.store.t(fallbackKey)), true);
+    if (rethrow) throw err;
+  }
+
+  private async mutateSecurityPin(
+    fromScope: StudioScope,
+    body: { pin?: string; clear?: boolean },
+    okKey: StudioTranslationKey,
+    errKey: StudioTranslationKey,
+    explicitSubentryId?: string,
+  ): Promise<void> {
+    const targetSubentryId =
+      fromScope === "device" ? (explicitSubentryId ?? this.store.activeSubentryId) : "";
+    if (fromScope === "device" && !targetSubentryId) return;
+    this.store.pinBusy = true;
     this.store.host.requestUpdate();
     try {
-      await action();
-      if (!this.store.modalError) {
-        this.store.confirmModal = emptyConfirmModalState();
-      }
+      if (targetSubentryId) await this.store.entity.flushDeviceBucket(targetSubentryId);
+      else await this.store.entity.flushSystemSettings();
+      const expectedSysRev = this.store.state?.system_config_rev ?? 0;
+      const res = await this.store.ws.runSystemCommand(
+        "set_security_pin",
+        {
+          ...body,
+          ...(targetSubentryId ? { subentry_id: targetSubentryId } : {}),
+          ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
+        },
+        this.store.activeSubentryId || null,
+      );
+      this.store.devicePinDraft = "";
+      this.store.systemPinDraft = "";
+      this.store.showDevicePin = false;
+      this.store.showSystemPin = false;
+      if (res) this.store.ingestPayload(res, false);
+      this.store.showToast(this.store.t(okKey));
     } catch (err) {
-      if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) {
-        this.store.confirmModal = emptyConfirmModalState();
-        return;
-      }
-      if (!this.store.modalError) {
-        this.store.showToast(formatWsError(err, this.store.t("confirm.action_failed")), true);
-      }
+      await this.handleCmdError(err, errKey);
     } finally {
-      if (this.store.confirmModal.busy) {
-        this.store.confirmModal = { ...this.store.confirmModal, busy: false };
-      }
+      this.store.pinBusy = false;
       this.store.host.requestUpdate();
     }
   }
 
-  // ---------- Security PIN & Signing Key Rotation ----------
-
   async saveSecurityPin(fromScope: StudioScope): Promise<void> {
-    const fieldId =
-      fromScope === "device" ? "dev-security-pin-input" : "sys-security-pin-input";
+    const fieldId = fromScope === "device" ? "dev-security-pin-input" : "sys-security-pin-input";
     const rawPin = (
       fromScope === "device" ? this.store.devicePinDraft : this.store.systemPinDraft
     ).trim();
@@ -110,89 +116,23 @@ export class ToolsController implements ToolsControllerContract {
       this.store.showToast(msg, true);
       return;
     }
-    const targetSubentryId = fromScope === "device" ? this.store.activeSubentryId : "";
-    if (fromScope === "device" && !targetSubentryId) return;
     this.store.clearFieldError(fieldId);
-    this.store.pinBusy = true;
-    this.store.host.requestUpdate();
-    try {
-      if (targetSubentryId) {
-        await this.store.entity.flushDeviceBucket(targetSubentryId);
-      } else {
-        await this.store.entity.flushSystemSettings();
-      }
-      const expectedSysRev = this.store.state?.system_config_rev ?? 0;
-      const payload: Record<string, unknown> = {
-        pin: rawPin,
-        ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
-      };
-      if (targetSubentryId) payload.subentry_id = targetSubentryId;
-      const res = await this.store.ws.runSystemCommand(
-        "set_security_pin",
-        payload,
-        this.store.activeSubentryId || null,
-      );
-      this.store.devicePinDraft = "";
-      this.store.systemPinDraft = "";
-      this.store.showDevicePin = false;
-      this.store.showSystemPin = false;
-      if (res) this.store.ingestPayload(res, false);
-      this.store.showToast(this.store.t("security.pin_saved"));
-    } catch (err) {
-      if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
-      if (isConflictError(err)) {
-        await this.store.refreshState();
-        this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
-        return;
-      }
-      this.store.showToast(formatWsError(err, this.store.t("security.pin_save_failed")), true);
-    } finally {
-      this.store.pinBusy = false;
-      this.store.host.requestUpdate();
-    }
+    await this.mutateSecurityPin(
+      fromScope,
+      { pin: rawPin },
+      "security.pin_saved",
+      "security.pin_save_failed",
+    );
   }
 
   async clearSecurityPin(fromScope: StudioScope, explicitSubentryId?: string): Promise<void> {
-    const targetSubentryId =
-      fromScope === "device" ? (explicitSubentryId ?? this.store.activeSubentryId) : "";
-    if (fromScope === "device" && !targetSubentryId) return;
-    this.store.pinBusy = true;
-    this.store.host.requestUpdate();
-    try {
-      if (targetSubentryId) {
-        await this.store.entity.flushDeviceBucket(targetSubentryId);
-      } else {
-        await this.store.entity.flushSystemSettings();
-      }
-      const expectedSysRev = this.store.state?.system_config_rev ?? 0;
-      const payload: Record<string, unknown> = {
-        clear: true,
-        ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
-      };
-      if (targetSubentryId) payload.subentry_id = targetSubentryId;
-      const res = await this.store.ws.runSystemCommand(
-        "set_security_pin",
-        payload,
-        this.store.activeSubentryId || null,
-      );
-      this.store.devicePinDraft = "";
-      this.store.systemPinDraft = "";
-      this.store.showDevicePin = false;
-      this.store.showSystemPin = false;
-      if (res) this.store.ingestPayload(res, false);
-      this.store.showToast(this.store.t("security.pin_cleared"));
-    } catch (err) {
-      if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
-      if (isConflictError(err)) {
-        await this.store.refreshState();
-        this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
-        return;
-      }
-      this.store.showToast(formatWsError(err, this.store.t("security.pin_clear_failed")), true);
-    } finally {
-      this.store.pinBusy = false;
-      this.store.host.requestUpdate();
-    }
+    await this.mutateSecurityPin(
+      fromScope,
+      { clear: true },
+      "security.pin_cleared",
+      "security.pin_clear_failed",
+      explicitSubentryId,
+    );
   }
 
   requestClearSecurityPin(fromScope: StudioScope): void {
@@ -213,9 +153,7 @@ export class ToolsController implements ToolsControllerContract {
       confirmLabel: this.store.t("confirm.clear_pin.confirm"),
       danger: true,
       blastRadiusCount: displayCount > 0 ? displayCount : null,
-      onConfirm: async () => {
-        await this.clearSecurityPin(fromScope, targetSubentryId);
-      },
+      onConfirm: () => this.clearSecurityPin(fromScope, targetSubentryId),
     });
   }
 
@@ -224,22 +162,14 @@ export class ToolsController implements ToolsControllerContract {
       const expectedSysRev = this.store.state?.system_config_rev ?? 0;
       const res = await this.store.ws.runSystemCommand(
         "rotate_signing_key",
-        {
-          ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
-        },
+        { ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}) },
         this.store.activeSubentryId || null,
       );
       this.store.entity.clearCameraPreviewCache();
       if (res) this.store.ingestPayload(res, false);
       this.store.showToast(this.store.t("security.signing_key_rotated"));
     } catch (err) {
-      if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
-      if (isConflictError(err)) {
-        await this.store.refreshState();
-        this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
-        return;
-      }
-      this.store.showToast(formatWsError(err, this.store.t("security.signing_key_rotate_failed")), true);
+      await this.handleCmdError(err, "security.signing_key_rotate_failed");
     }
   }
 
@@ -254,59 +184,51 @@ export class ToolsController implements ToolsControllerContract {
       confirmLabel: this.store.t("confirm.rotate_signing_key.confirm"),
       danger: true,
       blastRadiusCount: displayCount > 0 ? displayCount : null,
-      onConfirm: async () => {
-        await this.rotateSigningKey();
-      },
+      onConfirm: () => this.rotateSigningKey(),
     });
   }
 
-  // ---------- Diagnostics & Support Card (`D-066`) ----------
-
-  private resolveConfigEntryId(): string {
-    return this.store.state?.links?.entry_id || "";
-  }
-
-  private async triggerSignedPathDownload(rawPath: string): Promise<void> {
-    const signedPath = await this.store.ws.signHaPath(rawPath, 300);
-    const a = document.createElement("a");
-    a.href = signedPath;
-    a.download = "";
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+  private async downloadDiagnosticsPath(
+    rawPath: string,
+    errKey: StudioTranslationKey,
+  ): Promise<void> {
+    try {
+      const signedPath = await this.store.ws.signHaPath(rawPath, 300);
+      const a = document.createElement("a");
+      a.href = signedPath;
+      a.download = "";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } catch (err) {
+      if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
+      this.store.showToast(formatWsError(err, this.store.t(errKey)), true);
+    }
   }
 
   async downloadDeviceDiagnostics(): Promise<void> {
-    const entryId = this.resolveConfigEntryId();
-    const latterDeviceId = this.store.state?.links?.latter_device_id || "";
+    const entryId = this.store.state?.links?.entry_id || "";
+    const devId = this.store.state?.links?.latter_device_id || "";
     if (!entryId) {
       this.store.showToast(this.store.t("support.diagnostics_unavailable"), true);
       return;
     }
-    const rawPath = latterDeviceId
-      ? `/api/diagnostics/config_entry/${encodeURIComponent(entryId)}/device/${encodeURIComponent(latterDeviceId)}`
+    const path = devId
+      ? `/api/diagnostics/config_entry/${encodeURIComponent(entryId)}/device/${encodeURIComponent(devId)}`
       : `/api/diagnostics/config_entry/${encodeURIComponent(entryId)}`;
-    try {
-      await this.triggerSignedPathDownload(rawPath);
-    } catch (err) {
-      if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
-      this.store.showToast(formatWsError(err, this.store.t("support.diagnostics_failed")), true);
-    }
+    await this.downloadDiagnosticsPath(path, "support.diagnostics_failed");
   }
 
   async downloadSystemDiagnostics(): Promise<void> {
-    const entryId = this.resolveConfigEntryId();
+    const entryId = this.store.state?.links?.entry_id || "";
     if (!entryId) {
       this.store.showToast(this.store.t("support.diagnostics_unavailable"), true);
       return;
     }
-    const rawPath = `/api/diagnostics/config_entry/${encodeURIComponent(entryId)}`;
-    try {
-      await this.triggerSignedPathDownload(rawPath);
-    } catch (err) {
-      if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
-      this.store.showToast(formatWsError(err, this.store.t("support.system_diagnostics_failed")), true);
-    }
+    await this.downloadDiagnosticsPath(
+      `/api/diagnostics/config_entry/${encodeURIComponent(entryId)}`,
+      "support.system_diagnostics_failed",
+    );
   }
 
   formatSystemInfoSummary(): string {
@@ -318,16 +240,14 @@ export class ToolsController implements ToolsControllerContract {
         ? `v${info.min_protocol_rev}–v${info.supported_protocol_rev}`
         : `v${info.supported_protocol_rev}`
       : "—";
-    const studioRev = String(info?.studio_rev ?? STUDIO_REV);
     const devs = this.store.state?.system_devices || [];
     const displayCount = devs.filter((d) => d.kind !== "ble_tag").length;
-    const bleTagCount = devs.filter((d) => d.kind === "ble_tag").length;
     return [
       `Home Assistant: ${haVer}`,
       `Latter integration: v${intVer}`,
       `Protocol v1: ${protoRev}`,
-      `Studio contract: rev ${studioRev}`,
-      `Managed Devices: ${devs.length} (${displayCount} displays, ${bleTagCount} BLE trackers)`,
+      `Studio contract: rev ${String(info?.studio_rev ?? STUDIO_REV)}`,
+      `Managed Devices: ${devs.length} (${displayCount} displays, ${devs.length - displayCount} BLE trackers)`,
     ].join("\n");
   }
 
@@ -337,12 +257,10 @@ export class ToolsController implements ToolsControllerContract {
       this.store.host.shadowRoot;
     const ok = await copyTextToClipboard(this.formatSystemInfoSummary(), root);
     this.store.showToast(
-      ok ? this.store.t("support.copied_summary") : this.store.t("support.copy_summary_failed"),
+      this.store.t(ok ? "support.copied_summary" : "support.copy_summary_failed"),
       !ok,
     );
   }
-
-  // ---------- Color Wheel Modal (per-store `painted` flag) ----------
 
   openColorWheelModal(targetScope: StudioScope): void {
     const targetSubentryId = targetScope === "device" ? this.store.activeSubentryId : "";
@@ -398,9 +316,7 @@ export class ToolsController implements ToolsControllerContract {
     this.store.host.requestUpdate();
     try {
       const name = this.store.colorWheelModal.name.trim() || hex;
-      const existing: CustomColor[] = [
-        ...(this.store.state?.system_config?.custom_colors || []),
-      ];
+      const existing: CustomColor[] = [...(this.store.state?.system_config?.custom_colors || [])];
       if (!existing.some((p) => p.hex.toUpperCase() === hex)) {
         if (existing.length >= STUDIO_LIMITS.custom_colors_max) {
           const msg = this.store.t("lists.max_entries_reached", {
@@ -423,9 +339,7 @@ export class ToolsController implements ToolsControllerContract {
         this.store.entity.applyDeviceCustomColor(hex, true);
         await this.store.entity.flushDeviceBucket(targetSubentryId, { fromModal: true });
       }
-      if (!this.store.modalError) {
-        this.closeColorWheelModal();
-      }
+      if (!this.store.modalError) this.closeColorWheelModal();
     } finally {
       if (this.store.colorWheelModal.busy) {
         this.store.colorWheelModal = { ...this.store.colorWheelModal, busy: false };
@@ -433,8 +347,6 @@ export class ToolsController implements ToolsControllerContract {
       }
     }
   }
-
-  // ---------- Remove & Reset Device Modals ----------
 
   async removeDeviceById(subentryId: string): Promise<void> {
     const subId = String(subentryId || "").trim();
@@ -459,14 +371,7 @@ export class ToolsController implements ToolsControllerContract {
       if (res) this.store.ingestPayload(res, false);
       this.store.showToast(this.store.t("dev_system.removed_toast"));
     } catch (err) {
-      if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
-      if (isConflictError(err)) {
-        await this.store.refreshState();
-        this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
-        return;
-      }
-      this.store.showToast(formatWsError(err, this.store.t("dev_system.remove_failed")), true);
-      throw err;
+      await this.handleCmdError(err, "dev_system.remove_failed", true);
     }
   }
 
@@ -474,9 +379,7 @@ export class ToolsController implements ToolsControllerContract {
     const subId = String(subentryId || "").trim();
     if (!subId) return;
     const cleanTitle = title || "Device";
-    const devEntry = (this.store.state?.system_devices || []).find(
-      (d) => d.subentry_id === subId,
-    );
+    const devEntry = (this.store.state?.system_devices || []).find((d) => d.subentry_id === subId);
     const isBleOnly =
       devEntry?.kind === "ble_tag" ||
       (this.store.state?.subentry_id === subId && this.store.state?.config?.kind === "ble_tag");
@@ -490,22 +393,17 @@ export class ToolsController implements ToolsControllerContract {
       confirmLabel: this.store.t("confirm.remove_device.confirm"),
       danger: true,
       blastRadiusCount: 1,
-      onDownloadBackupFirst: () => {
-        void this.exportBackup(subId);
-      },
-      onConfirm: async () => {
-        await this.removeDeviceById(subId);
-      },
+      onDownloadBackupFirst: () => void this.exportBackup(subId),
+      onConfirm: () => this.removeDeviceById(subId),
     });
   }
 
   openResetDeviceModal(): void {
     if (!this.store.activeSubentryId) return;
     this.store.modalError = "";
-    const isBleTag = this.store.state?.config?.kind === "ble_tag";
     this.store.resetModal = {
       open: true,
-      deviceSettings: !isBleTag,
+      deviceSettings: this.store.state?.config?.kind !== "ble_tag",
       latterOptions: true,
       busy: false,
     };
@@ -521,8 +419,9 @@ export class ToolsController implements ToolsControllerContract {
   async confirmResetDevice(): Promise<void> {
     if (this.store.resetModal.busy) return;
     const targetSubentryId = this.store.activeSubentryId;
-    if (!targetSubentryId) return;
-    if (!this.store.resetModal.deviceSettings && !this.store.resetModal.latterOptions) return;
+    if (!targetSubentryId || (!this.store.resetModal.deviceSettings && !this.store.resetModal.latterOptions)) {
+      return;
+    }
     this.store.resetModal = { ...this.store.resetModal, busy: true };
     this.store.host.requestUpdate();
     try {
@@ -542,17 +441,9 @@ export class ToolsController implements ToolsControllerContract {
     } catch (err) {
       this.store.resetModal = { ...this.store.resetModal, busy: false };
       this.store.host.requestUpdate();
-      if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
-      if (isConflictError(err)) {
-        await this.store.refreshState();
-        this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
-        return;
-      }
-      this.store.showToast(formatWsError(err, this.store.t("dev_system.reset_failed")), true);
+      await this.handleCmdError(err, "dev_system.reset_failed");
     }
   }
-
-  // ---------- Discovered Devices: Adopt, Ignore, & Add BLE Tag ----------
 
   openAddBleModal(prefill?: { name?: string; address?: string }): void {
     this.store.modalError = "";
@@ -578,13 +469,11 @@ export class ToolsController implements ToolsControllerContract {
     const cand = (this.store.state?.discovered_ble_devices || []).find(
       (c) => c.target_address === addr,
     );
-    const candAddr = cand ? cand.target_address || addr : addr;
-    const candTitle = cand ? cand.title || "" : "";
     this.store.addBleModal = {
       ...this.store.addBleModal,
       candidateAddr: addr,
-      address: cand ? candAddr : this.store.addBleModal.address,
-      name: candTitle || this.store.addBleModal.name,
+      address: cand ? cand.target_address || addr : this.store.addBleModal.address,
+      name: cand?.title || this.store.addBleModal.name,
     };
     this.store.host.requestUpdate();
   }
@@ -621,13 +510,7 @@ export class ToolsController implements ToolsControllerContract {
           this.store.t("discovered.adopted_toast", { title: title || "Device" }),
         );
       } catch (err) {
-        if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
-        if (isConflictError(err)) {
-          await this.store.refreshState();
-          this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
-          return;
-        }
-        this.store.showToast(formatWsError(err, this.store.t("discovered.adopt_failed")), true);
+        await this.handleCmdError(err, "discovered.adopt_failed");
       }
     });
   }
@@ -652,13 +535,7 @@ export class ToolsController implements ToolsControllerContract {
           this.store.t("discovered.ignored_toast", { title: title || cleanId }),
         );
       } catch (err) {
-        if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
-        if (isConflictError(err)) {
-          await this.store.refreshState();
-          this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
-          return;
-        }
-        this.store.showToast(formatWsError(err, this.store.t("discovered.ignore_failed")), true);
+        await this.handleCmdError(err, "discovered.ignore_failed");
       }
     });
   }
@@ -683,15 +560,39 @@ export class ToolsController implements ToolsControllerContract {
           this.store.t("discovered.restored_toast", { title: title || cleanId }),
         );
       } catch (err) {
-        if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
-        if (isConflictError(err)) {
-          await this.store.refreshState();
-          this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
-          return;
-        }
-        this.store.showToast(formatWsError(err, this.store.t("discovered.restore_failed")), true);
+        await this.handleCmdError(err, "discovered.restore_failed");
       }
     });
+  }
+
+  private async submitBleAdoption(
+    name: string,
+    targetAddress: string,
+    assignedPerson: string,
+    bleCategory: string,
+    closeModal: boolean,
+  ): Promise<void> {
+    const expectedSysRev = this.store.state?.system_config_rev ?? 0;
+    const res = await this.store.ws.runSystemCommand(
+      "add_ble_device",
+      {
+        name,
+        target_address: targetAddress,
+        assigned_person: assignedPerson,
+        ble_category: bleCategory || "auto",
+        ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
+      },
+      this.store.activeSubentryId || null,
+    );
+    this.store.evictAdoptedBleCandidate(targetAddress);
+    if (closeModal) this.closeAddBleModal();
+    if (res) {
+      this.store.ingestPayload(res, false);
+      if (res.adopted_subentry_id) {
+        await this.store.switchSystemDevice(res.adopted_subentry_id, "dashboard");
+      }
+    }
+    this.store.showToast(this.store.t("discovered.adopted_toast", { title: name }));
   }
 
   async quickAdoptBleCandidate(
@@ -701,39 +602,16 @@ export class ToolsController implements ToolsControllerContract {
     bleCategory = "auto",
   ): Promise<void> {
     if (!title || !targetAddress) return;
-    const addrKey = targetAddress.trim().toLowerCase();
-    await this.store.runGuardedCommand(`adopt_ble:${addrKey}`, async () => {
-      try {
-        const expectedSysRev = this.store.state?.system_config_rev ?? 0;
-        const res = await this.store.ws.runSystemCommand(
-          "add_ble_device",
-          {
-            name: title,
-            target_address: targetAddress,
-            assigned_person: assignedPerson,
-            ble_category: bleCategory || "auto",
-            ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
-          },
-          this.store.activeSubentryId || null,
-        );
-        this.store.evictAdoptedBleCandidate(targetAddress);
-        if (res) {
-          this.store.ingestPayload(res, false);
-          if (res.adopted_subentry_id) {
-            await this.store.switchSystemDevice(res.adopted_subentry_id, "dashboard");
-          }
+    await this.store.runGuardedCommand(
+      `adopt_ble:${targetAddress.trim().toLowerCase()}`,
+      async () => {
+        try {
+          await this.submitBleAdoption(title, targetAddress, assignedPerson, bleCategory, false);
+        } catch (err) {
+          await this.handleCmdError(err, "discovered.add_ble_failed");
         }
-        this.store.showToast(this.store.t("discovered.adopted_toast", { title }));
-      } catch (err) {
-        if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
-        if (isConflictError(err)) {
-          await this.store.refreshState();
-          this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
-          return;
-        }
-        this.store.showToast(formatWsError(err, this.store.t("discovered.add_ble_failed")), true);
-      }
-    });
+      },
+    );
   }
 
   async confirmAddBleModal(): Promise<void> {
@@ -747,41 +625,19 @@ export class ToolsController implements ToolsControllerContract {
     this.store.addBleModal = { ...this.store.addBleModal, busy: true };
     this.store.host.requestUpdate();
     try {
-      const expectedSysRev = this.store.state?.system_config_rev ?? 0;
-      const res = await this.store.ws.runSystemCommand(
-        "add_ble_device",
-        {
-          name,
-          target_address: targetAddress,
-          assigned_person: this.store.addBleModal.assignedPerson,
-          ble_category: this.store.addBleModal.bleCategory || "auto",
-          ...(expectedSysRev > 0 ? { expected_config_rev: expectedSysRev } : {}),
-        },
-        this.store.activeSubentryId || null,
+      await this.submitBleAdoption(
+        name,
+        targetAddress,
+        this.store.addBleModal.assignedPerson,
+        this.store.addBleModal.bleCategory,
+        true,
       );
-      this.store.evictAdoptedBleCandidate(targetAddress);
-      this.closeAddBleModal();
-      if (res) {
-        this.store.ingestPayload(res, false);
-        if (res.adopted_subentry_id) {
-          await this.store.switchSystemDevice(res.adopted_subentry_id, "dashboard");
-        }
-      }
-      this.store.showToast(this.store.t("discovered.adopted_toast", { title: name }));
     } catch (err) {
       this.store.addBleModal = { ...this.store.addBleModal, busy: false };
       this.store.host.requestUpdate();
-      if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
-      if (isConflictError(err)) {
-        await this.store.refreshState();
-        this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
-        return;
-      }
-      this.store.showToast(formatWsError(err, this.store.t("discovered.add_ble_failed")), true);
+      await this.handleCmdError(err, "discovered.add_ble_failed");
     }
   }
-
-  // ---------- Firmware Updates, Announcements, Backup & Restore, & Logs ----------
 
   async checkSystemUpdates(): Promise<void> {
     await this.store.runGuardedCommand("check_system_updates", async () => {
@@ -865,9 +721,11 @@ export class ToolsController implements ToolsControllerContract {
         );
         if (res) this.store.ingestPayload(res, false);
         this.store.showToast(
-          this.store.announceMode === "notify"
-            ? this.store.t("tools.notification_sent")
-            : this.store.t("tools.broadcast_sent"),
+          this.store.t(
+            this.store.announceMode === "notify"
+              ? "tools.notification_sent"
+              : "tools.broadcast_sent",
+          ),
         );
       } catch (err) {
         if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
@@ -879,34 +737,22 @@ export class ToolsController implements ToolsControllerContract {
   async exportBackup(explicitSubentryId?: string, forceScope?: StudioScope): Promise<void> {
     try {
       const dateStr = new Date().toISOString().slice(0, 10);
-      if (forceScope === "system") {
-        const { bundle } = await this.store.ws.exportBackup("system");
-        triggerJsonDownload(`latter-system-backup-${dateStr}.json`, bundle);
-        this.store.showToast(this.store.t("tools.downloaded_system_backup"));
-        return;
-      }
-      if (explicitSubentryId) {
-        const { bundle } = await this.store.ws.exportBackup("device", explicitSubentryId);
-        const slug = String(
-          bundle.target_device || this.store.state?.config?.device_slug || "esphome",
-        );
-        triggerJsonDownload(`latter-device-${slug}-backup-${dateStr}.json`, bundle);
-        this.store.showToast(this.store.t("tools.downloaded_device_backup"));
-        return;
-      }
       const choice = this.store.backupExportScope || "system";
-      const deviceId = choice.startsWith("device:")
-        ? choice.slice(7)
-        : choice !== "system"
-          ? choice
-          : "";
+      const deviceId =
+        forceScope === "system"
+          ? ""
+          : explicitSubentryId ||
+            (choice.startsWith("device:") ? choice.slice(7) : choice !== "system" ? choice : "");
       if (!deviceId) {
         const { bundle } = await this.store.ws.exportBackup("system");
         triggerJsonDownload(`latter-system-backup-${dateStr}.json`, bundle);
         this.store.showToast(this.store.t("tools.downloaded_system_backup"));
       } else {
         const { bundle } = await this.store.ws.exportBackup("device", deviceId);
-        const slug = String(bundle.target_device || deviceId);
+        const slug = String(
+          bundle.target_device ||
+            (explicitSubentryId ? this.store.state?.config?.device_slug || "esphome" : deviceId),
+        );
         triggerJsonDownload(`latter-device-${slug}-backup-${dateStr}.json`, bundle);
         this.store.showToast(this.store.t("tools.downloaded_device_backup"));
       }
@@ -925,10 +771,9 @@ export class ToolsController implements ToolsControllerContract {
       this.store.showToast(this.store.t("tools.choose_backup_file"), true);
       return null;
     }
-    const text = await this.store.selectedBackupFile.text();
     let parsed: unknown;
     try {
-      parsed = JSON.parse(text) as unknown;
+      parsed = JSON.parse(await this.store.selectedBackupFile.text()) as unknown;
     } catch {
       throw new Error(this.store.t("tools.backup_invalid_json"));
     }
@@ -940,13 +785,12 @@ export class ToolsController implements ToolsControllerContract {
     if (rawScope !== "system" && rawScope !== "device") {
       throw new Error(this.store.t("tools.backup_invalid_scope"));
     }
-    const scope: StudioScope = rawScope;
-    const targetId = scope === "device" ? this.store.backupRestoreSubentryId || "" : "";
-    if (scope === "device" && !targetId) {
+    const targetId = rawScope === "device" ? this.store.backupRestoreSubentryId || "" : "";
+    if (rawScope === "device" && !targetId) {
       this.store.showToast(this.store.t("tools.choose_restore_device"), true);
       return null;
     }
-    return { bundle, scope, targetId };
+    return { bundle, scope: rawScope, targetId };
   }
 
   async restoreFromUploadedFile(): Promise<void> {
@@ -971,18 +815,12 @@ export class ToolsController implements ToolsControllerContract {
       this.store.mergeDomRevert({ "input-restore-backup": "" });
       if (res) this.store.ingestPayload(res, false);
       this.store.showToast(
-        scope === "device"
-          ? this.store.t("tools.restored_device_backup")
-          : this.store.t("tools.restored_system_backup"),
+        this.store.t(
+          scope === "device" ? "tools.restored_device_backup" : "tools.restored_system_backup",
+        ),
       );
     } catch (err) {
-      if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) return;
-      if (isConflictError(err)) {
-        await this.store.refreshState();
-        this.store.showToast(this.store.t("sync.conflict_reloaded"), true);
-        return;
-      }
-      this.store.showToast(formatWsError(err, this.store.t("tools.backup_restore_failed")), true);
+      await this.handleCmdError(err, "tools.backup_restore_failed");
     }
   }
 
@@ -991,23 +829,17 @@ export class ToolsController implements ToolsControllerContract {
       const parsed = await this.parseBackupBundleFile();
       if (!parsed) return;
       const { scope, targetId } = parsed;
-      const blastCount =
-        scope === "device"
-          ? 1
-          : Math.max(1, (this.store.state?.system_devices || []).length);
       this.openConfirm({
         kind: "restore_backup",
         title: this.store.t("confirm.restore_backup.title"),
         consequence: this.store.t("confirm.restore_backup.body"),
         confirmLabel: this.store.t("confirm.restore_backup.confirm"),
         danger: true,
-        blastRadiusCount: blastCount,
-        onDownloadBackupFirst: () => {
-          void this.exportBackup(scope === "device" ? targetId : undefined, scope);
-        },
-        onConfirm: async () => {
-          await this.restoreFromUploadedFile();
-        },
+        blastRadiusCount:
+          scope === "device" ? 1 : Math.max(1, (this.store.state?.system_devices || []).length),
+        onDownloadBackupFirst: () =>
+          void this.exportBackup(scope === "device" ? targetId : undefined, scope),
+        onConfirm: () => this.restoreFromUploadedFile(),
       });
     } catch (err) {
       this.store.showToast(formatWsError(err, this.store.t("tools.backup_restore_failed")), true);
@@ -1027,12 +859,8 @@ export class ToolsController implements ToolsControllerContract {
     const filtered = entries.filter((e) => {
       const lvl = String(e.level || "").toUpperCase();
       const src = String(e.source || "").toLowerCase();
-      if (filter === "latter") {
-        return src === "studio" || src === "system" || src.includes("latter");
-      }
-      if (filter === "errors") {
-        return lvl === "WARNING" || lvl === "WARN" || lvl === "ERROR" || lvl === "CRITICAL";
-      }
+      if (filter === "latter") return src === "studio" || src === "system" || src.includes("latter");
+      if (filter === "errors") return ["WARNING", "WARN", "ERROR", "CRITICAL"].includes(lvl);
       if (filter.startsWith("device:")) {
         const slug = filter.slice(7).toLowerCase();
         return src === slug || String(e.message || "").toLowerCase().includes(slug);
@@ -1044,9 +872,7 @@ export class ToolsController implements ToolsControllerContract {
       .map((e) => {
         const rawTs = e.ts ?? "";
         const formattedTs = rawTs !== "" ? fmtDateTime(rawTs, this.store.hass) : "";
-        const lvl = String(e.level || "INFO").toUpperCase();
-        const src = String(e.source || "latter");
-        return `${formattedTs ? `[${formattedTs}] ` : ""}${lvl} (${src}): ${String(e.message || "")}`;
+        return `${formattedTs ? `[${formattedTs}] ` : ""}${String(e.level || "INFO").toUpperCase()} (${String(e.source || "latter")}): ${String(e.message || "")}`;
       })
       .join("\n");
   }
@@ -1057,7 +883,7 @@ export class ToolsController implements ToolsControllerContract {
       this.store.host.shadowRoot;
     const ok = await copyTextToClipboard(this.formatVisibleLogs(), root);
     this.store.showToast(
-      ok ? this.store.t("tools.logs_copied") : this.store.t("tools.logs_copy_failed"),
+      this.store.t(ok ? "tools.logs_copied" : "tools.logs_copy_failed"),
       !ok,
     );
   }
