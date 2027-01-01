@@ -2,19 +2,43 @@
 
 from __future__ import annotations
 
+import base64
 import json
 from typing import Any
 import unittest
+
+from homeassistant.core import HomeAssistant
 
 from custom_components.latter import (
     protocol_codec as _PAYLOADS_MOD,
     protocol_shortcuts,
 )
+from custom_components.latter.const import (
+    CONF_ALARM_ENTITIES,
+    CONF_CAMERA_ENTITIES,
+    CONF_GARAGE_ENTITIES,
+    CONF_LOCK_ENTITIES,
+    CONF_REMOTES_LIST,
+    CONF_THERMOSTAT_ENTITIES,
+    CONF_VACUUM_ENTITIES,
+)
+from custom_components.latter.coordinator.protocol_transport import resolve_shortcut_wire_items
+from custom_components.latter.hub_registry import get_global_config
+from custom_components.latter.protocol_codec import (
+    CAMERAS_CHUNK_SIZE,
+    HOME_HUB_CHUNK_SIZE,
+    REMOTE_CHUNK_SIZE,
+    DomainPayloadPacker,
+    ProtoTruncationTracker,
+    bind_proto_truncation_tracker,
+    get_proto_truncation_stats,
+)
+from custom_components.latter.protocol_shortcuts import SHORTCUT_VALUE_TEXT_MAX, shortcut_records
+from custom_components.latter.protocol_specs import PROTOCOL_V1_DATA
 from tests.conftest import LATTER_DIR, REPO_ROOT
 
 HA_PROTO_JSON = LATTER_DIR / "protocol_v1.json"
 CORE_PROTO_JSON = REPO_ROOT.parent / "esphome-latter-core" / "protocol" / "latter_v1.json"
-DomainPayloadPacker = _PAYLOADS_MOD.DomainPayloadPacker
 clean_proto_text = _PAYLOADS_MOD.clean_proto_text
 
 
@@ -602,3 +626,135 @@ class TestAbsentValues(unittest.TestCase):
             "action may be none", "action may be display-only"
         )
         self.assertNotRegex(domains_json, r'\b(NONE|none)\b(?![,)])')
+
+
+def test_byte_budget_chunking_and_truncation_telemetry(hass: HomeAssistant) -> None:
+    """Chunked domains enforce max_payload_bytes, UTF-8 value_text bytes, and truncation counts."""
+    tracker = ProtoTruncationTracker()
+    packer = DomainPayloadPacker(epoch=5)
+    with bind_proto_truncation_tracker(tracker):
+        # 1) icon_pack with 20 x 1024-byte icons stays <= 16384 bytes per frame
+        big_b64 = base64.b64encode(b"\xaa" * 1024).decode("ascii")
+        icon_map = {f"{0x10000000 + i:08x}": big_b64 for i in range(20)}
+        _, ic_frames = packer.pack_icon_pack(icon_map)
+        ic_budget = PROTOCOL_V1_DATA["domains"]["icon_pack"]["max_payload_bytes"]
+        assert len(ic_frames) >= 2
+        assert all(len(f.encode("utf-8")) <= ic_budget for f in ic_frames)
+
+        # 2) shortcuts with max dock + titles + large pinned stays <= 16384 bytes per frame
+        dock = [
+            {"k": "entity", "t": f"light.dock_room_{i}", "a": "toggle", "l": "X" * 24, "i": "mdi:lightbulb", "v": "100%"}
+            for i in range(24)
+        ]
+        titles = {str(p): f"Page Title {p:02d} Long" for p in range(32)}
+        pinned = [
+            {"k": "entity", "t": f"sensor.long_entity_name_number_{i:03d}", "a": "toggle", "l": "L" * 24, "i": "mdi:thermometer", "v": "22.5 C", "p": i // 12, "c": i % 4, "r": (i // 4) % 3}
+            for i in range(120)
+        ]
+        _, sc_frames = packer.pack_shortcuts(dock, pinned, titles)
+        sc_budget = PROTOCOL_V1_DATA["domains"]["shortcuts"]["max_payload_bytes"]
+        assert all(len(f.encode("utf-8")) <= sc_budget for f in sc_frames)
+
+        # 3) UTF-8 byte cap on shortcut value_text
+        recs = shortcut_records(
+            [{"kind": "entity", "target": "sensor.t", "action": "toggle", "value_text": "🔥" * 12}]
+        )
+        assert len(recs[0]["v"].encode("utf-8")) <= SHORTCUT_VALUE_TEXT_MAX
+
+        # 4) resolve_shortcut_wire_items records truncation on overflow
+        resolve_shortcut_wire_items(
+            hass,
+            [{"kind": "route", "target": "app:music"} for _ in range(5)],
+            max_len=3,
+        )
+        stats = get_proto_truncation_stats(tracker=tracker)
+        assert stats.get("shortcuts.items", 0) >= 2
+
+
+async def test_chunked_catalogs_live_alignment_and_missing_entity_stability(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify multi-chunk packing for home_hub_catalog, cameras_catalog, remote_catalog and 1:1 live index alignment."""
+    entry, _sys_obj, coord = await setup_latter_hub(hass)
+    try:
+        global_cfg = get_global_config(hass)
+
+        # 1. Home Hub: 4 alarms + 10 thermostats + 10 locks + 6 garages + 6 vacuums = 36 entities (> 16 chunk size -> 3 chunks)
+        alarms = [f"alarm_control_panel.p_{i}" for i in range(4)]
+        therms = [f"climate.t_{i}" for i in range(10)]
+        locks = [f"lock.l_{i}" for i in range(10)]
+        garages = [f"cover.g_{i}" for i in range(6)]
+        vacuums = [f"vacuum.v_{i}" for i in range(6)]
+        for eid in alarms:
+            hass.states.async_set(eid, "disarmed", {"friendly_name": eid})
+        for eid in therms:
+            hass.states.async_set(
+                eid,
+                "heat",
+                {"friendly_name": eid, "temperature": 70, "current_temperature": 69},
+            )
+        for eid in locks:
+            hass.states.async_set(eid, "locked", {"friendly_name": eid})
+        for eid in garages:
+            hass.states.async_set(
+                eid, "closed", {"device_class": "garage", "friendly_name": eid}
+            )
+        for eid in vacuums:
+            hass.states.async_set(eid, "docked", {"friendly_name": eid})
+
+        global_cfg[CONF_ALARM_ENTITIES] = alarms
+        global_cfg[CONF_THERMOSTAT_ENTITIES] = therms
+        global_cfg[CONF_LOCK_ENTITIES] = locks
+        global_cfg[CONF_GARAGE_ENTITIES] = garages
+        global_cfg[CONF_VACUUM_ENTITIES] = vacuums
+        await hass.async_block_till_done()
+
+        coord.invalidate_domains("home_hub_catalog", "home_hub_live")
+        _, hh_cat = coord.domain_cache.get_home_hub_catalog_payload()
+        assert len(hh_cat["frames"]) == (36 + HOME_HUB_CHUNK_SIZE - 1) // HOME_HUB_CHUNK_SIZE
+        # Chunk 0 carries broadcast_phrases; subsequent chunks leave broadcast_phrases empty
+        hh_d0 = json.loads(hh_cat["frames"][0])["d"]
+        hh_d1 = json.loads(hh_cat["frames"][1])["d"]
+        assert (hh_d0["chunk_index"], hh_d0["chunk_count"]) == (0, len(hh_cat["frames"]))
+        assert (hh_d1["chunk_index"], hh_d1["chunk_count"]) == (1, len(hh_cat["frames"]))
+        assert hh_d1.get("broadcast_phrases", []) == []
+
+        # Temporarily remove one lock state AFTER catalog is cached: live still keeps exact 10 slots (1:1 index alignment!)
+        hass.states.async_remove("lock.l_3")
+        coord.domain_cache.clear("home_hub_live")
+        _, hh_live = coord.domain_cache.get_home_hub_live_payload()
+        live_d = json.loads(hh_live["payload"])["d"]
+        assert live_d["catalog_rev"] == hh_cat["rev"]
+        lock_states = live_d["locks_state"]
+        assert len(lock_states) == 10
+        assert lock_states[3] == ""
+        assert lock_states[4] == "locked"
+
+        # 2. Cameras: 18 cameras (> 12 chunk size -> 2 chunks)
+        cams = [f"camera.c_{i}" for i in range(18)]
+        for eid in cams:
+            hass.states.async_set(eid, "idle", {"friendly_name": eid})
+        global_cfg[CONF_CAMERA_ENTITIES] = cams
+        coord.invalidate_domains("cameras_catalog", "intercom_call")
+        _, cam_cat = coord.domain_cache.get_cameras_catalog_payload()
+        assert len(cam_cat["frames"]) == (18 + CAMERAS_CHUNK_SIZE - 1) // CAMERAS_CHUNK_SIZE
+        assert "/api/latter/camera_stream/" in json.loads(cam_cat["frames"][0])["d"]["camera_stream_url"]
+        assert json.loads(cam_cat["frames"][1])["d"].get("camera_stream_url", "") == ""
+
+        # 3. Remotes: 20 remotes (> 16 chunk size -> 2 chunks) + compact 20-char bitstring in remote_live
+        rems = [f"remote.r_{i}" for i in range(20)]
+        for idx, eid in enumerate(rems):
+            hass.states.async_set(
+                eid, "on" if idx % 2 == 0 else "off", {"friendly_name": f"TV {idx}"}
+            )
+        global_cfg[CONF_REMOTES_LIST] = rems
+        coord.invalidate_domains("remote_catalog", "remote_live")
+        _, rem_cat = coord.domain_cache.get_remote_catalog_payload()
+        _, rem_live = coord.domain_cache.get_remote_live_payload()
+        assert len(rem_cat["frames"]) == (20 + REMOTE_CHUNK_SIZE - 1) // REMOTE_CHUNK_SIZE
+        rem_live_d = json.loads(rem_live["payload"])["d"]
+        assert rem_live_d["catalog_rev"] == rem_cat["rev"]
+        assert rem_live_d["configured_count"] == 20
+        assert rem_live_d["slot_states"] == "10" * 10
+    finally:
+        assert await hass.config_entries.async_unload(entry.entry_id) is True

@@ -2,13 +2,31 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 import unittest
+from unittest.mock import patch
 
+from homeassistant.util import dt as dt_util
+import pytest
+from pytest_homeassistant.common import async_fire_time_changed
+
+from custom_components.latter.const import CONF_PINNED_ITEMS, STUDIO_REV
+from custom_components.latter.hub_registry import get_system_config_rev
+from custom_components.latter.studio.commands import async_execute_studio_command
+from custom_components.latter.studio.domains.common import CATALOG_RELEVANT_DOMAINS, StudioCommandError
+from custom_components.latter.studio.state_gates import (
+    ResourceChangeGate,
+    is_catalog_relevant_registry_event,
+    parse_subscription_resources,
+    quantize_rssi_bucket,
+)
+from custom_components.latter.wallpapers.store import delete_photo
 from tests.conftest import (
     NODE_BIN as NODE,
     run_studio_node_esm as _run_node_esm,
 )
+from tests.helpers import call_ws, ensure_area, make_jpeg_bytes, make_ws_connection, save_test_photo_bytes
 
 
 @unittest.skipUnless(NODE, "node is not installed")
@@ -631,3 +649,479 @@ async def test_studio_ws_multi_tab_resource_isolation(
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@pytest.mark.asyncio
+async def test_scoped_get_state_subscribe_memo_and_pinned_counts(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify scoped get_state, memoized subscribe, opt-in BLE discovery, live registry_rev, and controls dedup."""
+    _entry, _sys_obj, coord = await setup_latter_hub(
+        hass, with_device=True, with_ble_tag=True
+    )
+    assert coord is not None
+    coord.update_device_config(
+        {
+            **coord.device_data,
+            CONF_PINNED_ITEMS: [
+                {
+                    "kind": "entity",
+                    "target": "light.living_lamp",
+                    "action": "toggle",
+                    "label": "Living Lamp",
+                    "icon": "mdi:lightbulb",
+                    "confirm": False,
+                },
+                {
+                    "kind": "entity",
+                    "target": "light.kitchen_lamp",
+                    "action": "toggle",
+                    "label": "Kitchen Lamp",
+                    "icon": "mdi:lightbulb",
+                    "confirm": False,
+                },
+            ],
+        },
+        mark_applied=True,
+    )
+    uploaded = save_test_photo_bytes(
+        hass, "custom.jpg", make_jpeg_bytes(64, 64), name="Beach Shot"
+    )
+    conn = make_ws_connection(hass)
+    try:
+        # 1) Resource-scoped get_state for discovered omits heavy unrelated slices
+        await call_ws(
+            hass,
+            conn,
+            1,
+            "latter/system/get_state",
+            resources=["discovered"],
+            include_catalog=False,
+            include_locale=False,
+            studio_rev=STUDIO_REV,
+        )
+        part_res = conn.results[-1][1]
+        assert part_res["studio_rev"] == STUDIO_REV
+        assert "discovered_ble_devices" in part_res
+        assert "discovered_latter_devices" in part_res
+        assert "ignored_latter_devices" in part_res
+        for omitted in (
+            "catalog",
+            "system_wallpapers",
+            "locale_strings",
+            "system_controls",
+            "device_prefs",
+            "internal_logs",
+        ):
+            assert omitted not in part_res
+
+        # 2) Resource-scoped get_state with include_logs=True returns internal_logs cleanly
+        await call_ws(
+            hass,
+            conn,
+            2,
+            "latter/system/get_state",
+            resources=["logs"],
+            include_logs=True,
+            include_catalog=False,
+            include_locale=False,
+            studio_rev=STUDIO_REV,
+        )
+        log_res = conn.results[-1][1]
+        assert isinstance(log_res["internal_logs"], list)
+        assert "catalog" not in log_res
+
+        # 3) Retired `sections` argument is rejected by WS schema with invalid_format
+        await call_ws(
+            hass,
+            conn,
+            3,
+            "latter/system/get_state",
+            sections=["no_such_section"],
+            studio_rev=STUDIO_REV,
+        )
+        assert conn.errors[-1][:2] == (3, "invalid_format")
+        conn.errors.clear()
+
+        # 4) Full get_state: M1 presets-only wallpaper_source + Sentence case + pinned_count (#18) + empty survey rows
+        await call_ws(
+            hass,
+            conn,
+            4,
+            "latter/system/get_state",
+            subentry_id=coord.subentry_id,
+            studio_rev=STUDIO_REV,
+        )
+        full_state = conn.results[-1][1]
+        assert "system_controls" not in full_state
+
+        dev_row = next(
+            d
+            for d in full_state["system_devices"]
+            if d["subentry_id"] == coord.subentry_id
+        )
+        tag_row = next(
+            d for d in full_state["system_devices"] if d["subentry_id"] == "sub_tag"
+        )
+        assert dev_row["prefs"]["wallpaper_source"] == full_state["config"]["wallpaper_source"]
+        assert uploaded["id"] != dev_row["prefs"]["wallpaper_source"]
+        assert dev_row["pinned_count"] == 2
+        assert tag_row["pinned_count"] == 0
+        assert dev_row["ble_survey_rows"] == []
+
+        # 5) Resource-scoped subscribe with include_catalog=False, include_locale=False
+        conn.messages.clear()
+        await call_ws(
+            hass,
+            conn,
+            10,
+            "latter/system/subscribe",
+            resources=["system", f"device/{coord.subentry_id}"],
+            include_catalog=False,
+            include_locale=False,
+            studio_rev=STUDIO_REV,
+        )
+        init_evt = conn.messages[-1]["event"]
+        assert "catalog" not in init_evt
+        assert "discovered_ble_devices" not in init_evt
+        assert "locale_strings" not in init_evt
+        assert "session" in init_evt
+        assert init_evt["session"]["role"] == "admin"
+        assert "system.write" in init_evt["session"]["permissions"]
+        assert "device_groups" in init_evt
+        assert "system_config" in init_evt
+        assert "config" in init_evt
+        assert "capabilities" in init_evt
+        assert "device_prefs" in init_evt
+
+        # Unchanged entity tick is completely suppressed by ResourceChangeGate
+        conn.messages.clear()
+        coord.async_update_listeners()
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=1))
+        await hass.async_block_till_done()
+        assert conn.messages == []
+
+        # Registry update wakes catalog_gate even when initial subscribe passed include_catalog=False
+        conn.messages.clear()
+        ensure_area(hass, "Study", area_id="study")
+        await hass.async_block_till_done()
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=2))
+        await hass.async_block_till_done()
+        cat_push = conn.messages[-1]["event"]
+        assert "catalog" in cat_push
+
+        # 6) Second subscriber targeting photos resource receives photo_collections & session
+        conn2 = make_ws_connection(hass)
+        await call_ws(
+            hass,
+            conn2,
+            20,
+            "latter/system/subscribe",
+            resources=["system", "photos"],
+            include_catalog=False,
+            include_locale=False,
+            studio_rev=STUDIO_REV,
+        )
+        init_evt2 = conn2.messages[-1]["event"]
+        assert "photo_collections" in init_evt2
+        assert "config" not in init_evt2
+        assert init_evt2["subscribed_resources"] == ["system", "photos"]
+        for unsub in list(conn.subscriptions.values()):
+            unsub()
+        for unsub in list(conn2.subscriptions.values()):
+            unsub()
+    finally:
+        delete_photo(hass, uploaded["id"])
+
+
+def test_resource_change_gate_rev_stable_slices() -> None:
+    """ResourceChangeGate suppresses unchanged rev-stable slices and passes through mutated slices only."""
+    spec = parse_subscription_resources(["system", "site/primary", "device/sub_a", "presence"])
+    assert spec.site_id == "primary"
+    assert spec.device_subentry_id == "sub_a"
+    assert spec.include_presence is True
+
+    gate = ResourceChangeGate()
+    baseline = {
+        "device_groups": [{"id": "wall_panels"}],
+        "system_config": {"weather_entity": "weather.home"},
+        "config": {"device_group": "wall_panels"},
+        "capabilities": {"has_imu": False},
+        "device_prefs": [{"key": "manual_brightness", "value": 80}],
+        "live": {"area_presence_grid": [{"area_id": "kitchen", "lux": "100"}]},
+    }
+    gate.record_initial(baseline)
+
+    # Identical payload emits nothing
+    same = {k: (dict(v) if isinstance(v, dict) else list(v)) for k, v in baseline.items()}
+    assert gate.filter_unchanged(same) is False
+    assert same == {}
+
+    # Device pref mutation emits only device_prefs
+    dev_mut = {
+        **baseline,
+        "device_prefs": [{"key": "manual_brightness", "value": 60}],
+    }
+    assert gate.filter_unchanged(dev_mut) is True
+    assert list(dev_mut.keys()) == ["device_prefs"]
+
+    # Illuminance / occupancy change emits only live
+    lux_mut = {
+        **baseline,
+        "device_prefs": [{"key": "manual_brightness", "value": 60}],
+        "live": {"area_presence_grid": [{"area_id": "kitchen", "lux": "250"}]},
+    }
+    assert gate.filter_unchanged(lux_mut) is True
+    assert list(lux_mut.keys()) == ["live"]
+    cap_mut = {**lux_mut, "capabilities": {"has_imu": True}}
+    assert gate.filter_unchanged(cap_mut) is True
+    assert list(cap_mut.keys()) == ["capabilities"]
+
+
+@pytest.mark.asyncio
+async def test_expected_config_rev_conflicts_across_all_site_mutations_and_imports(
+    hass: Any, setup_latter_hub: Any, make_esphome_device: Any
+) -> None:
+    """All 11 site-mutating commands + system/device import reject stale expected_config_rev with `conflict`."""
+    _entry, _sys_obj, coord = await setup_latter_hub(hass)
+    assert coord is not None
+    esp_extra, _mac_extra = make_esphome_device(
+        hass, slug="unadopted_panel", mac="aa:bb:cc:dd:ee:99", name="Unadopted Panel"
+    )
+    await async_execute_studio_command(
+        hass,
+        "create_device_group",
+        {"name": "Deletable Target"},
+        scope="system",
+    )
+    stale_rev = get_system_config_rev(hass) + 99
+
+    site_commands: list[tuple[str, dict[str, Any]]] = [
+        ("set_area_fusion", {"area_id": "living_room", "mode": "ble_only"}),
+        ("set_area_illuminance", {"area_id": "living_room", "entity_id": "auto"}),
+        ("set_ble_scanner_offset", {"scanner_source": "AA:BB:CC:DD:EE:FF", "offset_db": 2.0}),
+        (
+            "capture_ble_area_signature",
+            {"area_id": "living_room", "survey_subentry_id": coord.subentry_id},
+        ),
+        ("clear_ble_area_signature", {"area_id": "living_room"}),
+        ("create_device_group", {"name": "Conflict Group"}),
+        ("update_group_baseline", {"group_id": "wall_panels", "config": {"backlight": 55}}),
+        ("delete_device_group", {"group_id": "deletable_target"}),
+        ("apply_batch_device_setting", {"target": "all", "config": {"backlight": 55}}),
+        ("ignore_discovered_device", {"esphome_device_id": esp_extra.id}),
+        ("unignore_discovered_device", {"esphome_device_id": esp_extra.id}),
+    ]
+    assert coord.presence.ble_tracker is not None
+    with patch.object(
+        coord.presence.ble_tracker,
+        "capture_area_signature",
+        return_value={"AA:BB:CC:DD:EE:FF": {"rssi": -55.0, "n": 3}},
+    ):
+        for cmd_name, payload in site_commands:
+            with pytest.raises(StudioCommandError) as exc_info:
+                await async_execute_studio_command(
+                    hass,
+                    cmd_name,
+                    {**payload, "expected_config_rev": stale_rev},
+                    scope="system",
+                )
+            assert (
+                exc_info.value.code == "conflict"
+            ), f"{cmd_name} did not enforce expected_config_rev"
+
+    # System import & device import also reject stale expected_config_rev with `conflict`
+    conn = make_ws_connection(hass)
+    await call_ws(
+        hass,
+        conn,
+        100,
+        "latter/system/command",
+        command="export_system_backup",
+        payload={},
+        studio_rev=STUDIO_REV,
+    )
+    sys_bundle = conn.results[-1][1]["bundle"]
+    await call_ws(
+        hass,
+        conn,
+        101,
+        "latter/system/command",
+        command="import_system_backup",
+        payload={"bundle": sys_bundle, "expected_config_rev": stale_rev},
+        studio_rev=STUDIO_REV,
+    )
+    assert conn.errors[-1][:2] == (101, "conflict")
+
+    await call_ws(
+        hass,
+        conn,
+        102,
+        "latter/device/command",
+        command="export_device_backup",
+        subentry_id=coord.subentry_id,
+        payload={},
+        studio_rev=STUDIO_REV,
+    )
+    dev_bundle = conn.results[-1][1]["bundle"]
+    await call_ws(
+        hass,
+        conn,
+        103,
+        "latter/device/command",
+        command="import_device_backup",
+        subentry_id=coord.subentry_id,
+        payload={"bundle": dev_bundle},
+        expected_config_rev=coord.prefs.device_config_rev + 99,
+        studio_rev=STUDIO_REV,
+    )
+    assert conn.errors[-1][:2] == (103, "conflict")
+
+
+async def test_photo_pagination_groups_subscribe_catalog_filter_and_rssi_deadband(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify browse_photo_library pagination, opt-in include_controls, catalog domain filtering, and 3 dBm RSSI deadband."""
+    entry, _sys_obj, coord = await setup_latter_hub(hass)
+    try:
+        uploaded = save_test_photo_bytes(
+            hass, "sunset.jpg", make_jpeg_bytes(48, 48), name="Sunset Pier"
+        )
+        conn = make_ws_connection(hass)
+
+        # 1) browse_photo_library pagination, filtering, search, exclude_dynamic, and explicit ids lookup
+        await call_ws(
+            hass,
+            conn,
+            1,
+            "latter/system/command",
+            command="browse_photo_library",
+            payload={"page": 1, "page_size": 2, "collection": "__all__"},
+            studio_rev=STUDIO_REV,
+        )
+        assert not conn.errors
+        p1 = conn.results[-1][1]
+        assert len(p1["items"]) == 2
+        assert p1["total"] >= 3
+        assert p1["total_pages"] >= 2
+        assert all("shape=square" in item["thumb_url"] for item in p1["items"])
+
+        await call_ws(
+            hass,
+            conn,
+            2,
+            "latter/system/command",
+            command="browse_photo_library",
+            payload={"query": "Sunset Pier", "collection": "__uploads__", "exclude_dynamic": True},
+            studio_rev=STUDIO_REV,
+        )
+        assert not conn.errors
+        search_res = conn.results[-1][1]
+        assert [item["id"] for item in search_res["items"]] == [uploaded["id"]]
+
+        await call_ws(
+            hass,
+            conn,
+            3,
+            "latter/system/command",
+            command="browse_photo_library",
+            payload={"ids": [uploaded["id"]]},
+            studio_rev=STUDIO_REV,
+        )
+        assert [item["id"] for item in conn.results[-1][1]["items"]] == [uploaded["id"]]
+
+        # 2) Resource-scoped subscribe with "groups" includes device_groups + system_devices[*]["prefs"] and omits retired system_controls
+        sub_conn = make_ws_connection(hass)
+        await call_ws(
+            hass,
+            sub_conn,
+            10,
+            "latter/system/subscribe",
+            resources=["system", f"device/{coord.subentry_id}", "groups"],
+            studio_rev=STUDIO_REV,
+        )
+        evt = sub_conn.messages[0]["event"]
+        assert "device_groups" in evt
+        assert "system_controls" not in evt
+        assert isinstance(evt["system_devices"][0]["prefs"], dict)
+
+        # 3) Catalog-relevant registry event filter ignores unrelated domains (update/sun/zone)
+        assert is_catalog_relevant_registry_event(
+            "entity_registry_updated",
+            {"entity_id": "update.core_update"},
+            CATALOG_RELEVANT_DOMAINS,
+        ) is False
+        assert is_catalog_relevant_registry_event(
+            "entity_registry_updated",
+            {"entity_id": "tts.piper"},
+            CATALOG_RELEVANT_DOMAINS,
+        ) is True
+        assert is_catalog_relevant_registry_event(
+            "area_registry_updated",
+            {"area_id": "living_room"},
+            CATALOG_RELEVANT_DOMAINS,
+        ) is True
+
+        # 4) 3 dBm Wi-Fi RSSI deadband in ResourceChangeGate & live WS entity listener
+        assert quantize_rssi_bucket(-61) == -60
+        assert quantize_rssi_bucket(-60) == -60
+        assert quantize_rssi_bucket(-65) == -66
+        hgate = ResourceChangeGate()
+        hgate.record_initial(
+            {"system_devices": [{"subentry_id": "sub_a", "wifi_rssi": -61}]},
+        )
+        same_bucket = {"system_devices": [{"subentry_id": "sub_a", "wifi_rssi": -60}]}
+        assert hgate.filter_unchanged(same_bucket) is False
+        assert "system_devices" not in same_bucket
+        cross_bucket = {"system_devices": [{"subentry_id": "sub_a", "wifi_rssi": -65}]}
+        assert hgate.filter_unchanged(cross_bucket) is True
+        assert "system_devices" in cross_bucket
+
+        # Live _wi_fi_signal state change within same 3 dBm bucket (-61 -> -60) does NOT wake subscriber!
+        wifi_eid = f"sensor.{coord.device_slug}_wi_fi_signal"
+        hass.states.async_set(wifi_eid, "-61", {"unit_of_measurement": "dBm"})
+        await hass.async_block_till_done()
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=1))
+        await hass.async_block_till_done()
+        sub_conn.messages.clear()
+
+        hass.states.async_set(wifi_eid, "-60", {"unit_of_measurement": "dBm"})
+        await hass.async_block_till_done()
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=2))
+        await hass.async_block_till_done()
+        assert [m for m in sub_conn.messages if m["event"].get("type") == "state"] == []
+    finally:
+        assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+def test_resource_subscription_spec_and_change_gate_precision() -> None:
+    """ResourceSubscriptionSpec isolates slices and ResourceChangeGate deduplicates unchanged live state."""
+    spec = parse_subscription_resources(["system", "device/sub_a", "presence"])
+    assert spec.include_system is True
+    assert spec.device_subentry_id == "sub_a"
+    assert spec.include_presence is True
+    assert spec.include_discovered is False
+    assert spec.include_groups is False
+
+    gate = ResourceChangeGate()
+    grid_v1 = [{"area_id": "living_room", "occupied": True, "occupants": ["pocket_dev"]}]
+    grid_v2 = [{"area_id": "living_room", "occupied": False, "occupants": []}]
+
+    initial = {"live": {"active_area_id": "living_room", "area_presence_grid": grid_v1}}
+    gate.record_initial(initial)
+    assert "area_presence_grid" in initial["live"]
+
+    # Unchanged live slice is stripped cleanly
+    push_same = {"live": {"active_area_id": "living_room", "area_presence_grid": list(grid_v1)}}
+    assert gate.filter_unchanged(push_same) is False
+    assert "live" not in push_same
+
+    # Changed live slice passes through and updates digest
+    push_changed = {"live": {"active_area_id": "living_room", "area_presence_grid": grid_v2}}
+    assert gate.filter_unchanged(push_changed) is True
+    assert push_changed["live"]["area_presence_grid"] == grid_v2
+
+    # Subsequent identical push strips live again
+    push_same_v2 = {"live": {"active_area_id": "living_room", "area_presence_grid": list(grid_v2)}}
+    assert gate.filter_unchanged(push_same_v2) is False
+    assert "live" not in push_same_v2

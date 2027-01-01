@@ -14,12 +14,17 @@ import {
   parseDeviceRuntimeTelemetryRows,
   renderDeviceSystemView,
 } from "../../src/views/device-system-view.js";
-import { setAreaFusionOp, setAreaIlluminanceOp, setBleScannerOffsetOp } from "../../src/state/ble-calibration-ops.js";
-import { setDevicePhotoPoolOp } from "../../src/state/photo-ops.js";
+import {
+  calibrateAreaIlluminanceOp,
+  setAreaFusionOp,
+  setAreaIlluminanceOp,
+  setBleScannerOffsetOp,
+} from "../../src/state/ble-calibration-ops.js";
+import { createPhotoCollectionOp, setDevicePhotoPoolOp } from "../../src/state/photo-ops.js";
 import { createHeadlessStore, flattenWithDirectives } from "./test-harness.js";
 
 describe("SettingsSaveController, WS payloads, conflict revert & lifecycle", () => {
-  it("constructs STUDIO_REV=92 WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
+  it("constructs STUDIO_REV WS payloads with snapshot-isolated saves and expected_config_rev", async () => {
     const { store, wsLog } = createHeadlessStore();
     store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/overview" });
 
@@ -41,7 +46,7 @@ describe("SettingsSaveController, WS payloads, conflict revert & lifecycle", () 
       studio_rev: STUDIO_REV,
     });
 
-    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: 90`
+    // System setting save on System scope sends `subentry_id: null` + `expected_config_rev` + `studio_rev: STUDIO_REV`
     wsLog.length = 0;
     store.applyRoute({ prefix: "/latter", path: "system/presence" });
     store.entity.stageSystemSetting("ble_away_timeout_s", 240, undefined, 60_000);
@@ -981,6 +986,288 @@ describe("SettingsSaveController, WS payloads, conflict revert & lifecycle", () 
     const fusionCalls = sysCmdLog.filter((c) => c.cmd === "set_area_fusion");
     assert.equal(fusionCalls.length, 2);
     assert.deepEqual(fusionCalls[1]?.payload.sensors, ["binary_sensor.a", "binary_sensor.c"]);
+  });
+
+  it("preserves internal_logs across incremental subscription pushes omitting internal_logs", () => {
+    const { store } = createHeadlessStore();
+    store.currentScope = "system";
+    store.currentViewId = "system_tools";
+    store.logsOpen = true;
+
+    store.ingestPayload(
+      {
+        ...(store.state as StudioStatePayload),
+        internal_logs: [
+          {
+            ts: "2026-12-31T08:00:00Z",
+            level: "INFO",
+            source: "custom_components.latter",
+            message: "Initial log entry",
+          },
+        ],
+      },
+      true,
+    );
+    assert.equal(store.state?.internal_logs?.length, 1);
+
+    const incremental = { ...(store.state as StudioStatePayload) };
+    delete (incremental as { internal_logs?: unknown }).internal_logs;
+    store.ingestPayload(incremental, true);
+
+    assert.equal(store.state?.internal_logs?.length, 1);
+    assert.equal(store.state?.internal_logs?.[0]?.message, "Initial log entry");
+
+    store.ingestPayload(
+      {
+        ...(store.state as StudioStatePayload),
+        internal_logs: [],
+      },
+      true,
+    );
+    assert.equal(store.state?.internal_logs?.length, 0);
+  });
+
+  it("passes expected_config_rev on resetDevice, importBackup(device), exportBackup, photo, security, and illuminance commands", async () => {
+    const { store, wsLog } = createHeadlessStore();
+    store.activeSubentryId = "sub_desk";
+    store.deviceSelected = true;
+
+    await store.ws.resetDevice({
+      subentryId: "sub_desk",
+      deviceSettings: true,
+      latterOptions: true,
+      expectedConfigRev: 7,
+    });
+    assert.deepEqual(wsLog.at(-1), {
+      type: "latter/device/command",
+      command: "reset_device",
+      subentry_id: "sub_desk",
+      payload: {
+        device_settings: true,
+        latter_options: true,
+        expected_config_rev: 7,
+      },
+      expected_config_rev: 7,
+      studio_rev: STUDIO_REV,
+    });
+
+    await store.ws.importBackup({
+      scope: "device",
+      bundle: { scope: "device" },
+      targetSubentryId: "sub_desk",
+      expectedConfigRev: 7,
+    });
+    assert.equal(wsLog.at(-1)?.type, "latter/device/command");
+    assert.equal(wsLog.at(-1)?.command, "import_device_backup");
+    assert.equal(wsLog.at(-1)?.expected_config_rev, 7);
+
+    await store.ws.exportBackup("device", "sub_desk");
+    assert.equal(wsLog.at(-1)?.type, "latter/device/command");
+    assert.equal(wsLog.at(-1)?.command, "export_device_backup");
+
+    await store.ws.exportBackup("system");
+    assert.equal(wsLog.at(-1)?.type, "latter/system/command");
+    assert.equal(wsLog.at(-1)?.command, "export_system_backup");
+
+    await createPhotoCollectionOp(store, "Family");
+    const colCall = wsLog.find((m) => m.command === "create_photo_collection");
+    assert.equal((colCall?.payload as Record<string, unknown>)?.expected_config_rev, 3);
+
+    await store.tools.rotateSigningKey();
+    const rotCall = wsLog.find((m) => m.command === "rotate_signing_key");
+    assert.equal((rotCall?.payload as Record<string, unknown>)?.expected_config_rev, 3);
+
+    await calibrateAreaIlluminanceOp(
+      store,
+      { calibratingIlluminanceAreas: new Set(), calibratingAllIlluminance: false },
+      "office",
+    );
+    const calCall = wsLog.find((m) => m.command === "calibrate_area_illuminance");
+    assert.equal((calCall?.payload as Record<string, unknown>)?.expected_config_rev, 3);
+  });
+
+  it("runConfirmedAction retains confirmModal open with modalError on failure and clears busy", async () => {
+    const { store } = createHeadlessStore();
+    store.openConfirm({
+      title: "Delete collection?",
+      consequence: "Removes collection.",
+      confirmLabel: "Delete",
+      danger: true,
+      onConfirm: async () => {
+        throw new Error("Simulated backend rejection");
+      },
+    });
+    assert.equal(store.confirmModal.open, true);
+
+    await store.runConfirmedAction();
+
+    assert.equal(store.confirmModal.open, true);
+    assert.equal(store.confirmModal.busy, false);
+    assert.match(store.modalError, /Simulated backend rejection/);
+    store.hostDisconnected();
+  });
+
+  it("retains backend-gated sections across incremental state frames and handles compact 4 Hz ble_survey_delta", () => {
+    const { store, updateCount, resetUpdates } = createHeadlessStore({
+      locale_strings: { "action.cancel": "Annuler" },
+      ble_area_signatures: [
+        {
+          area_id: "kitchen",
+          area_name: "Kitchen",
+          has_ble_proxy: true,
+          has_signature: true,
+          scanner_count: 2,
+          sample_count: 20,
+          captured_at: "2026-11-24T12:00:00Z",
+        },
+      ],
+      discovered_latter_devices: [
+        {
+          esphome_device_id: "esp_entry",
+          node_name: "latter_entry",
+          title: "Entry Panel",
+          model_label: "Wall Panel",
+          area_name: "Entryway",
+          default_group: "wall_panels",
+        },
+      ],
+      ignored_latter_devices: [
+        {
+          esphome_device_id: "esp_bench",
+          node_name: "latter_bench",
+          title: "Bench Node",
+          model_label: "Bench Node",
+          area_name: "Office",
+          default_group: "wall_panels",
+        },
+      ],
+      device_photo_previews: {
+        wallpaper: {
+          mode: "single",
+          collection: "",
+          collection_name: "",
+          total_count: 1,
+          previews: [{ id: "photo:desk_1", name: "Desk Sunset", kind: "uploaded" }],
+        },
+        screensaver: {
+          mode: "off",
+          collection: "",
+          collection_name: "",
+          total_count: 0,
+          previews: [],
+        },
+      },
+      live: {
+        area_presence_grid: [
+          {
+            area_id: "kitchen",
+            area_name: "Kitchen",
+            is_occupied: true,
+            confidence_pct: 92,
+            occupant_names: ["Alex"],
+          },
+        ],
+      },
+    });
+    store.deviceSelected = true;
+    store.activeSubentryId = "sub_desk";
+    store.state!.system_devices = store.state!.system_devices.map((d) =>
+      d.subentry_id === "sub_desk"
+        ? { ...d, prefs: { do_not_disturb: false, auto_brightness_mode: "ambient_light" } }
+        : d.subentry_id === "sub_pocket"
+          ? { ...d, prefs: { do_not_disturb: true, auto_brightness_mode: "time_schedule" } }
+          : d,
+    );
+
+    const compactSameDevice = {
+      ...structuredClone(store.state!),
+      locale_strings: undefined,
+      discovered_latter_devices: undefined,
+      ignored_latter_devices: undefined,
+      device_photo_previews: undefined,
+    } as unknown as StudioStatePayload;
+    store.ingestPayload(compactSameDevice, false);
+
+    assert.deepEqual(store.state?.locale_strings, { "action.cancel": "Annuler" });
+    assert.ok(store.groups.getBatchControls().some((c) => c.pref_key === "do_not_disturb"));
+    assert.equal(store.state?.discovered_latter_devices?.[0]?.esphome_device_id, "esp_entry");
+    assert.equal(store.state?.ignored_latter_devices?.[0]?.esphome_device_id, "esp_bench");
+    assert.equal(store.state?.device_photo_previews?.wallpaper.previews[0]?.id, "photo:desk_1");
+
+    const mismatchedPush = {
+      ...structuredClone(store.state!),
+      subentry_id: "sub_pocket",
+      locale_strings: undefined,
+      discovered_latter_devices: undefined,
+      ignored_latter_devices: undefined,
+      device_photo_previews: undefined,
+    } as unknown as StudioStatePayload;
+    store.ingestPayload(mismatchedPush, false);
+
+    assert.equal(store.state?.subentry_id, "sub_desk");
+    assert.equal(store.state?.device_photo_previews?.wallpaper.previews[0]?.id, "photo:desk_1");
+    assert.ok(store.groups.getBatchControls().length > 10);
+    assert.equal(store.state?.discovered_latter_devices?.[0]?.esphome_device_id, "esp_entry");
+    assert.equal(store.state?.ignored_latter_devices?.[0]?.esphome_device_id, "esp_bench");
+
+    store.activeSubentryId = "sub_pocket";
+    const switchedPush = {
+      ...structuredClone(store.state!),
+      subentry_id: "sub_pocket",
+      device_photo_previews: undefined,
+      locale_strings: undefined,
+      discovered_latter_devices: undefined,
+      ignored_latter_devices: undefined,
+    } as unknown as StudioStatePayload;
+    store.ingestPayload(switchedPush, false);
+
+    assert.equal(store.state?.subentry_id, "sub_pocket");
+    assert.equal(store.state?.device_photo_previews, undefined);
+    assert.deepEqual(store.state?.locale_strings, { "action.cancel": "Annuler" });
+    assert.ok(store.groups.getBatchControls().length > 10);
+
+    const preDeltaPresenceGrid = store.state?.live.area_presence_grid;
+    const preDeltaSignatures = store.state?.ble_area_signatures;
+    store.bleSurveySubentryId = "sub_desk";
+    store.bleLiveStreamActive = true;
+    resetUpdates();
+    store.applyBleSurveyDelta({
+      type: "ble_survey_delta",
+      subentry_id: "sub_desk",
+      ble_packets_seen: 42,
+      ble_survey_rows: [
+        {
+          scanner_source: "proxy_kitchen",
+          scanner_name: "Kitchen Proxy",
+          area_id: "kitchen",
+          area_name: "Kitchen",
+          raw_rssi: -46,
+          offset_db: 0,
+          effective_rssi: -46,
+          distance_m: 0.9,
+          age_seconds: 0,
+          is_fresh: true,
+          is_winner: true,
+        },
+      ],
+    });
+
+    assert.equal(updateCount(), 1);
+    const deskDev = store.state?.system_devices.find((d) => d.subentry_id === "sub_desk");
+    assert.equal(deskDev?.ble_packets_seen, 42);
+    assert.equal(deskDev?.ble_survey_rows[0]?.effective_rssi, -46);
+    assert.equal(store.state?.live.area_presence_grid, preDeltaPresenceGrid);
+    assert.equal(store.state?.ble_area_signatures, preDeltaSignatures);
+
+    store.bleLiveStreamActive = false;
+    resetUpdates();
+    store.applyBleSurveyDelta({
+      type: "ble_survey_delta",
+      subentry_id: "sub_desk",
+      ble_packets_seen: 99,
+      ble_survey_rows: [],
+    });
+    assert.equal(updateCount(), 0);
   });
 
 });

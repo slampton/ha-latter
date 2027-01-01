@@ -7,6 +7,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  cancelShortcutIconSearchDebounce,
+  clearShortcutEntityOptionsCache,
+  getMemoizedShortcutEntityOptions,
+  scheduleShortcutIconSearchDebounce,
+  type ShortcutEntityCatalogEntry,
+} from "../../src/components/dialogs/shortcut-modal.js";
+import { createHeadlessStore } from "./test-harness.js";
+import {
   APP_MODAL_TITLE_KEYS,
   DEFAULT_GAMES_ITEMS,
   DEVICE_PREF_SPECS_MAP,
@@ -378,5 +386,56 @@ describe("crop-math, alarms, world-clocks, MDI catalog & combobox ranking", () =
     assert.equal(reverseLamp.items[0], "mdi:lightbulb");
     assert.ok(reverseLamp.items.includes("mdi:lamp"));
     assert.ok(reverseLamp.items.indexOf("mdi:lightbulb") < reverseLamp.items.indexOf("mdi:lamp"));
+  });
+
+  it("memoizes shortcut entity options by (catalogRef, domainFilter) and debounces MDI icon search", async () => {
+    clearShortcutEntityOptionsCache();
+    const catalogA: ShortcutEntityCatalogEntry[] = [
+      { id: "light.kitchen", name: "Kitchen", domain: "light", area_name: "Kitchen" },
+      { id: "switch.fan", name: "Fan", domain: "switch", area_name: "Office" },
+    ];
+    let formatCalls = 0;
+    const fmt = (id: string): string => {
+      formatCalls += 1;
+      return `state:${id}`;
+    };
+
+    const first = getMemoizedShortcutEntityOptions(catalogA, "all", fmt);
+    const second = getMemoizedShortcutEntityOptions(catalogA, "all", fmt);
+    assert.equal(first, second);
+    assert.equal(formatCalls, 2);
+
+    const lightsOnly = getMemoizedShortcutEntityOptions(catalogA, "light", fmt);
+    assert.equal(lightsOnly.length, 1);
+    assert.equal(lightsOnly[0]?.id, "light.kitchen");
+    assert.equal(formatCalls, 3);
+
+    assert.equal(getMemoizedShortcutEntityOptions(catalogA, "light", fmt), lightsOnly);
+    assert.equal(formatCalls, 3);
+
+    const catalogB = [...catalogA];
+    const refreshed = getMemoizedShortcutEntityOptions(catalogB, "light", fmt);
+    assert.notEqual(refreshed, lightsOnly);
+    assert.equal(formatCalls, 4);
+    clearShortcutEntityOptionsCache();
+
+    const { store, updateCount, resetUpdates } = createHeadlessStore();
+    store.shortcutModal = { ...store.shortcutModal, open: true, iconSearch: "" };
+    resetUpdates();
+
+    scheduleShortcutIconSearchDebounce(store, "l", 25);
+    scheduleShortcutIconSearchDebounce(store, "la", 25);
+    scheduleShortcutIconSearchDebounce(store, "lamp", 25);
+    assert.equal(store.shortcutModal.iconSearch, "lamp");
+    assert.equal(updateCount(), 0);
+
+    await new Promise((r) => setTimeout(r, 45));
+    assert.equal(updateCount(), 1);
+
+    resetUpdates();
+    scheduleShortcutIconSearchDebounce(store, "sun", 25);
+    cancelShortcutIconSearchDebounce(store);
+    await new Promise((r) => setTimeout(r, 45));
+    assert.equal(updateCount(), 0);
   });
 });

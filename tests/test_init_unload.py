@@ -4,17 +4,27 @@ from __future__ import annotations
 
 import asyncio
 from typing import Any
+import unittest
 
 from homeassistant.config_entries import SOURCE_INTEGRATION_DISCOVERY
 from homeassistant.const import EntityCategory
-from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    area_registry as ar,
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from homeassistant.helpers.entity import _entity_class_requires_readd
 from homeassistant.setup import async_setup_component
+import pytest
 
 from custom_components.latter import (
+    PING_ACTION,
+    async_ping_bound_devices,
     async_remove_config_entry_device,
     async_setup,
 )
+from custom_components.latter.audit_log import get_audit_store
 from custom_components.latter.backup import async_post_backup, async_pre_backup
 from custom_components.latter.binary_sensor import LatterAreaOccupancyBinarySensor
 from custom_components.latter.cameras.stream_hub import _CameraIngest, get_camera_stream_hub
@@ -24,8 +34,14 @@ from custom_components.latter.const import (
     CONF_DEFAULT_SPEAKER,
     CONF_DEVICE_SLUG,
     CONF_ESPHOME_DEVICE_ID,
+    CONF_SITE_ID,
     DOMAIN,
     SUBENTRY_DEVICE,
+)
+from custom_components.latter.coordinator import DeviceConfigSnapshot
+from custom_components.latter.coordinator.hello_manifest import (
+    apply_device_health_update,
+    sync_outdated_firmware_issue,
 )
 from custom_components.latter.device_tracker import LatterBleDeviceTracker
 from custom_components.latter.hub_registry import (
@@ -35,10 +51,17 @@ from custom_components.latter.hub_registry import (
     register_studio_subscriber,
 )
 from custom_components.latter.media.state_payload import build_active_media_payload
+from custom_components.latter.protocol_specs import PROTOCOL_V1_DATA
 from custom_components.latter.repairs import (
     LinkMaPlayerRepairFlow,
     async_audit_coordinator_health,
     async_create_fix_flow,
+)
+from custom_components.latter.repairs_keys import (
+    ISSUE_CRASHED,
+    device_health_issue_id,
+    missing_mapped_entity_issue_id,
+    outdated_firmware_issue_id,
 )
 from custom_components.latter.sensor import (
     LatterAreaOccupantsSensor,
@@ -47,7 +70,15 @@ from custom_components.latter.sensor import (
     LatterPersonCurrentFloorSensor,
     format_bounded_occupant_names,
 )
+from custom_components.latter.studio.bus import (
+    LocalSiteBackend,
+    get_command_bus,
+    get_query_bus,
+    get_site_backend,
+)
 from custom_components.latter.studio.domains.system import build_studio_state_payload
+from custom_components.latter.system_hub import LatterSystemHub
+from tests.helpers import TEST_CORE_REV
 from tests.helpers.ha_setup import (
     add_mock_entry,
     ensure_area,
@@ -619,3 +650,292 @@ async def test_global_store_prunes_unrecognized_keys(hass: Any) -> None:
     assert isinstance(persisted, dict)
     assert "sip_server" not in persisted
     assert persisted[CONF_WEATHER_ENTITY] == "weather.home"
+
+
+async def test_system_hub_snapshot_plain_lock_and_serialized_mutations(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify system_hub orchestration, DeviceConfigSnapshot, plain asyncio.Lock, no double-apply, and serialized mutations."""
+    entry, sys_obj, coord = await setup_latter_hub(hass, with_device=True)
+    assert coord is not None
+
+    # 1) Orchestration-tier LatterSystemHub + Studio buses + LocalSiteBackend without double-DI hooks
+    assert isinstance(sys_obj, LatterSystemHub)
+    assert not hasattr(sys_obj, "hooks")
+    dd = get_domain_data(hass)
+    assert not hasattr(dd, "app_container")
+    assert not hasattr(dd, "hub_hooks")
+    assert not hasattr(dd, "rpc_receiver_factory")
+    cmd_bus = get_command_bus(hass)
+    qry_bus = get_query_bus(hass)
+    site_backend = get_site_backend(hass)
+    assert dd.command_bus is cmd_bus
+    assert dd.query_bus is qry_bus
+    assert isinstance(site_backend, LocalSiteBackend)
+    assert site_backend.site_id == "primary"
+
+    # 1b) coord.cfg returns immutable pre-cleaned DeviceConfigSnapshot with O(1) cache identity
+    snap1 = coord.cfg
+    snap2 = coord.cfg
+    assert isinstance(snap1, DeviceConfigSnapshot)
+    assert snap1 is snap2
+    assert coord.prefs.tools_items_csv == snap1.tools_items_csv
+
+    # 2) coordinator.config_lock is a plain stdlib asyncio.Lock (non-reentrant)
+    assert type(coord.config_lock) is asyncio.Lock
+    async with coord.config_lock:
+        assert coord.config_lock.locked() is True
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(coord.config_lock.acquire(), timeout=0.02)
+
+    # 3) update_device_config(..., mark_applied=True) suppresses redundant update-listener apply
+    apply_calls = 0
+    orig_apply = coord.async_apply_options
+
+    async def _counting_apply() -> None:
+        nonlocal apply_calls
+        apply_calls += 1
+        await orig_apply()
+
+    coord.async_apply_options = _counting_apply  # type: ignore[method-assign]
+    async with coord.config_lock:
+        coord.update_device_config(
+            {**coord.device_data, "manual_brightness": 61}, mark_applied=True
+        )
+    await hass.async_block_till_done()
+    assert apply_calls == 0
+    assert coord.cfg is not snap1
+
+    # 4) Concurrent async_mutate_device_config calls serialize under config_lock without lost writes
+    await asyncio.gather(
+        coord.prefs.async_mutate_device_config(
+            lambda cur: {**cur, "manual_brightness": 62}, apply_options=False
+        ),
+        coord.prefs.async_mutate_device_config(
+            lambda cur: {**cur, "alert_volume": 44}, apply_options=False
+        ),
+    )
+    assert coord.device_data["manual_brightness"] == 62
+    assert coord.device_data["alert_volume"] == 44
+
+    assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+async def test_locale_domain_data_rollback_deepcopy_and_multisite_uninstall(
+    hass: Any,
+    setup_latter_hub: Any,
+) -> None:
+    """Verify zero module locale globals, deep-copy rollback snapshots, and multi-site audit uninstall cleanup."""
+    from pathlib import Path
+
+    from homeassistant.helpers.storage import Store
+
+    from custom_components.latter import async_remove_entry
+    from custom_components.latter.audit_log import (
+        AUDIT_STORAGE_VERSION,
+        audit_storage_key_for_site,
+    )
+    from custom_components.latter.hub_registry import reset_domain_runtime_caches
+    from custom_components.latter.studio.domains import common as common_mod
+
+    # 1) No module-level mutable locale globals remain on studio/domains/common.py
+    for removed_attr in (
+        "_LOCALE_OVERLAYS_CACHE",
+        "_LOCALES_LOADED",
+        "_LOCALES_PRELOAD_SCHEDULED",
+        "_LOCALES_PRELOAD_TASKS",
+    ):
+        assert not hasattr(common_mod, removed_attr)
+
+    entry, _sys_obj, coord = await setup_latter_hub(hass, with_device=True)
+    assert coord is not None
+
+    # 2) Pending locale preload tasks & cache on LatterDomainData are cleaned up by reset_domain_runtime_caches
+    dd = get_domain_data(hass)
+    dd.studio_locale_overlays["fr"] = {"hello": "Bonjour"}
+    dd.studio_locales_loaded = True
+    dd.studio_locales_preload_scheduled = True
+    blocker = asyncio.Event()
+    pending_task: asyncio.Task[None] = asyncio.create_task(blocker.wait())
+    dd.studio_locales_preload_tasks.add(pending_task)
+    reset_domain_runtime_caches(hass)
+    assert dd.studio_locale_overlays == {}
+    assert dd.studio_locales_loaded is False
+    assert dd.studio_locales_preload_scheduled is False
+    assert not dd.studio_locales_preload_tasks
+    with pytest.raises(asyncio.CancelledError):
+        await pending_task
+
+    # 3) CoordinatorPrefs.capture_rollback_snapshot deep-copies nested mutable lists/dicts
+    coord.update_device_config(
+        {
+            **coord.device_data,
+            CONF_SITE_ID: "guest_house",
+            "dock_items": ["home", "music"],
+        },
+        mark_applied=True,
+    )
+    coord.prefs.applied_options_snapshot["nested_meta"] = {"items": ["orig"]}
+    snap = coord.prefs.capture_rollback_snapshot()
+
+    coord.device_data["dock_items"].append("corrupted")
+    coord.prefs.applied_options_snapshot["nested_meta"]["items"].append("corrupted")
+    assert snap["device_data"]["dock_items"] == ["home", "music"]
+    assert snap["applied_options_snapshot"]["nested_meta"]["items"] == ["orig"]
+
+    async with coord.config_lock:
+        await coord.prefs.async_restore_rollback_snapshot_locked(snap)
+    assert coord.device_data["dock_items"] == ["home", "music"]
+    assert coord.prefs.applied_options_snapshot["nested_meta"]["items"] == ["orig"]
+
+    # 4) async_remove_entry removes ALL site-scoped audit log files (default, subentry site_id, active SiteRuntime, and disk orphan)
+    for site_id in ("primary", "guest_house", "cabin"):
+        st = get_audit_store(hass, site_id)
+        st.record(action=f"evt_{site_id}", message=f"persisted {site_id}")
+        await st.async_flush(close=False)
+
+    stores_by_site = {
+        site_id: Store[dict[str, Any]](
+            hass, AUDIT_STORAGE_VERSION, audit_storage_key_for_site(site_id)
+        )
+        for site_id in ("primary", "guest_house", "cabin")
+    }
+    for site_id, st_probe in stores_by_site.items():
+        loaded = await st_probe.async_load()
+        assert isinstance(loaded, dict) and loaded.get("entries"), (
+            f"Expected persisted audit store for {site_id}"
+        )
+
+    get_domain_data(hass).sites.pop("guest_house", None)
+    orphan_site = "retired_annex"
+    orphan_key = audit_storage_key_for_site(orphan_site)
+    orphan_store = Store[dict[str, Any]](hass, AUDIT_STORAGE_VERSION, orphan_key)
+    await orphan_store.async_save(
+        {"version": 1, "site_id": orphan_site, "entries": [{"action": "old"}]}
+    )
+    storage_dir = Path(hass.config.path(".storage"))
+    orphan_file = storage_dir / orphan_key
+
+    def _seed_orphan() -> None:
+        storage_dir.mkdir(parents=True, exist_ok=True)
+        orphan_file.write_text("{}", encoding="utf-8")
+
+    await hass.async_add_executor_job(_seed_orphan)
+    try:
+        assert await hass.config_entries.async_unload(entry.entry_id) is True
+        await hass.config_entries.async_remove(entry.entry_id)
+        await async_remove_entry(hass, entry)
+
+        for site_id, st_probe in stores_by_site.items():
+            assert await st_probe.async_load() is None, (
+                f"Audit store for {site_id} was not removed on uninstall"
+            )
+        assert await orphan_store.async_load() is None
+        assert get_domain_data(hass).sites == {}
+    finally:
+        await hass.async_add_executor_job(
+            lambda: orphan_file.unlink(missing_ok=True)
+        )
+
+
+async def test_repair_issues_record_config_entry_id(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Repair issues created via `repairs.py` and `hello_prefs.py` bind `config_entry_id == entry.entry_id`."""
+    entry, _sys_obj, coord = await setup_latter_hub(hass, with_device=True)
+    issue_reg = ir.async_get(hass)
+
+    # 1. repairs.py: missing_mapped_entity
+    coord.update_device_config(
+        {**coord.device_data, CONF_DEFAULT_SPEAKER: "media_player.nonexistent_ghost"},
+        bump_prefs_seq=False,
+        mark_applied=True,
+    )
+    async_audit_coordinator_health(hass, coord)
+    missing_issue = issue_reg.async_get_issue(
+        DOMAIN, missing_mapped_entity_issue_id(coord.subentry_id)
+    )
+    assert missing_issue is not None
+    assert missing_issue.config_entry_id == entry.entry_id
+
+    # 2. hello_prefs.py: device_crashed
+    apply_device_health_update(
+        coord,
+        {"core_rev": TEST_CORE_REV, "reset": "panic", "crash": 1},
+        "boot_wave8_crash",
+    )
+    crash_issue = issue_reg.async_get_issue(
+        DOMAIN, device_health_issue_id(ISSUE_CRASHED, coord.subentry_id)
+    )
+    assert crash_issue is not None
+    assert crash_issue.config_entry_id == entry.entry_id
+
+    # 3. hello_prefs.py: outdated_firmware (proto_rev < MIN_PROTOCOL_REV)
+    coord.runtime.hello_manifest = {"core_rev": TEST_CORE_REV, "proto_rev": 0}
+    sync_outdated_firmware_issue(coord)
+    outdated_issue = issue_reg.async_get_issue(
+        DOMAIN, outdated_firmware_issue_id(coord.subentry_id)
+    )
+    assert outdated_issue is not None
+    assert outdated_issue.config_entry_id == entry.entry_id
+
+    assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+class TestPingBoundDevices(unittest.TestCase):
+    """After setup, every bound Device with a registered latter_ping action is pinged once."""
+
+    def _run(self, device_ids, registered, failing=()):
+        calls: list[str] = []
+        errors: list[str] = []
+
+        def resolve(dev_id: str, action: str) -> str | None:
+            self.assertEqual(action, "latter_ping")
+            node = registered.get(dev_id)
+            return f"{node}_{action}" if node else None
+
+        async def call(service: str) -> None:
+            calls.append(service)
+            if service in failing:
+                raise RuntimeError("device dropped")
+
+        pinged = asyncio.run(
+            async_ping_bound_devices(
+                device_ids, resolve, call, lambda service, err: errors.append(service)
+            )
+        )
+        return pinged, calls, errors
+
+    def test_pings_each_online_device(self) -> None:
+        pinged, calls, errors = self._run(
+            ["dev_a", "dev_b"], {"dev_a": "pocket", "dev_b": "desk"}
+        )
+        self.assertEqual(pinged, ["pocket_latter_ping", "desk_latter_ping"])
+        self.assertEqual(calls, pinged)
+        self.assertEqual(errors, [])
+
+    def test_skips_offline_unbound_and_duplicate_devices(self) -> None:
+        pinged, calls, _ = self._run(
+            ["dev_a", None, "", "dev_offline", "dev_a"], {"dev_a": "pocket"}
+        )
+        self.assertEqual(pinged, ["pocket_latter_ping"])
+        self.assertEqual(calls, ["pocket_latter_ping"])
+
+    def test_one_failure_does_not_stop_the_rest(self) -> None:
+        pinged, calls, errors = self._run(
+            ["dev_a", "dev_b"],
+            {"dev_a": "pocket", "dev_b": "desk"},
+            failing={"pocket_latter_ping"},
+        )
+        self.assertEqual(calls, ["pocket_latter_ping", "desk_latter_ping"])
+        self.assertEqual(pinged, ["desk_latter_ping"])
+        self.assertEqual(errors, ["pocket_latter_ping"])
+
+    def test_no_devices(self) -> None:
+        pinged, calls, errors = self._run([], {})
+        self.assertEqual((pinged, calls, errors), ([], [], []))
+
+    def test_action_matches_protocol_contract(self) -> None:
+        """`PING_ACTION` matches the canonical Protocol v1 `latter_ping` device action."""
+        self.assertEqual(PING_ACTION, "latter_ping")
+        self.assertIn(PING_ACTION, PROTOCOL_V1_DATA["device_actions"])

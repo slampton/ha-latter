@@ -10,6 +10,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from homeassistant.components import camera as ha_camera, ffmpeg as ha_ffmpeg
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import area_registry as ar
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 import pytest
@@ -17,6 +19,7 @@ from pytest_homeassistant.common import async_fire_time_changed
 
 from custom_components.latter.const import (
     CONF_CAMERA_ENTITIES,
+    CONF_DEFAULT_AREA,
     CONF_DEVICE_SLUG,
     CONF_DO_NOT_DISTURB,
     CONF_ESPHOME_DEVICE_ID,
@@ -28,6 +31,8 @@ from custom_components.latter.intercom.call_hub import (
     MAX_CALL_DURATION_S,
     MAX_CONCURRENT_CALLS,
     RING_TIMEOUT_S,
+    CallHub,
+    _coord_area_info,
     async_shutdown_call_hubs,
     get_call_hub,
 )
@@ -44,12 +49,15 @@ from custom_components.latter.intercom.session import (
     INTERCOM_FRAME_PCM_BYTES,
     INTERCOM_FRAME_TOTAL_BYTES,
     INTERCOM_SILENCE_PCM,
+    CallParticipant,
+    CallSession,
     build_streaming_wav_header,
     pack_audio_frame,
     queue_put_drop_oldest,
     unpack_audio_frame,
 )
 from tests.helpers import (
+    FakeFfmpegSubproc,
     ensure_area,
     make_subentry,
     mock_service,
@@ -58,42 +66,8 @@ from tests.helpers import (
 )
 
 
-class _FakeStdout:
-    def __init__(self, chunks: list[bytes], stop_event: asyncio.Event) -> None:
-        self._chunks = list(chunks)
-        self._idx = 0
-        self._stop_event = stop_event
-
-    async def read(self, _n: int = -1) -> bytes:
-        if self._idx < len(self._chunks):
-            data = self._chunks[self._idx]
-            self._idx += 1
-            return data
-        await self._stop_event.wait()
-        return b""
-
-
-class _FakeProc:
-    def __init__(self, chunks: list[bytes]) -> None:
-        self._stop_event = asyncio.Event()
-        self.stdout = _FakeStdout(chunks, self._stop_event)
-        self.returncode: int | None = None
-        self.terminated = False
-
-    def terminate(self) -> None:
-        self.terminated = True
-        self.returncode = 0
-        self._stop_event.set()
-
-    def kill(self) -> None:
-        self.terminated = True
-        self.returncode = -9
-        self._stop_event.set()
-
-    async def wait(self) -> int:
-        if self.returncode is None:
-            self.returncode = 0
-        return self.returncode
+def _make_stalling_intercom_proc(chunks: list[bytes]) -> FakeFfmpegSubproc:
+    return FakeFfmpegSubproc(chunks, stall_after=True)
 
 
 def test_intercom_session_wire_codec_and_wav_header() -> None:
@@ -433,9 +407,9 @@ async def test_intercom_real_ws_relay_and_doorbell_tx_wav_wire(
             return "rtsp://10.0.0.10/porch"
 
         downlink_chunk = b"\x33\x44" * 320
-        fake_proc = _FakeProc([downlink_chunk])
+        fake_proc = _make_stalling_intercom_proc([downlink_chunk])
 
-        async def _spawn_rx(*_cmd: str, **_kw: Any) -> _FakeProc:
+        async def _spawn_rx(*_cmd: str, **_kw: Any) -> _make_stalling_intercom_proc:
             return fake_proc
 
         with monkeypatch.context() as mp:
@@ -620,3 +594,67 @@ async def test_intercom_audit_regressions(
     finally:
         await async_shutdown_call_hubs(hass)
         assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+def test_intercom_uplink_validation_and_default_area(
+    hass: HomeAssistant,
+) -> None:
+    """Device-to-Device uplink validates header/TALKING/PTT; _coord_area_info reads default area."""
+    hub = CallHub(hass)
+    sess = CallSession(
+        call_id="c_test1",
+        kind="device",
+        state="active",
+        caller_subentry_id="sub_a",
+        target_id="desk_b",
+        target_name="Desk B",
+    )
+    part_a = CallParticipant(
+        subentry_id="sub_a",
+        device_slug="desk_a",
+        device_name="Desk A",
+        duplex="ptt",
+        muted=False,
+        talking=False,
+        connected=True,
+    )
+    part_b = CallParticipant(
+        subentry_id="sub_b",
+        device_slug="desk_b",
+        device_name="Desk B",
+        duplex="full",
+        muted=False,
+        talking=True,
+        connected=True,
+    )
+    sess.participants = {"sub_a": part_a, "sub_b": part_b}
+    hub._sessions[sess.call_id] = sess
+
+    pcm = b"\x01\x00" * (INTERCOM_FRAME_PCM_BYTES // 2)
+    valid_talking = pack_audio_frame(pcm, seq=1, ts_ms=20, flags=INTERCOM_FLAG_TALKING)
+    valid_silent = pack_audio_frame(pcm, seq=2, ts_ms=40, flags=0)
+
+    # PTT not talking -> dropped
+    hub.route_uplink_frame("c_test1", "sub_a", valid_talking)
+    assert part_b.rx_queue.empty()
+
+    # PTT talking + malformed frame -> dropped
+    part_a.talking = True
+    hub.route_uplink_frame("c_test1", "sub_a", b"not-a-valid-latter-frame")
+    assert part_b.rx_queue.empty()
+
+    # PTT talking + missing TALKING flag -> dropped
+    hub.route_uplink_frame("c_test1", "sub_a", valid_silent)
+    assert part_b.rx_queue.empty()
+
+    # Valid talking frame -> forwarded
+    hub.route_uplink_frame("c_test1", "sub_a", valid_talking)
+    assert part_b.rx_queue.qsize() == 1
+
+    # M-17: _coord_area_info resolves configured_default_area when active_area_id is empty
+    area = ar.async_get(hass).async_create("Studio")
+    coord = SimpleNamespace(
+        presence=SimpleNamespace(active_area_id="", configured_default_area=area.id),
+        get_opt=lambda k, d="": area.id if k == CONF_DEFAULT_AREA else d,
+    )
+    assert _coord_area_info(hass, coord) == (area.id, "Studio")

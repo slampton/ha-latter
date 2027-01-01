@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+from collections import OrderedDict
 import json
 import time
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from homeassistant.core import Event, SupportsResponse
 from homeassistant.helpers import device_registry as dr
+import pytest
 
 from custom_components.latter.const import (
     CONF_BLE_AUTO_SWITCH,
@@ -17,8 +21,15 @@ from custom_components.latter.const import (
     CONF_THEME_COLOR_HEX,
     DEFAULT_BLE_BEACON_UUID,
     MIN_PROTOCOL_REV,
+    PROTOCOL_CAP_BITS,
+    RPC_DEVICE_HELLO,
+    RPC_DISPLAY_STATE,
     STUDIO_REV,
     SUPPORTED_PROTOCOL_REV,
+)
+from custom_components.latter.coordinator.protocol_transport import (
+    _MAX_PREFS_PATCH_KEYS,
+    CoordinatorTransport,
 )
 from custom_components.latter.feeds import (
     apply_coordinator_calendar_snapshot,
@@ -31,6 +42,7 @@ from custom_components.latter.hub_registry import (
     peek_domain_data,
     register_studio_subscriber,
 )
+from custom_components.latter.mdi_pack import get_mdi_catalog, mdi_icon_hash
 from custom_components.latter.media.lyrics import async_push_music_lyrics
 from custom_components.latter.media.state_payload import build_active_media_payload
 from custom_components.latter.presence.ble_fabric import (
@@ -42,6 +54,7 @@ from custom_components.latter.presence.ble_tracker import (
     SURVEY_RETENTION_SECONDS,
     LatterNativeBleTracker,
 )
+from custom_components.latter.protocol_codec import DomainPayloadPacker
 from custom_components.latter.services.rpc_dispatcher import async_dispatch_bound_rpc
 from custom_components.latter.services.rpc_slots import async_push_browse_slots
 from custom_components.latter.studio.domains.system import (
@@ -52,12 +65,15 @@ from tests.helpers import (
     TEST_CORE_REV,
     ensure_area,
     ensure_bluetooth_manager,
+    fire_latter_rpc,
+    flush_debouncers,
     get_service_calls,
     inject_ble_adv,
     make_ibeacon_service_info,
     mock_service,
     register_entity,
     seed_ble_proxies,
+    set_esphome_available,
 )
 
 
@@ -618,3 +634,354 @@ async def test_studio_ble_dirty_rev_notifications_offline_status_and_controls_si
     )
     assert dev_a["prefs"]["wallpaper_source"] != dev_b["prefs"]["wallpaper_source"]
     assert dev_b["prefs"]["wallpaper_source"] == "preset:aurora"
+
+
+@pytest.mark.asyncio
+async def test_dynamic_icon_lru_evicts_and_repushes() -> None:
+    """CoordinatorTransport mirrors firmware 64-slot / 24 KB LRU and re-pushes evicted icons."""
+    cat = get_mdi_catalog()
+    cat.preload()
+    hass = MagicMock()
+    hass.services = MagicMock()
+    hass.services.async_call = AsyncMock()
+    hass.async_add_executor_job = AsyncMock(side_effect=lambda fn, *args: fn(*args))
+
+    coord = SimpleNamespace(
+        hass=hass,
+        esphome_device_id="dev1",
+        is_cleaned_up=False,
+        is_ble_tag=False,
+        supports_icon_cache=True,
+        firmware_proto_caps=1 << PROTOCOL_CAP_BITS["icon_cache"],
+    )
+    transport = SimpleNamespace(
+        _coord=coord,
+        entered_hibernate=False,
+        pushed_icon_hashes=OrderedDict(),
+        packer=DomainPayloadPacker(epoch=11),
+        is_transport_unavailable=lambda: False,
+    )
+
+    # Collect 70 distinct non-core icon hashes from catalog directly via known slugs
+    # Push abacus first, then flood 66 synthetic entries into the LRU to force eviction
+    assert await CoordinatorTransport.async_push_non_core_icons(
+        transport, ["mdi:abacus"], svc="desk_latter_push_v1"
+    )
+    h_abacus = mdi_icon_hash("mdi:abacus")
+    assert h_abacus in transport.pushed_icon_hashes
+    first_calls = hass.services.async_call.await_count
+
+    # Simulate 65 subsequent dynamic icons entering the 64-slot cache
+    fake_icons = {
+        f"{0x20000000 + i:08x}": base64.b64encode(b"x" * 16).decode("ascii")
+        for i in range(65)
+    }
+    CoordinatorTransport._record_pushed_icon_map(transport, fake_icons)
+    assert len(transport.pushed_icon_hashes) <= 64
+    assert h_abacus not in transport.pushed_icon_hashes
+
+    # Re-requesting mdi:abacus now re-pushes it instead of silently assuming firmware still has it
+    assert await CoordinatorTransport.async_push_non_core_icons(
+        transport, ["mdi:abacus"], svc="desk_latter_push_v1"
+    )
+    assert hass.services.async_call.await_count > first_calls
+    assert h_abacus in transport.pushed_icon_hashes
+
+    # Ephemeral browse icons stay tracked separately and clear persistent tracking on 64-slot combined overflow
+    transport.pushed_icon_hashes.clear()
+    assert await CoordinatorTransport.async_push_non_core_icons(
+        transport, ["mdi:abacus"], svc="desk_latter_push_v1"
+    )
+    assert await CoordinatorTransport.async_push_non_core_icons(
+        transport, ["mdi:account-cowboy-hat"], svc="desk_latter_push_v1", ephemeral=True
+    )
+    h_cowboy = mdi_icon_hash("mdi:account-cowboy-hat")
+    assert h_cowboy not in transport.pushed_icon_hashes
+    assert h_cowboy in transport._ephemeral_icon_bytes
+    overflow_eph = {
+        f"{0x30000000 + i:08x}": base64.b64encode(b"y" * 16).decode("ascii")
+        for i in range(65)
+    }
+    CoordinatorTransport._record_pushed_icon_map(transport, overflow_eph, ephemeral=True)
+    assert len(transport.pushed_icon_hashes) == 0
+    assert len(transport._ephemeral_icon_bytes) == 0
+
+
+async def test_incremental_device_prefs_patch_and_granular_domain_invalidation(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify device_prefs_patch delta pushes, >12-key full fallback, and split domain isolation."""
+    entry, _sys_obj, coord = await setup_latter_hub(hass, with_device=True)
+    try:
+        calls = get_service_calls(hass)
+
+        # 1. Cold push establishes full device_prefs baseline
+        coord.transport.clear_last_pushed_proto()
+        calls.clear()
+        await coord.transport.async_push_dirty_proto_domains()
+        prefs_calls = [
+            c
+            for c in calls
+            if c.service.endswith("_latter_push_v1")
+            and c.data.get("domain") in ("device_prefs", "device_prefs_patch")
+        ]
+        assert len(prefs_calls) == 1
+        assert prefs_calls[0].data["domain"] == "device_prefs"
+        rev_full_1 = int(json.loads(str(prefs_calls[0].data["payload"]))["r"])
+
+        # 2. Unchanged push emits zero prefs frames
+        calls.clear()
+        await coord.transport.async_push_dirty_proto_domains()
+        assert not [
+            c
+            for c in calls
+            if c.service.endswith("_latter_push_v1")
+            and c.data.get("domain") in ("device_prefs", "device_prefs_patch")
+        ]
+
+        # 3. Updating 2 keys pushes compact `device_prefs_patch` with strictly higher shared rev
+        calls.clear()
+        await coord.async_update_device_prefs(
+            {"day_brightness": 88, "do_not_disturb": True}
+        )
+        await flush_debouncers(hass)
+        patch_calls = [
+            c
+            for c in calls
+            if c.service.endswith("_latter_push_v1")
+            and c.data.get("domain") in ("device_prefs", "device_prefs_patch")
+        ]
+        assert len(patch_calls) == 1
+        assert patch_calls[0].data["domain"] == "device_prefs_patch"
+        patch_env = json.loads(str(patch_calls[0].data["payload"]))
+        rev_patch = int(patch_env["r"])
+        assert rev_patch > rev_full_1
+        assert patch_env["d"]["changes"]["day_brightness"] == 88
+        assert patch_env["d"]["changes"]["do_not_disturb"] is True
+
+        # 4. Updating > _MAX_PREFS_PATCH_KEYS (13 keys) falls back to full `device_prefs`
+        calls.clear()
+        bulk_updates = {
+            "day_brightness": 72,
+            "night_brightness": 18,
+            "manual_brightness": 65,
+            "day_start_hour": 6,
+            "night_start_hour": 21,
+            "alert_volume": 75,
+            "volume_step_size": 8,
+            "do_not_disturb": False,
+            "dnd_allow_critical": False,
+            "home_show_date": False,
+            "home_show_time": False,
+            "home_show_weather": False,
+            "home_show_battery": False,
+        }
+        assert len(bulk_updates) > _MAX_PREFS_PATCH_KEYS
+        await coord.async_update_device_prefs(bulk_updates)
+        await flush_debouncers(hass)
+        bulk_calls = [
+            c
+            for c in calls
+            if c.service.endswith("_latter_push_v1")
+            and c.data.get("domain") in ("device_prefs", "device_prefs_patch")
+        ]
+        assert len(bulk_calls) == 1
+        assert bulk_calls[0].data["domain"] == "device_prefs"
+        rev_full_2 = int(json.loads(str(bulk_calls[0].data["payload"]))["r"])
+        assert rev_full_2 > rev_patch
+
+        # 5. Packer unit check: patch shares monotonic rev with full snapshot
+        packer = DomainPayloadPacker(epoch=77)
+        r1, _ = packer.pack("device_prefs", *(["0"] * 94))
+        r2, patch_wire = packer.pack_device_prefs_patch(2, 0, 0, {"day_brightness": 91})
+        r3, _ = packer.pack("device_prefs", *(["0"] * 94))
+        assert (r1, r2, r3) == (1, 2, 3)
+        assert json.loads(patch_wire)["d"]["changes"] == {"day_brightness": 91}
+
+        # 6. Granular domain invalidation: notifications & wallpaper updates do not dirty area_telemetry
+        coord.domain_cache.get_area_telemetry_payload()
+        coord.domain_cache.get_device_media_urls_payload()
+        coord.domain_cache.get_device_runtime_config_payload()
+        assert coord.domain_cache.get_payload("area_telemetry") is not None
+        assert coord.domain_cache.get_payload("device_media_urls") is not None
+        assert coord.domain_cache.get_payload("device_runtime_config") is not None
+
+        coord.invalidate_domains("device_media_urls")
+        assert coord.domain_cache.get_payload("device_media_urls") is None
+        assert coord.domain_cache.get_payload("area_telemetry") is not None
+        assert coord.domain_cache.get_payload("device_runtime_config") is not None
+
+        coord.domain_cache.get_device_media_urls_payload()
+        coord.intercom.async_dispatch_notification(
+            title="Test", message="Isolated alert", priority="normal", duration=10
+        )
+        assert coord.domain_cache.get_payload("area_telemetry") is not None
+        assert coord.domain_cache.get_payload("device_media_urls") is not None
+        assert coord.domain_cache.get_payload("device_runtime_config") is not None
+    finally:
+        assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+async def test_same_boot_delta_sync_vs_cold_boot(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify [B-2] same-boot reconnect skips unchanged domains while re-provisioning PIN session key."""
+    entry, _sys_obj, coord = await setup_latter_hub(hass, with_device=True)
+    calls = get_service_calls(hass)
+    manifest_raw = dict(coord.hardware_manifest)
+
+    with patch(
+        "custom_components.latter.coordinator.protocol_transport.async_call_later",
+        return_value=lambda: None,
+    ):
+        # Initial cold boot `b007aa01` pushes all domains and provisions PIN key
+        calls.clear()
+        await coord.async_handle_device_hello(
+            boot_id="b007aa01",
+            manifest_raw=manifest_raw,
+            prefs_seq=coord.prefs.prefs_seq,
+            dirty_prefs=None,
+        )
+        await flush_debouncers(hass)
+        initial_domains = {
+            c.data.get("domain")
+            for c in calls
+            if c.service.endswith("_latter_push_v1")
+        }
+        assert {"area_telemetry", "device_media_urls", "device_runtime_config", "active_media", "weather_forecast", "device_prefs"} <= initial_domains
+        boot1_kid = coord.transport.pin_key_id
+        assert len(boot1_kid) == 8
+
+        # Transient Wi-Fi drop + reconnect with SAME `boot_id` -> retains _last_pushed_proto AND keeps derived PIN key without any set_pin_key RPC!
+        set_esphome_available(hass, coord.device_slug, False)
+        await hass.async_block_till_done()
+        calls.clear()
+
+        set_esphome_available(hass, coord.device_slug, True)
+        fire_latter_rpc(
+            hass,
+            str(coord.esphome_device_id),
+            "b007aa01",
+            2,
+            RPC_DEVICE_HELLO,
+            {
+                "boot_id": "b007aa01",
+                "manifest": manifest_raw,
+                "prefs_seq": coord.prefs.prefs_seq,
+            },
+        )
+        await hass.async_block_till_done()
+        await flush_debouncers(hass)
+        same_boot_pushes = [c for c in calls if c.service.endswith("_latter_push_v1")]
+        same_boot_pin_keys = [
+            c
+            for c in calls
+            if c.service.endswith("_latter_device_command")
+            and str(c.data.get("command") or "").startswith("set_pin_key:")
+        ]
+        assert same_boot_pushes == []
+        assert same_boot_pin_keys == []
+        assert coord.transport.pin_key_id == boot1_kid
+
+        # New `boot_id` (`b007aa02`) forces full snapshot push of all domains and derives a fresh HKDF key_id
+        calls.clear()
+        fire_latter_rpc(
+            hass,
+            str(coord.esphome_device_id),
+            "b007aa02",
+            1,
+            RPC_DEVICE_HELLO,
+            {
+                "boot_id": "b007aa02",
+                "manifest": manifest_raw,
+                "prefs_seq": coord.prefs.prefs_seq,
+            },
+        )
+        await hass.async_block_till_done()
+        await flush_debouncers(hass)
+        reboot_domains = {
+            c.data.get("domain")
+            for c in calls
+            if c.service.endswith("_latter_push_v1")
+        }
+        assert {"area_telemetry", "device_media_urls", "device_runtime_config", "active_media", "weather_forecast", "device_prefs"} <= reboot_domains
+        assert coord.transport.pin_key_id != boot1_kid
+
+    assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+async def test_battery_display_off_deferral_and_wake_flush(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify [B-4] battery screen-off defers non-wake pushes and flushes on wake while device_prefs pushes immediately."""
+    entry, _sys_obj, coord = await setup_latter_hub(hass, with_device=True)
+    assert coord.has_battery is True
+    calls = get_service_calls(hass)
+
+    # Report display off (`power_state == 2`)
+    await async_dispatch_bound_rpc(
+        hass,
+        coord,
+        RPC_DISPLAY_STATE,
+        {"power_state": 2, "brightness_pct": 0},
+    )
+    assert coord.prefs.is_battery_display_off_deferral_active() is True
+    calls.clear()
+
+    # Non-wake weather/media push is deferred while screen is off
+    coord.cached_weather_payload = None
+    coord.transport.clear_last_pushed_proto()
+    await coord.transport.async_push_dirty_proto_domains()
+    pushed_while_off = [
+        c.data.get("domain")
+        for c in calls
+        if c.service.endswith("_latter_push_v1")
+    ]
+    assert "device_prefs" in pushed_while_off
+    assert "weather_forecast" not in pushed_while_off
+    assert "active_media" not in pushed_while_off
+
+    # Wake display (`power_state == 0`) flushes deferred domains cleanly
+    calls.clear()
+    await async_dispatch_bound_rpc(
+        hass,
+        coord,
+        RPC_DISPLAY_STATE,
+        {"power_state": 0, "brightness_pct": 70},
+    )
+    await hass.async_block_till_done()
+    await flush_debouncers(hass)
+    assert coord.prefs.is_battery_display_off_deferral_active() is False
+    flushed_domains = {
+        c.data.get("domain")
+        for c in calls
+        if c.service.endswith("_latter_push_v1")
+    }
+    assert {"weather_forecast", "active_media"} <= flushed_domains
+    assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+async def test_zero_seq_dirty_merge_and_client_ack_guard(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify [A-7] prefs_seq==0 dirty merge and [A-8] record_pref_client_ack rejects client_seq==0."""
+    entry, _sys_obj, coord = await setup_latter_hub(hass, with_device=True)
+    coord.prefs.prefs_seq = 0
+    coord.prefs.prefs_key_seq.clear()
+
+    # [A-8] client_seq == 0 returns False and does not clobber ack state
+    assert coord.prefs.record_pref_client_ack("1001", 0) is False
+    assert coord.prefs.record_pref_client_ack("1001", 5) is True
+
+    # [A-7] prefs_seq == 0 with non-empty dirty_prefs merges offline edit instead of dropping it
+    manifest_raw = dict(coord.hardware_manifest)
+    await coord.async_handle_device_hello(
+        boot_id="boot_zero_seq",
+        manifest_raw=manifest_raw,
+        prefs_seq=0,
+        dirty_prefs={"night_brightness": 42},
+        client_seq=3,
+    )
+    assert coord.get_device_pref("night_brightness") == 42
+    assert coord.prefs.prefs_seq >= 1
+    assert await hass.config_entries.async_unload(entry.entry_id) is True

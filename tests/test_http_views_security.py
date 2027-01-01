@@ -14,11 +14,16 @@ from homeassistant.setup import async_setup_component
 from PIL import Image
 import pytest
 
+from custom_components.latter.cameras.stream_hub import (
+    MAX_STREAM_SUBSCRIBERS_PER_DEVICE,
+    MAX_TOTAL_STREAM_SUBSCRIBERS,
+    get_camera_stream_hub,
+)
 from custom_components.latter.const import (
     CONF_CAMERA_ENTITIES,
     DAY_NIGHT_SKY_PRESET_ID,
 )
-from custom_components.latter.http import proxy_views
+from custom_components.latter.http import proxy_views, signing as signing_mod
 from custom_components.latter.http.camera_views import (
     LatterCameraGridView,
     LatterCameraSnapshotView,
@@ -26,10 +31,12 @@ from custom_components.latter.http.camera_views import (
 )
 from custom_components.latter.http.proxy_views import (
     LatterArtworkTranscoderView,
+    is_private_or_loopback_client,
 )
 from custom_components.latter.http.signing import (
     ON_DEMAND_TTL_SECONDS,
     PAYLOAD_TTL_DAYS,
+    UrlSigner,
     day_bucketed_expiry,
     exact_expiry,
     sign,
@@ -40,30 +47,33 @@ from custom_components.latter.http.wallpaper_views import (
     LatterWallpaperUploadView,
 )
 from custom_components.latter.hub_registry import (
+    get_domain_data,
     get_global_config,
     peek_domain_data,
     register_studio_subscriber,
 )
 from custom_components.latter.media_cache import MAX_UPSTREAM_IMAGE_BYTES
+from custom_components.latter.site_runtime import clear_site_http_caches
 from custom_components.latter.wallpapers.models import MAX_WALLPAPER_UPLOAD_BYTES
 from custom_components.latter.wallpapers.store import (
     async_refresh_wallpaper_cache,
     create_collection,
     delete_photo,
 )
-from tests.helpers import install_camera_mocks, mock_clientsession_get
+from tests.helpers import (
+    MultipartPartMock,
+    MultipartRequestMock,
+    install_camera_mocks,
+    make_jpeg_bytes,
+    make_mock_request,
+    mock_clientsession_get,
+)
 
 
 def _make_jpeg_bytes(w: int = 64, h: int = 64) -> bytes:
     buf = io.BytesIO()
     Image.new("RGB", (w, h), (40, 90, 160)).save(buf, format="JPEG", progressive=False)
     return buf.getvalue()
-
-
-def _make_get_request(url: str, *, remote: str | None = "127.0.0.1") -> Any:
-    parsed = urlsplit(url)
-    query = {k: v[0] for k, v in parse_qs(parsed.query, keep_blank_values=True).items()}
-    return SimpleNamespace(query=query, headers={}, remote=remote)
 
 
 class _MockContent:
@@ -103,80 +113,6 @@ class _MockHttpResponse:
         return self._json_data
 
 
-class _MultipartPart:
-    def __init__(
-        self,
-        name: str,
-        *,
-        text_val: str = "",
-        file_bytes: bytes | None = None,
-        filename: str = "photo.jpg",
-        oversize_chunks: int = 0,
-    ) -> None:
-        self.name = name
-        self._text_val = text_val
-        self._file_bytes = file_bytes
-        self.filename = filename
-        self._offset = 0
-        self._oversize_chunks = oversize_chunks
-
-    async def text(self) -> str:
-        return self._text_val
-
-    async def read_chunk(self, size: int = 65536) -> bytes:
-        if self._oversize_chunks > 0:
-            self._oversize_chunks -= 1
-            return b"\xff" * size
-        buf = (
-            self._file_bytes
-            if self._file_bytes is not None
-            else self._text_val.encode("utf-8")
-        )
-        if self._offset >= len(buf):
-            return b""
-        chunk = buf[self._offset : self._offset + size]
-        self._offset += size
-        return chunk
-
-    async def release(self) -> None:
-        return None
-
-
-class _MultipartReader:
-    def __init__(self, parts: list[_MultipartPart]) -> None:
-        self._parts = list(parts)
-
-    async def next(self) -> _MultipartPart | None:
-        return self._parts.pop(0) if self._parts else None
-
-
-class _MultipartRequest:
-    def __init__(
-        self,
-        *,
-        is_admin: bool = True,
-        parts: list[_MultipartPart] | None = None,
-        content_length: int | None = None,
-        query: dict[str, str] | None = None,
-    ) -> None:
-        self._user = (
-            SimpleNamespace(is_admin=is_admin) if is_admin is not None else None
-        )
-        self._parts = parts
-        self.content_length = content_length
-        self.query = query or {}
-
-    def get(self, key: str, default: Any = None) -> Any:
-        if key == "hass_user":
-            return self._user
-        return default
-
-    async def multipart(self) -> _MultipartReader:
-        if self._parts is None:
-            raise ValueError("Not multipart")
-        return _MultipartReader(self._parts)
-
-
 @pytest.mark.asyncio
 async def test_hmac_rotation_and_zero_device_system_wallpaper_views(
     hass: Any, setup_latter_hub: Any
@@ -212,7 +148,7 @@ async def test_hmac_rotation_and_zero_device_system_wallpaper_views(
         "wallpaper:preset:forest_mountains|466|466|square|wallpaper"
     )
     resp_sys = await wp_view.get(
-        _make_get_request(
+        make_mock_request(
             f"/api/latter/wallpaper/system?src=preset:forest_mountains&w=466&h=466&mode=wallpaper&sig={sys_sig}"
         ),
         "system",
@@ -222,7 +158,7 @@ async def test_hmac_rotation_and_zero_device_system_wallpaper_views(
 
     # Cross-mode signature reuse must fail (403)
     resp_wrong_mode = await wp_view.get(
-        _make_get_request(
+        make_mock_request(
             f"/api/latter/wallpaper/system?src=preset:forest_mountains&w=466&h=466&mode=screensaver&sig={sys_sig}"
         ),
         "system",
@@ -234,7 +170,7 @@ async def test_hmac_rotation_and_zero_device_system_wallpaper_views(
         f"wallpaper:{DAY_NIGHT_SKY_PRESET_ID}|240|240|square|wallpaper"
     )
     resp_dns_split = await wp_view.get(
-        _make_get_request(
+        make_mock_request(
             f"/api/latter/wallpaper/system?src={DAY_NIGHT_SKY_PRESET_ID}&w=240&h=240&mode=wallpaper&sig={dns_split_sig}"
         ),
         "system",
@@ -247,7 +183,7 @@ async def test_hmac_rotation_and_zero_device_system_wallpaper_views(
         f"wallpaper:{DAY_NIGHT_SKY_PRESET_ID}|240|240|square|screensaver"
     )
     resp_dns_ss = await wp_view.get(
-        _make_get_request(
+        make_mock_request(
             f"/api/latter/wallpaper/system?src={DAY_NIGHT_SKY_PRESET_ID}&w=240&h=240&mode=screensaver&sig={dns_ss_sig}"
         ),
         "system",
@@ -255,7 +191,7 @@ async def test_hmac_rotation_and_zero_device_system_wallpaper_views(
     assert resp_dns_ss.status == 200
 
     resp_bad_sig = await wp_view.get(
-        _make_get_request(
+        make_mock_request(
             "/api/latter/wallpaper/system?src=preset:forest_mountains&w=466&h=466&sig=invalid"
         ),
         "system",
@@ -274,24 +210,24 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
     wp_view = LatterWallpaperProxyView(hass)
 
     # Non-admin rejected (403)
-    r_403 = await upload_view.post(_MultipartRequest(is_admin=False, parts=[]))
+    r_403 = await upload_view.post(MultipartRequestMock(is_admin=False, parts=[]))
     assert r_403.status == 403
 
     # Non-multipart rejected (400)
-    r_400_bad = await upload_view.post(_MultipartRequest(is_admin=True, parts=None))
+    r_400_bad = await upload_view.post(MultipartRequestMock(is_admin=True, parts=None))
     assert r_400_bad.status == 400
 
     # Missing file rejected (400)
     r_400_empty = await upload_view.post(
-        _MultipartRequest(
-            is_admin=True, parts=[_MultipartPart("name", text_val="Empty")]
+        MultipartRequestMock(
+            is_admin=True, parts=[MultipartPartMock("name", text_val="Empty")]
         )
     )
     assert r_400_empty.status == 400
 
     # Oversized Content-Length rejected (413)
     r_413_hdr = await upload_view.post(
-        _MultipartRequest(
+        MultipartRequestMock(
             is_admin=True,
             parts=[],
             content_length=MAX_WALLPAPER_UPLOAD_BYTES + 200_000,
@@ -301,10 +237,10 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
 
     # Oversized streaming chunks > 15 MB rejected (413)
     r_413_stream = await upload_view.post(
-        _MultipartRequest(
+        MultipartRequestMock(
             is_admin=True,
             parts=[
-                _MultipartPart(
+                MultipartPartMock(
                     "file", oversize_chunks=(MAX_WALLPAPER_UPLOAD_BYTES // 65536) + 2
                 )
             ],
@@ -314,10 +250,10 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
 
     # Corrupt image rejected (422)
     r_422 = await upload_view.post(
-        _MultipartRequest(
+        MultipartRequestMock(
             is_admin=True,
             parts=[
-                _MultipartPart(
+                MultipartPartMock(
                     "file", file_bytes=b"NOT_AN_IMAGE_PAYLOAD", filename="bad.jpg"
                 )
             ],
@@ -328,12 +264,12 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
     # Legacy device-scoped fields (`scope`, `subentry_id`) rejected with 400 (Zero-Legacy)
     jpeg_raw = _make_jpeg_bytes(120, 120)
     r_400_legacy = await upload_view.post(
-        _MultipartRequest(
+        MultipartRequestMock(
             is_admin=True,
             parts=[
-                _MultipartPart("scope", text_val="device"),
-                _MultipartPart("subentry_id", text_val="sub_unknown_ghost"),
-                _MultipartPart("file", file_bytes=jpeg_raw, filename="ghost.jpg"),
+                MultipartPartMock("scope", text_val="device"),
+                MultipartPartMock("subentry_id", text_val="sub_unknown_ghost"),
+                MultipartPartMock("file", file_bytes=jpeg_raw, filename="ghost.jpg"),
             ],
         )
     )
@@ -342,15 +278,15 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
     # Valid System Photo Library upload with crop, name, and collection metadata (200)
     col_rec = create_collection(hass, "Uploads")
     r_200_lib = await upload_view.post(
-        _MultipartRequest(
+        MultipartRequestMock(
             is_admin=True,
             parts=[
-                _MultipartPart("crop_x", text_val="0.3"),
-                _MultipartPart("crop_y", text_val="0.7"),
-                _MultipartPart("crop_zoom", text_val="1.5"),
-                _MultipartPart("name", text_val="Golden Sunset"),
-                _MultipartPart("collection_id", text_val=col_rec["id"]),
-                _MultipartPart("file", file_bytes=jpeg_raw, filename="sunset.jpg"),
+                MultipartPartMock("crop_x", text_val="0.3"),
+                MultipartPartMock("crop_y", text_val="0.7"),
+                MultipartPartMock("crop_zoom", text_val="1.5"),
+                MultipartPartMock("name", text_val="Golden Sunset"),
+                MultipartPartMock("collection_id", text_val=col_rec["id"]),
+                MultipartPartMock("file", file_bytes=jpeg_raw, filename="sunset.jpg"),
             ],
         )
     )
@@ -382,11 +318,11 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
     )
     with patch.object(coord.visuals, "bind_wallpaper_cycle_timer") as rebind_spy:
         r_200_uncat = await upload_view.post(
-            _MultipartRequest(
+            MultipartRequestMock(
                 is_admin=True,
                 parts=[
-                    _MultipartPart("name", text_val="Virtual Pool Photo"),
-                    _MultipartPart("file", file_bytes=jpeg_raw, filename="virtual.jpg"),
+                    MultipartPartMock("name", text_val="Virtual Pool Photo"),
+                    MultipartPartMock("file", file_bytes=jpeg_raw, filename="virtual.jpg"),
                 ],
             )
         )
@@ -398,7 +334,7 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
         f"wallpaper:{uploaded_src}|466|466|circle|wallpaper"
     )
     r_wp_miss = await wp_view.get(
-        _make_get_request(
+        make_mock_request(
             f"/api/latter/wallpaper/{coord.device_slug}?src={uploaded_src}&w=466&h=466&mode=wallpaper&sig={dev_sig}"
         ),
         coord.device_slug,
@@ -407,7 +343,7 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
     assert r_wp_miss.headers["X-Latter-Cache"] == "MISS"
 
     r_wp_hit = await wp_view.get(
-        _make_get_request(
+        make_mock_request(
             f"/api/latter/wallpaper/{coord.device_slug}?src={uploaded_src}&w=466&h=466&mode=wallpaper&sig={dev_sig}"
         ),
         coord.device_slug,
@@ -420,7 +356,7 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
         f"wallpaper:{uploaded_src}|466|466|square|screensaver"
     )
     r_ss = await wp_view.get(
-        _make_get_request(
+        make_mock_request(
             f"/api/latter/wallpaper/{coord.device_slug}?src={uploaded_src}&w=466&h=466&shape=square&mode=screensaver&sig={ss_sig}"
         ),
         coord.device_slug,
@@ -437,7 +373,7 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
         f"wallpaper:{uploaded_src}|1200|1200|square|original"
     )
     r_orig = await wp_view.get(
-        _make_get_request(
+        make_mock_request(
             f"/api/latter/wallpaper/{coord.device_slug}?src={uploaded_src}&w=1200&h=1200&shape=square&mode=original&sig={orig_sig}"
         ),
         coord.device_slug,
@@ -450,7 +386,7 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
     (media_dir / "sample.jpg").write_bytes(_make_jpeg_bytes(1280, 960))
     hass.config.media_dirs = {"local": str(media_dir)}
     m_url = sys_obj.url_signer.build_media_preview_url("local", "sample.jpg", 160, 160)
-    r_media_ok = await wp_view.get(_make_get_request(m_url), "system")
+    r_media_ok = await wp_view.get(make_mock_request(m_url), "system")
     assert r_media_ok.status == 200
     assert r_media_ok.content_type == "image/jpeg"
     with Image.open(io.BytesIO(r_media_ok.body)) as im_thumb:
@@ -461,10 +397,10 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
     unsub_studio = register_studio_subscriber(hass, lambda: studio_pushes.append(1))
     try:
         r_sys_up = await upload_view.post(
-            _MultipartRequest(
+            MultipartRequestMock(
                 is_admin=True,
                 parts=[
-                    _MultipartPart("file", file_bytes=jpeg_raw, filename="sys_notify.jpg"),
+                    MultipartPartMock("file", file_bytes=jpeg_raw, filename="sys_notify.jpg"),
                 ],
             )
         )
@@ -480,7 +416,7 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
         "media_preview:local|../secret.jpg|160|160", ttl_s=600
     )
     r_media_trav = await wp_view.get(
-        _make_get_request(
+        make_mock_request(
             f"/api/latter/wallpaper/system?media_root=local&media_path=../secret.jpg&w=160&h=160&sig={bad_m_sig}"
         ),
         "system",
@@ -507,7 +443,7 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
     assert coord.wallpaper_dimensions == (720, 720)
     wp_720_url = coord.visuals.build_wallpaper_url()
     assert "w=720&h=720&shape=square&mode=wallpaper" in wp_720_url
-    r_wp_720 = await wp_view.get(_make_get_request(wp_720_url), coord.device_slug)
+    r_wp_720 = await wp_view.get(make_mock_request(wp_720_url), coord.device_slug)
     assert r_wp_720.status == 200
     with Image.open(io.BytesIO(r_wp_720.body)) as img_720:
         assert img_720.size == (720, 720)
@@ -515,7 +451,7 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
     # Omitting w/h query params on wallpaper proxy also defaults to coordinator.wallpaper_dimensions (720x720)
     sig_720 = parse_qs(urlsplit(wp_720_url).query)["sig"][0]
     r_wp_720_default = await wp_view.get(
-        _make_get_request(f"/api/latter/wallpaper/{coord.device_slug}?src={uploaded_src}&shape=square&mode=wallpaper&sig={sig_720}"),
+        make_mock_request(f"/api/latter/wallpaper/{coord.device_slug}?src={uploaded_src}&shape=square&mode=wallpaper&sig={sig_720}"),
         coord.device_slug,
     )
     assert r_wp_720_default.status == 200
@@ -537,7 +473,7 @@ async def test_wallpaper_upload_rbac_limits_and_proxy_views(
     assert coord.wallpaper_dimensions == (1280, 800)
     wp_1280_url = coord.visuals.build_wallpaper_url()
     assert "w=1280&h=800&shape=square&mode=wallpaper" in wp_1280_url
-    r_wp_1280 = await wp_view.get(_make_get_request(wp_1280_url), coord.device_slug)
+    r_wp_1280 = await wp_view.get(make_mock_request(wp_1280_url), coord.device_slug)
     assert r_wp_1280.status == 200
     with Image.open(io.BytesIO(r_wp_1280.body)) as img_1280:
         assert img_1280.size == (1280, 800)
@@ -581,7 +517,7 @@ async def test_artwork_camera_map_and_brand_icon_views(
     # External HTTP/HTTPS artwork URL blocked (403 — Zero-WAN local-only artwork)
     hass.states.async_set(coord.media.active_speaker, "playing", {"entity_picture": "http://93.184.216.34/cover.jpg"})
     r_ssrf = await art_view.get(
-        _make_get_request(f"/api/latter/artwork/{coord.device_slug}?w=466&h=466&sig={art_sig}"),
+        make_mock_request(f"/api/latter/artwork/{coord.device_slug}?w=466&h=466&sig={art_sig}"),
         coord.device_slug,
     )
     assert r_ssrf.status == 403
@@ -598,7 +534,7 @@ async def test_artwork_camera_map_and_brand_icon_views(
     )
     monkeypatch.setattr(proxy_views, "async_get_clientsession", ha_aiohttp_client.async_get_clientsession)
     r_8mb = await art_view.get(
-        _make_get_request(f"/api/latter/artwork/{coord.device_slug}?w=466&h=466&sig={art_sig}"),
+        make_mock_request(f"/api/latter/artwork/{coord.device_slug}?w=466&h=466&sig={art_sig}"),
         coord.device_slug,
     )
     assert r_8mb.status == 413
@@ -629,7 +565,7 @@ async def test_artwork_camera_map_and_brand_icon_views(
         ha_aiohttp_client.async_get_clientsession,
     )
     r_art_ok = await art_view.get(
-        _make_get_request(
+        make_mock_request(
             f"/api/latter/artwork/{coord.device_slug}?w=466&h=466&sig={art_sig}"
         ),
         coord.device_slug,
@@ -638,7 +574,7 @@ async def test_artwork_camera_map_and_brand_icon_views(
     assert r_art_ok.headers["X-Latter-Cache"] == "MISS"
 
     r_art_hit = await art_view.get(
-        _make_get_request(
+        make_mock_request(
             f"/api/latter/artwork/{coord.device_slug}?w=466&h=466&sig={art_sig}"
         ),
         coord.device_slug,
@@ -649,7 +585,7 @@ async def test_artwork_camera_map_and_brand_icon_views(
     # 1280x800 signed artwork proxy URL passes HMAC validation (`_DEFAULT_MAX_DIM = 1920`, no 1200px clamp 403)
     art_1280_sig = coord.transport.sign_payload_resource("artwork|1280|800|square")
     r_art_1280 = await art_view.get(
-        _make_get_request(
+        make_mock_request(
             f"/api/latter/artwork/{coord.device_slug}?w=1280&h=800&sig={art_1280_sig}"
         ),
         coord.device_slug,
@@ -667,7 +603,7 @@ async def test_artwork_camera_map_and_brand_icon_views(
         "camera:camera.hidden|466|466|circle|0|contain"
     )
     r_unlisted = await cam_view.get(
-        _make_get_request(
+        make_mock_request(
             f"/api/latter/camera/{coord.device_slug}?entity_id=camera.hidden&w=466&h=466&shape=circle&sig={unlisted_sig}"
         ),
         coord.device_slug,
@@ -678,7 +614,7 @@ async def test_artwork_camera_map_and_brand_icon_views(
         "camera:camera.porch|466|466|circle|0|contain"
     )
     r_bad_rot = await cam_view.get(
-        _make_get_request(
+        make_mock_request(
             f"/api/latter/camera/{coord.device_slug}?entity_id=camera.porch&w=466&h=466&shape=circle&rot=45&sig={cam_sig}"
         ),
         coord.device_slug,
@@ -689,7 +625,7 @@ async def test_artwork_camera_map_and_brand_icon_views(
         "camera:camera.porch|466|466|circle|90|contain"
     )
     r_cam_ok = await cam_view.get(
-        _make_get_request(
+        make_mock_request(
             f"/api/latter/camera/{coord.device_slug}?entity_id=camera.porch&w=466&h=466&shape=circle&rot=90&sig={cam_rot90_sig}"
         ),
         coord.device_slug,
@@ -706,7 +642,7 @@ async def test_artwork_camera_map_and_brand_icon_views(
         {"entity_picture": "//evil.example.com/cover.jpg"},
     )
     r_proto_rel = await art_view.get(
-        _make_get_request(
+        make_mock_request(
             f"/api/latter/artwork/{coord.device_slug}?w=466&h=466&sig={art_sig}"
         ),
         coord.device_slug,
@@ -721,7 +657,7 @@ async def test_artwork_camera_map_and_brand_icon_views(
     stream_sig = parse_qs(urlsplit(stream_url).query)["sig"][0]
 
     r_stream_bad_sig = await stream_view.get(
-        _make_get_request(
+        make_mock_request(
             f"/api/latter/camera_stream/{coord.device_slug}?entity_id=camera.porch&sig=bad.sig"
         ),
         coord.device_slug,
@@ -729,7 +665,7 @@ async def test_artwork_camera_map_and_brand_icon_views(
     assert r_stream_bad_sig.status == 403
 
     r_stream_unlisted = await stream_view.get(
-        _make_get_request(
+        make_mock_request(
             f"/api/latter/camera_stream/{coord.device_slug}?entity_id=camera.hidden&sig={stream_sig}"
         ),
         coord.device_slug,
@@ -737,7 +673,7 @@ async def test_artwork_camera_map_and_brand_icon_views(
     assert r_stream_unlisted.status == 403
 
     r_stream_bad_rot = await stream_view.get(
-        _make_get_request(
+        make_mock_request(
             f"/api/latter/camera_stream/{coord.device_slug}?entity_id=camera.porch&rot=45&sig={stream_sig}"
         ),
         coord.device_slug,
@@ -745,7 +681,7 @@ async def test_artwork_camera_map_and_brand_icon_views(
     assert r_stream_bad_rot.status == 400
 
     r_grid_bad_sig = await grid_view.get(
-        _make_get_request(
+        make_mock_request(
             f"/api/latter/camera_grid/{coord.device_slug}?cameras=camera.porch&sig=bad.sig"
         ),
         coord.device_slug,
@@ -753,7 +689,7 @@ async def test_artwork_camera_map_and_brand_icon_views(
     assert r_grid_bad_sig.status == 403
 
     r_grid_stream_sig_rejected = await grid_view.get(
-        _make_get_request(
+        make_mock_request(
             f"/api/latter/camera_grid/{coord.device_slug}?cameras=camera.porch&sig={stream_sig}"
         ),
         coord.device_slug,
@@ -762,7 +698,7 @@ async def test_artwork_camera_map_and_brand_icon_views(
 
     grid_sig = parse_qs(urlsplit(coord.transport.build_camera_grid_url()).query)["sig"][0]
     r_grid_unlisted = await grid_view.get(
-        _make_get_request(
+        make_mock_request(
             f"/api/latter/camera_grid/{coord.device_slug}?cameras=camera.porch,camera.hidden&sig={grid_sig}"
         ),
         coord.device_slug,
@@ -854,7 +790,7 @@ async def test_adversarial_cross_device_replay_query_tamper_and_upload_unauth(
 
     # 1) Unauthenticated (hass_user=None) upload rejected with 403
     upload_view = LatterWallpaperUploadView(hass)
-    r_unauth = await upload_view.post(_MultipartRequest(is_admin=None, parts=[]))  # type: ignore[arg-type]
+    r_unauth = await upload_view.post(MultipartRequestMock(is_admin=None, parts=[]))  # type: ignore[arg-type]
     assert r_unauth.status == 403
 
     # 2) Cross-device replay from coord_a -> coord_b fails 403 on all views
@@ -876,19 +812,221 @@ async def test_adversarial_cross_device_replay_query_tamper_and_upload_unauth(
     sig_ws_a = coord_a.transport.sign_on_demand_resource("intercom_ws:ic_99")
     sig_tx_a = coord_a.transport.sign_on_demand_resource("intercom_tx:ic_99")
 
-    assert (await wp_view.get(_make_get_request(f"/api/latter/wallpaper/{coord_b.device_slug}?src=preset:forest_mountains&w=466&h=466&shape=circle&mode=wallpaper&sig={sig_wp_a}"), coord_b.device_slug)).status == 403
-    assert (await art_view.get(_make_get_request(f"/api/latter/artwork/{coord_b.device_slug}?w=466&h=466&shape=square&sig={sig_art_a}"), coord_b.device_slug)).status == 403
-    assert (await snap_view.get(_make_get_request(f"/api/latter/camera/{coord_b.device_slug}?entity_id=camera.porch&w=466&h=466&shape=circle&sig={sig_cam_a}"), coord_b.device_slug)).status == 403
-    assert (await stream_view.get(_make_get_request(f"/api/latter/camera_stream/{coord_b.device_slug}?entity_id=camera.porch&sig={sig_stream_a}"), coord_b.device_slug)).status == 403
-    assert (await grid_view.get(_make_get_request(f"/api/latter/camera_grid/{coord_b.device_slug}?cameras=camera.porch&sig={sig_grid_a}"), coord_b.device_slug)).status == 403
-    assert (await ws_view.get(_make_get_request(f"/api/latter/intercom/ws/{coord_b.device_slug}?call_id=ic_99&sig={sig_ws_a}"), coord_b.device_slug)).status == 403
+    assert (await wp_view.get(make_mock_request(f"/api/latter/wallpaper/{coord_b.device_slug}?src=preset:forest_mountains&w=466&h=466&shape=circle&mode=wallpaper&sig={sig_wp_a}"), coord_b.device_slug)).status == 403
+    assert (await art_view.get(make_mock_request(f"/api/latter/artwork/{coord_b.device_slug}?w=466&h=466&shape=square&sig={sig_art_a}"), coord_b.device_slug)).status == 403
+    assert (await snap_view.get(make_mock_request(f"/api/latter/camera/{coord_b.device_slug}?entity_id=camera.porch&w=466&h=466&shape=circle&sig={sig_cam_a}"), coord_b.device_slug)).status == 403
+    assert (await stream_view.get(make_mock_request(f"/api/latter/camera_stream/{coord_b.device_slug}?entity_id=camera.porch&sig={sig_stream_a}"), coord_b.device_slug)).status == 403
+    assert (await grid_view.get(make_mock_request(f"/api/latter/camera_grid/{coord_b.device_slug}?cameras=camera.porch&sig={sig_grid_a}"), coord_b.device_slug)).status == 403
+    assert (await ws_view.get(make_mock_request(f"/api/latter/intercom/ws/{coord_b.device_slug}?call_id=ic_99&sig={sig_ws_a}"), coord_b.device_slug)).status == 403
 
     # 3) Query-param tampering on coord_a fails 403
-    assert (await wp_view.get(_make_get_request(f"/api/latter/wallpaper/{coord_a.device_slug}?src=preset:ocean_waves&w=466&h=466&shape=circle&mode=wallpaper&sig={sig_wp_a}"), coord_a.device_slug)).status == 403
-    assert (await wp_view.get(_make_get_request(f"/api/latter/wallpaper/{coord_a.device_slug}?src=preset:forest_mountains&w=480&h=466&shape=circle&mode=wallpaper&sig={sig_wp_a}"), coord_a.device_slug)).status == 403
-    assert (await art_view.get(_make_get_request(f"/api/latter/artwork/{coord_a.device_slug}?w=480&h=466&shape=square&sig={sig_art_a}"), coord_a.device_slug)).status == 403
-    assert (await snap_view.get(_make_get_request(f"/api/latter/camera/{coord_a.device_slug}?entity_id=camera.porch&w=480&h=466&shape=circle&sig={sig_cam_a}"), coord_a.device_slug)).status == 403
-    assert (await ws_view.get(_make_get_request(f"/api/latter/intercom/ws/{coord_a.device_slug}?call_id=ic_other&sig={sig_ws_a}"), coord_a.device_slug)).status == 403
-    assert (await tx_view.get(_make_get_request(f"/api/latter/intercom/tx/ic_other?sig={sig_tx_a}"), "ic_other")).status in (403, 404)
+    assert (await wp_view.get(make_mock_request(f"/api/latter/wallpaper/{coord_a.device_slug}?src=preset:ocean_waves&w=466&h=466&shape=circle&mode=wallpaper&sig={sig_wp_a}"), coord_a.device_slug)).status == 403
+    assert (await wp_view.get(make_mock_request(f"/api/latter/wallpaper/{coord_a.device_slug}?src=preset:forest_mountains&w=480&h=466&shape=circle&mode=wallpaper&sig={sig_wp_a}"), coord_a.device_slug)).status == 403
+    assert (await art_view.get(make_mock_request(f"/api/latter/artwork/{coord_a.device_slug}?w=480&h=466&shape=square&sig={sig_art_a}"), coord_a.device_slug)).status == 403
+    assert (await snap_view.get(make_mock_request(f"/api/latter/camera/{coord_a.device_slug}?entity_id=camera.porch&w=480&h=466&shape=circle&sig={sig_cam_a}"), coord_a.device_slug)).status == 403
+    assert (await ws_view.get(make_mock_request(f"/api/latter/intercom/ws/{coord_a.device_slug}?call_id=ic_other&sig={sig_ws_a}"), coord_a.device_slug)).status == 403
+    assert (await tx_view.get(make_mock_request(f"/api/latter/intercom/tx/ic_other?sig={sig_tx_a}"), "ic_other")).status in (403, 404)
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+def test_url_signer_hkdf_subkey_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    """UrlSigner caches derived HKDF-SHA256 subkeys per (secret, purpose, epoch) and invalidates on rotation."""
+    calls: list[tuple[bytes, bytes, int]] = []
+    real_derive = signing_mod.derive_purpose_subkey
+
+    def _spy(secret: bytes, purpose: bytes, epoch: int = 0) -> bytes:
+        calls.append((secret, purpose, epoch))
+        return real_derive(secret, purpose, epoch)
+
+    monkeypatch.setattr(signing_mod, "derive_purpose_subkey", _spy)
+    fake_hass: Any = SimpleNamespace(data={})
+    signer = UrlSigner(fake_hass, "entry_test", b"secret-alpha-32-bytes-0123456789")
+
+    tok1 = signer.sign_payload_resource("wp:system|preset:ocean_waves|480|480|square")
+    tok2 = signer.sign_payload_resource("wp:system|preset:aurora|480|480|square")
+    assert signer.verify_resource(
+        "wp:system|preset:ocean_waves|480|480|square", tok1
+    )
+    assert signer.verify_resource("wp:system|preset:aurora|480|480|square", tok2)
+    # Only ONE HKDF derivation for all payload signs + verifies under same secret/epoch
+    assert len(calls) == 1
+
+    # Rotating secret invalidates cache and derives fresh subkey
+    signer._hmac_secret = b"secret-beta--32-bytes-9876543210"
+    tok3 = signer.sign_payload_resource("wp:system|preset:ocean_waves|480|480|square")
+    assert signer.verify_resource(
+        "wp:system|preset:ocean_waves|480|480|square", tok3
+    )
+    assert len(calls) == 2
+
+
+def test_lan_guard_rejects_spoofed_proxy_hops() -> None:
+    """All X-Forwarded-For hops and single-IP/Forwarded proxy headers must be private."""
+    assert is_private_or_loopback_client(
+        make_mock_request(remote="127.0.0.1", headers={"X-Forwarded-For": "10.0.20.12, 192.168.1.1"})
+    )
+    assert not is_private_or_loopback_client(
+        make_mock_request(remote="127.0.0.1", headers={"X-Forwarded-For": "127.0.0.1, 203.0.113.5"})
+    )
+    assert not is_private_or_loopback_client(
+        make_mock_request(remote="127.0.0.1", headers=[("X-Forwarded-For", "10.0.0.5"), ("X-Forwarded-For", "198.51.100.7")])
+    )
+    assert not is_private_or_loopback_client(
+        make_mock_request(remote="127.0.0.1", headers={"X-Real-IP": "198.51.100.9"})
+    )
+    assert not is_private_or_loopback_client(
+        make_mock_request(remote="127.0.0.1", headers={"CF-Connecting-IP": "203.0.113.42"})
+    )
+    assert not is_private_or_loopback_client(
+        make_mock_request(remote="127.0.0.1", headers={"True-Client-IP": "198.51.100.10"})
+    )
+    assert not is_private_or_loopback_client(
+        make_mock_request(remote="127.0.0.1", headers={"Forwarded": "for=127.0.0.1, for=203.0.113.8"})
+    )
+    assert not is_private_or_loopback_client(
+        make_mock_request(remote="127.0.0.1", headers={"Forwarded": "for=_obfuscated"})
+    )
+    assert is_private_or_loopback_client(
+        make_mock_request(remote="127.0.0.1", headers={"Forwarded": 'for="[fd00::1]:443";proto=https'})
+    )
+
+
+async def test_hkdf_subkeys_stream_caps_and_lan_wallpaper(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify HKDF assets vs privacy subkeys and stream caps, revocation & LAN-only wallpaper."""
+    entry, _sys_obj, coord = await setup_latter_hub(hass, with_device=True)
+    secret = bytes.fromhex("ab" * 32)
+    signer = UrlSigner(hass, "sub_pocket", secret)
+
+    asset_sig = signer.sign_payload_resource("wallpaper:preset:ocean|466|466|circle|wallpaper")
+    cam_sig = signer.sign_payload_resource("camera:camera.porch|466|466|circle")
+    assert signer.verify_resource("wallpaper:preset:ocean|466|466|circle|wallpaper", asset_sig) is True
+    assert signer.verify_resource("camera:camera.porch|466|466|circle", cam_sig) is True
+
+    # Rotating `privacy_subkey_epoch` invalidates camera URLs while keeping wallpaper/asset URLs valid
+    get_domain_data(hass).privacy_subkey_epoch += 1
+    assert signer.verify_resource("wallpaper:preset:ocean|466|466|circle|wallpaper", asset_sig) is True
+    assert signer.verify_resource("camera:camera.porch|466|466|circle", cam_sig) is False
+
+    # [A-14] CameraStreamHub enforces per-Device (4, evicts oldest) & global (32) subscriber caps and revokes cleanly
+    hub = get_camera_stream_hub(hass)
+    assert MAX_STREAM_SUBSCRIBERS_PER_DEVICE == 4
+    assert MAX_TOTAL_STREAM_SUBSCRIBERS == 32
+    ev1 = hub._register_stream_handle(coord.subentry_id)
+    ev2 = hub._register_stream_handle(coord.subentry_id)
+    ev3 = hub._register_stream_handle(coord.subentry_id)
+    ev4 = hub._register_stream_handle(coord.subentry_id)
+    assert not any(ev.is_set() for ev in (ev1, ev2, ev3, ev4))
+    # 5th handle for same device evicts oldest (ev1)
+    ev5 = hub._register_stream_handle(coord.subentry_id)
+    assert ev1.is_set() and not any(ev.is_set() for ev in (ev2, ev3, ev4, ev5))
+    assert hub.revoke_device_streams(coord.subentry_id) == 4
+    assert all(ev.is_set() for ev in (ev2, ev3, ev4, ev5))
+    for ev in (ev2, ev3, ev4, ev5):
+        hub._unregister_stream_handle(coord.subentry_id, ev)
+
+    # [A-14] Device wallpaper view rejects non-LAN client IPs with 403 while `"system"` preview allows Studio
+    view = LatterWallpaperProxyView(hass)
+    req_wan_dev = SimpleNamespace(
+        remote="8.8.8.8",
+        headers={},
+        query={"src": "preset:ocean_waves", "sig": "bad"},
+        match_info={"target_device": coord.subentry_id},
+    )
+    resp = await view.get(req_wan_dev, coord.subentry_id)
+    assert resp.status == 403
+
+    assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+@pytest.mark.asyncio
+async def test_etag_and_if_none_match_on_artwork_and_wallpaper_views(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Artwork and wallpaper views emit strong ETag headers and return 304 Not Modified on If-None-Match."""
+    clear_site_http_caches(hass)
+    entry, _sys_obj, coord = await setup_latter_hub(hass)
+    try:
+        # Wallpaper preset view
+        wp_view = LatterWallpaperProxyView(hass)
+        wp_src = "preset:forest_mountains"
+        wp_sig = coord.transport.sign_payload_resource(f"wallpaper:{wp_src}|120|120|square|wallpaper")
+        wp_url = (
+            f"/api/latter/wallpaper/{coord.device_slug}"
+            f"?src={wp_src}&w=120&h=120&shape=square&mode=wallpaper&sig={wp_sig}"
+        )
+        r_wp_miss = await wp_view.get(make_mock_request(wp_url), coord.device_slug)
+        assert r_wp_miss.status == 200
+        assert r_wp_miss.headers.get("X-Latter-Cache") == "MISS"
+        wp_etag = r_wp_miss.headers.get("ETag")
+        assert wp_etag is not None and wp_etag.startswith('"') and wp_etag.endswith('"')
+        assert r_wp_miss.body
+
+        r_wp_304 = await wp_view.get(
+            make_mock_request(wp_url, headers={"If-None-Match": wp_etag}),
+            coord.device_slug,
+        )
+        assert r_wp_304.status == 304
+        assert r_wp_304.headers.get("ETag") == wp_etag
+        assert r_wp_304.headers.get("X-Latter-Cache") == "HIT"
+        assert not r_wp_304.body
+
+        r_wp_weak = await wp_view.get(
+            make_mock_request(wp_url, headers={"if-none-match": f"W/{wp_etag}"}),
+            coord.device_slug,
+        )
+        assert r_wp_weak.status == 304
+
+        r_wp_star = await wp_view.get(
+            make_mock_request(wp_url, headers={"If-None-Match": "*"}),
+            coord.device_slug,
+        )
+        assert r_wp_star.status == 304
+
+        r_wp_mismatch = await wp_view.get(
+            make_mock_request(wp_url, headers={"If-None-Match": '"0000000000000000"'}),
+            coord.device_slug,
+        )
+        assert r_wp_mismatch.status == 200
+        assert r_wp_mismatch.headers.get("X-Latter-Cache") == "HIT"
+        assert r_wp_mismatch.body == r_wp_miss.body
+
+        # Artwork proxy view via media_player entity
+        spk = "media_player.etag_speaker"
+        coord.media.active_speaker = spk
+        hass.states.async_set(
+            spk,
+            "playing",
+            {"media_title": "ETag Song", "entity_picture": "/api/media_player_proxy/etag"},
+        )
+        art_jpg = make_jpeg_bytes(96, 96, color=(40, 120, 200))
+
+        class _FakeEnt:
+            async def async_get_media_image(self) -> tuple[bytes, str]:
+                return art_jpg, "image/jpeg"
+
+        hass.data["media_player"] = SimpleNamespace(
+            get_entity=lambda eid: _FakeEnt() if eid == spk else None
+        )
+        art_view = LatterArtworkTranscoderView(hass)
+        art_sig = coord.transport.sign_payload_resource("artwork|96|96|square")
+        art_url = f"/api/latter/artwork/{coord.device_slug}?w=96&h=96&shape=square&sig={art_sig}"
+
+        r_art_miss = await art_view.get(make_mock_request(art_url), coord.device_slug)
+        assert r_art_miss.status == 200
+        assert r_art_miss.headers.get("X-Latter-Cache") == "MISS"
+        art_etag = r_art_miss.headers.get("ETag")
+        assert art_etag is not None and art_etag.startswith('"')
+
+        r_art_304 = await art_view.get(
+            make_mock_request(art_url, headers={"If-None-Match": art_etag}),
+            coord.device_slug,
+        )
+        assert r_art_304.status == 304
+        assert r_art_304.headers.get("ETag") == art_etag
+        assert r_art_304.headers.get("X-Latter-Cache") == "HIT"
+    finally:
+        clear_site_http_caches(hass)
+        assert await hass.config_entries.async_unload(entry.entry_id) is True

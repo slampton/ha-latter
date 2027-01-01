@@ -2,152 +2,30 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from types import SimpleNamespace
 from typing import Any
+import unittest
+from unittest.mock import AsyncMock, patch
 
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import STATE_PLAYING
 from homeassistant.core import SupportsResponse
-from homeassistant.helpers import device_registry as dr
 import pytest
 
 from custom_components.latter.const import RPC_MUSIC_BROWSE
-from custom_components.latter.media import browse as ma_browse, lyrics as ma_lyrics
+from custom_components.latter.media import (
+    browse as ma_browse,
+    commands as commands_mod,
+    lyrics as lyrics_mod,
+    lyrics as ma_lyrics,
+    ma_backend as ma_backend_mod,
+)
 from custom_components.latter.services.rpc_slots import async_push_browse_slots
 from tests.helpers import (
-    add_mock_entry,
     mock_service,
-    register_device,
-    register_entity,
+    seed_music_assistant,
 )
-
-
-def _seed_music_assistant(
-    hass: Any,
-    *,
-    local_speaker: str = "media_player.pocket_assistant_music",
-    ma_entity: str = "media_player.ma_pocket",
-    queue_id: str = "ma_queue_pocket",
-    mac: str = "aa:bb:cc:dd:ee:01",
-    with_runtime_mass: bool = True,
-    queue_items: list[dict[str, Any]] | None = None,
-    supported_features: int = (
-        1 | 2 | 4 | 8 | 16 | 32 | 1024 | 16384 | 32768 | 262144 | 524288
-    ),
-) -> tuple[Any, SimpleNamespace | None]:
-    """Register a loaded Music Assistant config entry, linked entity, and optional `mass` runtime client."""
-    ma_entry = add_mock_entry(
-        hass,
-        domain="music_assistant",
-        title="Music Assistant",
-        entry_id="entry_ma_test",
-        data={},
-    )
-    if hasattr(ma_entry, "mock_state"):
-        ma_entry.mock_state(hass, ConfigEntryState.LOADED)
-
-    mass_client: SimpleNamespace | None = None
-    if with_runtime_mass:
-        q_list = list(queue_items or [])
-        play_index_calls: list[tuple[str, str]] = []
-        move_item_calls: list[tuple[str, str, int]] = []
-        delete_item_calls: list[tuple[str, Any]] = []
-        fav_set_calls: list[tuple[Any, bool | None]] = []
-
-        async def _play_index(qid: str, index_or_id: str) -> None:
-            play_index_calls.append((qid, index_or_id))
-
-        async def _move_item(qid: str, queue_item_id: str, pos_shift: int = 1) -> None:
-            move_item_calls.append((qid, queue_item_id, pos_shift))
-
-        async def _delete_item(qid: str, item_id_or_index: Any) -> None:
-            delete_item_calls.append((qid, item_id_or_index))
-
-        async def _set_item_favorite(item: Any, favorite: bool | None) -> None:
-            fav_set_calls.append((item, favorite))
-
-        async def _get_item_by_uri(uri: str) -> dict[str, Any]:
-            return {
-                "uri": uri,
-                "item_id": "843",
-                "media_type": "track",
-                "favorite": False,
-                "name": "Would?",
-            }
-
-        queue_state_obj = SimpleNamespace(
-            queue_id=queue_id,
-            items=len(q_list),
-            current_index=1,
-            shuffle_enabled=False,
-            repeat_mode=SimpleNamespace(value="off"),
-            current_item=(
-                q_list[1] if len(q_list) > 1 else (q_list[0] if q_list else None)
-            ),
-        )
-        player_queues = SimpleNamespace(
-            play_index=_play_index,
-            move_item=_move_item,
-            delete_item=_delete_item,
-            get=lambda qid: queue_state_obj if qid == queue_id else None,
-            play_index_calls=play_index_calls,
-            move_item_calls=move_item_calls,
-            delete_item_calls=delete_item_calls,
-            queue_state_obj=queue_state_obj,
-        )
-        music_ctrl = SimpleNamespace(
-            set_item_favorite=_set_item_favorite,
-            get_item_by_uri=_get_item_by_uri,
-            fav_set_calls=fav_set_calls,
-        )
-        mass_client = SimpleNamespace(
-            player_queues=player_queues,
-            music=music_ctrl,
-            players=SimpleNamespace(get=lambda _uid: None),
-        )
-        ma_entry.runtime_data = SimpleNamespace(mass=mass_client)
-
-    ma_dev = register_device(
-        hass,
-        config_entry_id=ma_entry.entry_id,
-        entry_domain="music_assistant",
-        connections={(dr.CONNECTION_NETWORK_MAC, mac)},
-        identifiers={("music_assistant", queue_id)},
-        name="Pocket Assistant MA",
-        manufacturer="Latter",
-    )
-    register_entity(
-        hass,
-        ma_entity,
-        platform="music_assistant",
-        device_id=ma_dev.id,
-        config_entry=ma_entry,
-        unique_id=queue_id,
-        original_name="Pocket Assistant MA",
-    )
-    hass.states.async_set(
-        ma_entity,
-        "playing",
-        {
-            "friendly_name": "Pocket Assistant MA",
-            "mass_player_type": "player",
-            "active_queue": queue_id,
-            "media_title": "Would?",
-            "media_artist": "Alice In Chains",
-            "media_album_name": "Dirt",
-            "media_content_id": "library://track/843",
-            "media_content_type": "music",
-            "media_duration": 208,
-            "media_position": 42,
-            "volume_level": 0.65,
-            "is_volume_muted": False,
-            "shuffle": False,
-            "repeat": "off",
-            "supported_features": supported_features,
-        },
-    )
-    _ = local_speaker
-    return ma_entry, mass_client
 
 
 def test_parse_lrc_lyrics_synced_multi_tag_and_plain_unwrapped() -> None:
@@ -216,7 +94,7 @@ async def test_lyrics_fetch_local_ma_synced_preference_chunk_push_cache_and_unwr
     ma_lyrics.clear_lyrics_cache(hass)
     entry, sys_obj, coord = await setup_latter_hub(hass)
     assert coord is not None
-    _seed_music_assistant(hass)
+    seed_music_assistant(hass)
 
     pushed_lyrics: list[dict[str, Any]] = []
     pushed_slots: list[dict[str, Any]] = []
@@ -459,7 +337,7 @@ async def test_lyrics_client_1_6_0_slim_queue_provider_bypass_and_bio_hydration(
     ma_browse.clear_browse_cache(hass)
     ma_lyrics.clear_lyrics_cache(hass)
     entry, _sys_obj, _coord = await setup_latter_hub(hass)
-    ma_entry, _ = _seed_music_assistant(hass, with_runtime_mass=False)
+    ma_entry, _ = seed_music_assistant(hass, with_runtime_mass=False)
 
     send_commands: list[tuple[str, dict[str, Any]]] = []
     get_item_calls: list[str] = []
@@ -674,3 +552,232 @@ async def test_lyrics_client_1_6_0_slim_queue_provider_bypass_and_bio_hydration(
 
     ma_lyrics.clear_lyrics_cache(hass)
     assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+async def test_favorite_rollback_lyrics_singleflight_and_dynamic_bio_format(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Failed favorite reverts override; lyrics singleflights; bio Format is dynamic."""
+    entry, _sys_obj, coord = await setup_latter_hub(hass)
+    hass.states.async_set(
+        "media_player.office_speaker",
+        STATE_PLAYING,
+        {
+            "media_title": "Time",
+            "media_artist": "Pink Floyd",
+            "media_album_name": "DSOTM",
+            "media_content_id": "library://track/7",
+        },
+    )
+    coord.media.async_set_active_speaker(
+        "media_player.office_speaker", transfer_queue=False
+    )
+
+    with patch.object(commands_mod, "async_set_favorite", AsyncMock(return_value=False)):
+        await coord.media.async_execute_media_command(
+            "favorite_toggle", speaker="media_player.office_speaker"
+        )
+    assert coord.media.favorite_overrides == {}
+
+    # Lyrics singleflight deduplicates concurrent misses
+    lyrics_mod.clear_lyrics_cache(hass)
+    fetch_calls = 0
+
+    async def _slow_get_lyrics(_hass: Any, _item: Any) -> str:
+        nonlocal fetch_calls
+        fetch_calls += 1
+        await asyncio.sleep(0.02)
+        return "[00:01.00] Tick tock"
+
+    with (
+        patch.object(
+            lyrics_mod,
+            "_read_current_queue_media_item",
+            AsyncMock(return_value={"name": "Time", "item_id": "7", "provider": "library"}),
+        ),
+        patch.object(
+            lyrics_mod, "_search_library_track_lyrics", AsyncMock(return_value=("", None))
+        ),
+        patch.object(lyrics_mod, "_fetch_local_ma_controller_lyrics", _slow_get_lyrics),
+    ):
+        r1, r2 = await asyncio.gather(
+            lyrics_mod.async_fetch_track_lyrics(hass, "media_player.office_speaker", '["Time","Pink Floyd","DSOTM"]'),
+            lyrics_mod.async_fetch_track_lyrics(hass, "media_player.office_speaker", '["Time","Pink Floyd","DSOTM"]'),
+        )
+    assert fetch_calls == 1
+    assert r1[1] is True and r2[1] is True
+
+    # Dynamic Format injection does not leak across speakers
+    lyrics_mod.clear_lyrics_cache(hass)
+    lyrics_mod._format_and_cache_bio_lines(
+        hass,
+        "time|pink floyd|dsotm",
+        ("Artist bio", "", 1973, "", "FLAC 24/96"),
+    )
+    cached = lyrics_mod.cache_get(hass, "time|pink floyd|dsotm")
+    assert cached is not None
+    assert not any(ln.startswith("Format: ") for ln in cached["bio"])
+
+    with (
+        patch.object(lyrics_mod, "resolve_ma_counterpart_entity", return_value="media_player.ma_a"),
+        patch.object(
+            lyrics_mod,
+            "read_live_ma_queue_state_sync",
+            return_value=SimpleNamespace(audio_format="AAC 256k"),
+        ),
+    ):
+        rows = await lyrics_mod.browse_track_bio(
+            hass, None, "media_player.ma_a", '["Time","Pink Floyd","DSOTM"]', "Time"
+        )
+    assert [r["name"] for r in rows[:2]] == ["Release: 1973", "Format: AAC 256k"]
+
+    # ma_backend.async_get_track_lyrics_raw does not double-invoke send_command
+    send_mock = AsyncMock()
+    meta_mock = AsyncMock(side_effect=RuntimeError("no lyrics"))
+    fake_mass = SimpleNamespace(
+        metadata=SimpleNamespace(get_track_lyrics=meta_mock),
+        send_command=send_mock,
+    )
+    with patch.object(ma_backend_mod, "get_ma_mass_client", return_value=fake_mass):
+        assert await ma_backend_mod.async_get_track_lyrics_raw(hass, {"item_id": "1"}) is None
+    assert meta_mock.await_count == 1
+    assert send_mock.await_count == 0
+
+    assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+DIRT_CHILDREN = [
+    {"title": "Alice In Chains - Them Bones", "media_class": "track", "media_content_type": "music", "media_content_id": "library://track/831"},
+    {"title": "Alice In Chains - Dam That River", "media_class": "track", "media_content_type": "music", "media_content_id": "library://track/832"},
+    {"title": "Alice In Chains - Rain When I Die", "media_class": "track", "media_content_type": "music", "media_content_id": "library://track/833"},
+    {"title": "Alice In Chains - Would?", "media_class": "track", "media_content_type": "music", "media_content_id": "library://track/843"},
+]
+
+
+ARTIST_CHILDREN = [
+    {"title": "Alice In Chains - Dirt", "media_class": "album", "media_content_type": "music", "media_content_id": "library://album/67"},
+    {"title": "Alice In Chains - Facelift", "media_class": "album", "media_content_type": "music", "media_content_id": "library://album/89"},
+    {"title": "Alice In Chains - Jar Of Flies", "media_class": "album", "media_content_type": "music", "media_content_id": "library://album/144"},
+    {"title": "Alice In Chains - Alice In Chains", "media_class": "album", "media_content_type": "music", "media_content_id": "library://album/359"},
+]
+
+
+class _BrowseMedia:
+    """Stands in for homeassistant.components.media_player.BrowseMedia: an object with as_dict(), not a dict."""
+
+    def __init__(self, title: str, children: list[dict]) -> None:
+        self.title = title
+        self.children = children
+
+    def as_dict(self) -> dict:
+        return {"title": self.title, "media_class": "album", "children": [dict(c) for c in self.children]}
+
+
+class TestDeskRegression(unittest.TestCase):
+    """Desk Assistant, 2026-11-08: Albums > Dirt showed 'No items found'."""
+
+    def test_in_process_response_object_is_read(self) -> None:
+        resp = {"media_player.desk_assistant": _BrowseMedia("Dirt", DIRT_CHILDREN)}
+        node = ma_browse.browse_node_dict(resp["media_player.desk_assistant"])
+        self.assertIsNotNone(node)
+        assert node is not None
+        self.assertEqual(
+            [s["name"] for s in ma_browse.album_track_slots(node["children"])],
+            ["1. Them Bones", "2. Dam That River", "3. Rain When I Die", "4. Would?"],
+        )
+        self.assertEqual(ma_browse.browse_node_dict(_BrowseMedia("Dirt", DIRT_CHILDREN).as_dict()), node)
+        self.assertIsNone(ma_browse.browse_node_dict(None))
+        self.assertIsNone(ma_browse.browse_node_dict("Dirt"))
+
+    def test_desk_browses_on_its_own_ma_player(self) -> None:
+        available = ["media_player.desk_assistant", "media_player.garage_hifi", "media_player.kitchen_speaker"]
+        self.assertEqual(
+            ma_browse.choose_browse_entity(["media_player.desk_assistant", None, None], available),
+            "media_player.desk_assistant",
+        )
+
+
+class TestBrowseEntity(unittest.TestCase):
+    def test_prefers_the_devices_own_player_then_a_stable_first(self) -> None:
+        players = ["media_player.office_amp", "media_player.kitchen_speaker", "media_player.desk_assistant"]
+        self.assertEqual(
+            ma_browse.choose_browse_entity(["media_player.desk_assistant"], players),
+            "media_player.desk_assistant",
+        )
+        self.assertEqual(
+            ma_browse.choose_browse_entity([None, "media_player.office_amp"], players),
+            "media_player.office_amp",
+        )
+        self.assertEqual(ma_browse.choose_browse_entity([None, None], players), "media_player.desk_assistant")
+        self.assertEqual(
+            ma_browse.choose_browse_entity(["media_player.gone"], list(reversed(players))),
+            "media_player.desk_assistant",
+        )
+
+    def test_no_player(self) -> None:
+        self.assertIsNone(ma_browse.choose_browse_entity(["media_player.x"], []))
+        self.assertEqual(ma_browse.text_slot("No Music Assistant player to browse with")[0]["type"], "text")
+
+
+class TestAlbumTracks(unittest.TestCase):
+    def test_album_order_numbering_and_prefix(self) -> None:
+        slots = ma_browse.album_track_slots(DIRT_CHILDREN, current_title="Would?")
+        self.assertEqual(
+            [s["name"] for s in slots],
+            ["1. Them Bones", "2. Dam That River", "3. Rain When I Die", "4. Would?"],
+        )
+        self.assertEqual([s["id"] for s in slots], [c["media_content_id"] for c in DIRT_CHILDREN])
+        self.assertEqual([s["active"] for s in slots], [False, False, False, True])
+        self.assertTrue(all(s["type"] == "track" for s in slots))
+
+    def test_compilation_keeps_artists(self) -> None:
+        mixed = [
+            {"title": "Massive Attack - Teardrop", "media_content_id": "library://track/1"},
+            {"title": "Portishead - Roads", "media_content_id": "library://track/2"},
+        ]
+        self.assertEqual(
+            [s["name"] for s in ma_browse.album_track_slots(mixed)],
+            ["1. Massive Attack - Teardrop", "2. Portishead - Roads"],
+        )
+
+    def test_title_equal_to_prefix_and_bad_children(self) -> None:
+        self.assertEqual(ma_browse.strip_artist_prefix("Alice In Chains - ", "Alice In Chains"), "Alice In Chains - ")
+        rows = [
+            {"title": "A - One", "media_content_id": ""},
+            {"title": "", "media_content_id": "x"},
+            {"title": "A - Two", "media_content_id": "u"},
+        ]
+        self.assertEqual([s["name"] for s in ma_browse.album_track_slots(rows)], ["1. Two"])
+
+
+class TestArtistAlbums(unittest.TestCase):
+    def test_names_and_orders(self) -> None:
+        by_name = ma_browse.artist_album_slots(ARTIST_CHILDREN, "Alice In Chains", "name")
+        self.assertEqual([s["name"] for s in by_name], ["Alice In Chains", "Dirt", "Facelift", "Jar Of Flies"])
+        year = ["library://album/89", "library://album/67", "library://album/144"]
+        by_year = ma_browse.artist_album_slots(ARTIST_CHILDREN, "Alice In Chains", "year", year)
+        self.assertEqual([s["name"] for s in by_year], ["Facelift", "Dirt", "Jar Of Flies", "Alice In Chains"])
+        unranked = ma_browse.artist_album_slots(ARTIST_CHILDREN, "Alice In Chains", "year_desc")
+        self.assertEqual([s["id"] for s in unranked], [c["media_content_id"] for c in ARTIST_CHILDREN])
+        self.assertTrue(all(s["type"] == "album" for s in by_year))
+
+
+class TestOnePath(unittest.TestCase):
+    def test_bounded_64_entry_lru_cache(self) -> None:
+        from types import SimpleNamespace
+
+        from custom_components.latter.media import lyrics as media_lyrics
+
+        fake_hass: Any = SimpleNamespace(data={})
+        ma_browse.clear_browse_cache(fake_hass)
+        for i in range(80):
+            media_lyrics.cache_put(fake_hass, f"key_{i}", {"slots": [f"line_{i}"]})
+        self.assertIsNone(media_lyrics.cache_get(fake_hass, "key_0"))
+        self.assertIsNone(media_lyrics.cache_get(fake_hass, "key_15"))
+        self.assertIsNotNone(media_lyrics.cache_get(fake_hass, "key_16"))
+        media_lyrics.cache_put(fake_hass, "key_80", {"slots": ["line_80"]})
+        self.assertIsNotNone(media_lyrics.cache_get(fake_hass, "key_16"))
+        self.assertIsNone(media_lyrics.cache_get(fake_hass, "key_17"))
+        self.assertIsNotNone(media_lyrics.cache_get(fake_hass, "key_80"))
+        ma_browse.clear_browse_cache(fake_hass)
+        self.assertIsNone(media_lyrics.cache_get(fake_hass, "key_80"))

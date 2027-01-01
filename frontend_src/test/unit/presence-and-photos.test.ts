@@ -5,30 +5,58 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { StudioWsClient } from "../../src/api/ws-client.js";
-import { type ReactiveController, type ReactiveControllerHost } from "../../src/lib/lit.js";
+import { renderEntityCombobox } from "../../src/components/controls/combobox.js";
+import {
+  clearLoadedPhotoImages,
+  computeBoundedPreviewDims,
+  evictLoadedPhotoImage,
+  getLoadedPhotoImageCacheSize,
+  getOrLoadPhotoPreview,
+  MAX_PREVIEW_EDGE_PX,
+  renderPhotoUploadDialog,
+  syncPhotoCropCanvases,
+} from "../../src/components/dialogs/photo-upload-modal.js";
+import { LatterEntityCombobox } from "../../src/components/islands/latter-entity-combobox.js";
+import type { TemplateResult } from "../../src/lib/lit.js";
 import { STUDIO_REV } from "../../src/protocol-schema.js";
+import {
+  BLE_SURVEY_DEVICE_STORAGE_KEY,
+  calibrateAreaIlluminanceOp,
+  readPersistedBleSurveyDeviceId,
+  setAreaClimateOp,
+  writePersistedBleSurveyDeviceId,
+} from "../../src/state/ble-calibration-ops.js";
 import {
   emptyMediaImportModalState,
   emptyPhotoPickerModalState,
   emptyPhotoUploadModalState,
+  loadPhotosPageOp,
   openPhotoPickerModalOp,
   requestDeletePhotoCollectionOp,
   uploadAllStagedPhotosOp,
 } from "../../src/state/photo-ops.js";
 import { StudioStore } from "../../src/state/store.js";
-import type { HomeAssistant, PhotoItem, SystemDeviceEntry } from "../../src/types.js";
+import type {
+  DiscoveredBleCandidate,
+  HomeAssistant,
+  PhotoItem,
+  StudioStatePayload,
+  SystemDeviceEntry,
+} from "../../src/types.js";
 import { computeCropSourceRect, DEFAULT_PHOTO_CROP, normalizePhotoCrop } from "../../src/utils/crop-math.js";
 import { renderDeviceDisplayView } from "../../src/views/device-display-view.js";
+import {
+  DISCOVERED_BLE_PAGE_SIZE,
+  discoveredBleCandidateKey,
+  discoveredLatterDeviceKey,
+  renderDevicesDiscoveredView,
+} from "../../src/views/devices-discovered-view.js";
 import { renderSystemOverviewView } from "../../src/views/system-overview-view.js";
 import { renderSystemPresenceView, resolveBleCalibrationQuietNotice } from "../../src/views/system-presence-view.js";
-import {
-  BLE_SURVEY_DEVICE_STORAGE_KEY,
-  calibrateAreaIlluminanceOp,
-  readPersistedBleSurveyDeviceId,
-  writePersistedBleSurveyDeviceId,
-} from "../../src/state/ble-calibration-ops.js";
+import { renderSystemSharedView } from "../../src/views/system-shared-view.js";
 import {
   createHeadlessStore,
+  createMockHost,
   findClickHandlerForId,
   flattenTemplate,
   flattenWithDirectives,
@@ -721,18 +749,7 @@ describe("Presence calibration, illuminance & Photo Library controllers", () => 
 
       // 3. Fresh StudioStore mounting directly on /latter/system/presence before payload arrives
       //    preserves persisted selection instead of clobbering it to "" or resetting to sub_pocket
-      const controllers = new Set<ReactiveController>();
-      const host: ReactiveControllerHost = {
-        addController(c) {
-          controllers.add(c);
-        },
-        removeController(c) {
-          controllers.delete(c);
-        },
-        requestUpdate() {},
-        updateComplete: Promise.resolve(true),
-      };
-      const remounted = new StudioStore(host as ReactiveControllerHost & HTMLElement);
+      const remounted = new StudioStore(createMockHost());
       assert.equal(remounted.bleSurveySubentryId, "sub_wrist");
       remounted.applyRoute({ prefix: "/latter", path: "system/presence" }, { subscribe: false });
       assert.equal(remounted.bleSurveySubentryId, "sub_wrist");
@@ -767,6 +784,624 @@ describe("Presence calibration, illuminance & Photo Library controllers", () => 
     } finally {
       restoreLocalStorage();
     }
+  });
+
+  it("requests presence and survey_subentry_id on Device Overview for BLE tags", () => {
+    const { store } = createHeadlessStore();
+    const baseDev = store.state?.system_devices?.[0];
+    assert.ok(baseDev);
+    store.ingestPayload(
+      {
+        ...(store.state as StudioStatePayload),
+        system_devices: [
+          {
+            ...baseDev,
+            subentry_id: "sub_tag",
+            title: "Keys Tag",
+            kind: "ble_tag",
+            ble_category: "ble_tag",
+            ble_tracked: true,
+            is_latter_native: false,
+            is_roaming: true,
+            model_label: "BLE tag",
+          },
+        ],
+      },
+      false,
+    );
+    store.currentScope = "device";
+    store.deviceSelected = true;
+    store.activeSubentryId = "sub_tag";
+    store.currentViewId = "dashboard";
+
+    const key = store.desiredSubscriptionKey();
+    assert.ok(key.includes("presence"), `Expected presence resource in key: ${key}`);
+    assert.ok(key.endsWith("|sub_tag"), `Expected surveySubentryId=sub_tag in key: ${key}`);
+  });
+
+  it("cold-load #presence reconciles subscription with survey_subentry_id after first payload", async () => {
+    const { store: seedStore } = createHeadlessStore();
+    const seedPayload = structuredClone(seedStore.state!);
+    seedStore.hostDisconnected();
+
+    const store = new StudioStore(createMockHost());
+    const subscribeMessages: Array<Record<string, unknown>> = [];
+    const hass: HomeAssistant = {
+      states: {},
+      connection: {
+        subscribeMessage: async (_cb, msg) => {
+          subscribeMessages.push({ ...msg });
+          return () => {};
+        },
+      },
+      callWS: async <T = unknown>() => structuredClone(seedPayload) as T,
+    };
+    store.currentScope = "system";
+    store.currentViewId = "area_tracking";
+    store.bleLiveStreamActive = true;
+    store.bleSurveySubentryId = "";
+    store.deviceSelected = false;
+    store.setHass(hass);
+
+    await store.ensureSubscription();
+    assert.equal(subscribeMessages.length, 1);
+    assert.equal(subscribeMessages[0]?.["survey_subentry_id"], undefined);
+    assert.ok(
+      Array.isArray(subscribeMessages[0]?.["resources"]) &&
+        (subscribeMessages[0]?.["resources"] as string[]).includes("presence"),
+    );
+
+    store.ingestPayload({ ...seedPayload, subentry_id: "sub_pocket" }, false);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    assert.equal(store.bleSurveySubentryId, "sub_pocket");
+    assert.equal(subscribeMessages.length, 2);
+    assert.equal(subscribeMessages[1]?.["survey_subentry_id"], "sub_pocket");
+    store.hostDisconnected();
+  });
+
+  it("downscales high-res crop previews to <= 1024 px and evicts bitmaps on revoke and hostDisconnected()", async () => {
+    assert.deepEqual(computeBoundedPreviewDims(800, 600), {
+      width: 800,
+      height: 600,
+      downscaled: false,
+    });
+    assert.deepEqual(computeBoundedPreviewDims(4032, 3024, MAX_PREVIEW_EDGE_PX), {
+      width: 1024,
+      height: 768,
+      downscaled: true,
+    });
+    assert.deepEqual(computeBoundedPreviewDims(3000, 6000, MAX_PREVIEW_EDGE_PX), {
+      width: 512,
+      height: 1024,
+      downscaled: true,
+    });
+
+    const origImage = globalThis.Image;
+    const origCreateBitmap = globalThis.createImageBitmap;
+    const origCreateObjectUrl = URL.createObjectURL;
+    const origRevokeObjectUrl = URL.revokeObjectURL;
+
+    const createdImgs: Array<{ src: string }> = [];
+    const createdBitmaps: Array<{ width: number; height: number; closed: boolean; close(): void }> =
+      [];
+    const revokedUrls: string[] = [];
+    let urlSeq = 0;
+
+    class MockImage {
+      crossOrigin = "";
+      decoding = "";
+      naturalWidth = 4032;
+      naturalHeight = 3024;
+      complete = false;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      private _src = "";
+
+      constructor() {
+        createdImgs.push(this);
+      }
+      get src(): string {
+        return this._src;
+      }
+      set src(val: string) {
+        this._src = val;
+        if (val) {
+          this.complete = true;
+          this.onload?.();
+        }
+      }
+    }
+
+    try {
+      clearLoadedPhotoImages();
+      (globalThis as unknown as { Image: typeof MockImage }).Image = MockImage;
+      (globalThis as unknown as { createImageBitmap: unknown }).createImageBitmap = async (
+        _img: unknown,
+        opts?: { resizeWidth?: number; resizeHeight?: number },
+      ) => {
+        const bm = {
+          width: opts?.resizeWidth ?? 1024,
+          height: opts?.resizeHeight ?? 768,
+          closed: false,
+          close() {
+            this.closed = true;
+          },
+        };
+        createdBitmaps.push(bm);
+        return bm;
+      };
+      URL.createObjectURL = () => `blob:test-photo-${++urlSeq}`;
+      URL.revokeObjectURL = (u: string) => {
+        revokedUrls.push(u);
+      };
+
+      const { store } = createHeadlessStore();
+      const f1 = new File([new Uint8Array(16)], "phone_48mp_a.jpg", { type: "image/jpeg" });
+      const f2 = new File([new Uint8Array(16)], "phone_48mp_b.jpg", { type: "image/jpeg" });
+      store.entity.stageUploadFiles([f1, f2]);
+      assert.equal(store.photoUploadModal.files.length, 2);
+
+      const url1 = store.photoUploadModal.files[0]!.objectUrl;
+      const url2 = store.photoUploadModal.files[1]!.objectUrl;
+
+      let loadEvents = 0;
+      getOrLoadPhotoPreview(url1, () => {
+        loadEvents += 1;
+      });
+      getOrLoadPhotoPreview(url2, () => {
+        loadEvents += 1;
+      });
+      await new Promise((r) => setTimeout(r, 10));
+
+      assert.equal(loadEvents, 2);
+      assert.equal(getLoadedPhotoImageCacheSize(), 2);
+      assert.equal(createdBitmaps.length, 2);
+      assert.equal(createdBitmaps[0]?.width, 1024);
+      assert.equal(createdBitmaps[0]?.height, 768);
+      assert.equal(createdImgs[0]?.src, "");
+      assert.equal(createdImgs[1]?.src, "");
+
+      store.entity.removeStagedUpload(0);
+      assert.deepEqual(revokedUrls, [url1]);
+      evictLoadedPhotoImage(url1);
+      assert.equal(createdBitmaps[0]?.closed, true);
+      assert.equal(createdBitmaps[1]?.closed, false);
+      assert.equal(getLoadedPhotoImageCacheSize(), 1);
+
+      store.hostDisconnected();
+      clearLoadedPhotoImages();
+      assert.deepEqual(revokedUrls, [url1, url2]);
+      assert.equal(createdBitmaps[1]?.closed, true);
+      assert.equal(getLoadedPhotoImageCacheSize(), 0);
+      assert.equal(store.photoUploadModal.files.length, 0);
+
+      evictLoadedPhotoImage("blob:nonexistent");
+      assert.equal(getLoadedPhotoImageCacheSize(), 0);
+
+      const batch = [1, 2, 3, 4, 5].map(
+        (n) => new File([new Uint8Array(8)], `trip_${n}.jpg`, { type: "image/jpeg" }),
+      );
+      store.entity.stageUploadFiles(batch);
+      store.photoUploadModal = { ...store.photoUploadModal, activeIndex: 3 };
+      store.entity.removeStagedUpload(1);
+      assert.equal(store.photoUploadModal.activeIndex, 2);
+      assert.equal(store.photoUploadModal.files[2]?.name, "trip 4");
+      store.entity.removeStagedUpload(2);
+      assert.equal(store.photoUploadModal.activeIndex, 2);
+      assert.equal(store.photoUploadModal.files[2]?.name, "trip 5");
+      store.entity.removeStagedUpload(2);
+      assert.equal(store.photoUploadModal.activeIndex, 1);
+      assert.equal(store.photoUploadModal.files[1]?.name, "trip 3");
+      store.hostDisconnected();
+    } finally {
+      clearLoadedPhotoImages();
+      globalThis.Image = origImage;
+      globalThis.createImageBitmap = origCreateBitmap;
+      URL.createObjectURL = origCreateObjectUrl;
+      URL.revokeObjectURL = origRevokeObjectUrl;
+    }
+  });
+
+  it("staging 24 photos uses native lazy filmstrip <img> and keeps loadedImageCache strictly to active crop canvas without LRU thrashing", async () => {
+    const origImage = globalThis.Image;
+    const origCreateBitmap = globalThis.createImageBitmap;
+    const origCreateObjectUrl = URL.createObjectURL;
+    const origRevokeObjectUrl = URL.revokeObjectURL;
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+
+    let imageDecodes = 0;
+    let urlSeq = 0;
+    const pendingOnloads: Array<() => void> = [];
+
+    class MockImage {
+      crossOrigin = "";
+      decoding = "";
+      naturalWidth = 800;
+      naturalHeight = 600;
+      complete = false;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      private _src = "";
+      get src(): string {
+        return this._src;
+      }
+      set src(val: string) {
+        this._src = val;
+        if (val) {
+          imageDecodes += 1;
+          pendingOnloads.push(() => {
+            this.complete = true;
+            this.onload?.();
+          });
+        }
+      }
+    }
+
+    try {
+      clearLoadedPhotoImages();
+      (globalThis as unknown as { Image: typeof MockImage }).Image = MockImage;
+      (globalThis as unknown as { createImageBitmap: unknown }).createImageBitmap = undefined;
+      (globalThis as unknown as { requestAnimationFrame: unknown }).requestAnimationFrame = undefined;
+      (globalThis as unknown as { cancelAnimationFrame: unknown }).cancelAnimationFrame = undefined;
+      URL.createObjectURL = () => `blob:c2-photo-${++urlSeq}`;
+      URL.revokeObjectURL = () => {};
+
+      const { store } = createHeadlessStore();
+      const batch24 = Array.from({ length: 24 }, (_, i) =>
+        new File([new Uint8Array(8)], `vacation_${i + 1}.jpg`, { type: "image/jpeg" }),
+      );
+      store.photoUploadModal = { ...store.photoUploadModal, open: true };
+      store.entity.stageUploadFiles(batch24);
+      assert.equal(store.photoUploadModal.files.length, 24);
+
+      const modalHtml = flattenWithDirectives(renderPhotoUploadDialog(store));
+      assert.match(modalHtml, /id="?latter-upload-crop-canvas"?/);
+      assert.ok(modalHtml.includes('loading="lazy"'));
+      assert.ok(modalHtml.includes('decoding="async"'));
+      assert.equal(modalHtml.includes("crop-filmstrip-canvas"), false);
+
+      let mainPaints = 0;
+      const mockMainCanvas = {
+        width: 300,
+        height: 300,
+        getContext: () => ({
+          clearRect() {},
+          drawImage() {
+            mainPaints += 1;
+          },
+          save() {},
+          restore() {},
+          beginPath() {},
+          moveTo() {},
+          lineTo() {},
+          closePath() {},
+          clip() {},
+          arc() {},
+          rect() {},
+          stroke() {},
+          fill() {},
+          fillRect() {},
+          setLineDash() {},
+        }),
+      };
+      const mockRoot = {
+        getElementById: (id: string) =>
+          id === "latter-upload-crop-canvas" ? mockMainCanvas : null,
+        querySelectorAll: () => {
+          throw new Error("syncPhotoCropCanvases must not query filmstrip canvases");
+        },
+      } as unknown as ShadowRoot;
+
+      syncPhotoCropCanvases(mockRoot, store);
+      assert.equal(imageDecodes, 1);
+      assert.equal(getLoadedPhotoImageCacheSize(), 1);
+      assert.equal(pendingOnloads.length, 1);
+
+      pendingOnloads.shift()?.();
+      assert.equal(imageDecodes, 1);
+      assert.equal(getLoadedPhotoImageCacheSize(), 1);
+      assert.equal(mainPaints, 1);
+
+      store.hostDisconnected();
+    } finally {
+      clearLoadedPhotoImages();
+      globalThis.Image = origImage;
+      globalThis.createImageBitmap = origCreateBitmap;
+      URL.createObjectURL = origCreateObjectUrl;
+      URL.revokeObjectURL = origRevokeObjectUrl;
+      globalThis.requestAnimationFrame = origRaf;
+      globalThis.cancelAnimationFrame = origCancelRaf;
+    }
+  });
+
+  it("mounts combobox options lazily only when open, uses stable discovered keys with BLE pagination, and renders collapsed presence drawers lazily", () => {
+    const comboboxCfg = {
+      id: "test-cb-closed",
+      value: "light.kitchen",
+      options: [
+        { id: "light.kitchen", name: "Kitchen Light", domain: "light" },
+        { id: "light.desk", name: "Desk Lamp", domain: "light" },
+      ],
+      onChange: () => {},
+    };
+    const hostWrapperHtml = flattenWithDirectives(renderEntityCombobox(comboboxCfg));
+    assert.match(hostWrapperHtml, /<latter-entity-combobox/);
+    assert.match(hostWrapperHtml, /data-combobox-id=test-cb-closed/);
+
+    const island = new LatterEntityCombobox();
+    island.config = comboboxCfg;
+    const closedHtml = flattenWithDirectives(
+      (island as unknown as { render(): TemplateResult }).render(),
+    );
+    assert.match(closedHtml, /role="combobox"/);
+    assert.match(closedHtml, /aria-controls=/);
+    assert.match(closedHtml, /aria-expanded=/);
+    assert.equal(closedHtml.includes('role="option"'), false);
+    assert.equal(closedHtml.includes("Desk Lamp"), false);
+
+    const manyBle: DiscoveredBleCandidate[] = Array.from({ length: 45 }, (_, i) => ({
+      target_address: `AA:BB:CC:DD:00:${i.toString(16).padStart(2, "0").toUpperCase()}`,
+      title: `Beacon ${String(i + 1).padStart(2, "0")}`,
+      is_tracker: true,
+      rssi: -50 - i,
+      area_name: "Kitchen",
+    }));
+    const { store } = createHeadlessStore({
+      device_groups: [],
+      discovered_ble_devices: manyBle,
+      discovered_latter_devices: [
+        {
+          esphome_device_id: "esp_entry",
+          node_name: "latter_entry",
+          title: "Entry Panel",
+          model_label: "Wall Panel",
+          area_name: "Entryway",
+          default_group: "wall_panels",
+        },
+      ],
+      ble_area_signatures: [
+        {
+          area_id: "kitchen",
+          area_name: "Kitchen",
+          has_ble_proxy: true,
+          has_signature: true,
+          scanner_count: 2,
+          sample_count: 20,
+          captured_at: "2026-11-24T12:00:00Z",
+        },
+      ],
+      live: {
+        area_presence_grid: [
+          {
+            area_id: "kitchen",
+            area_name: "Kitchen",
+            is_occupied: true,
+            confidence_pct: 92,
+            occupant_names: ["Alex"],
+            available_sensors: ["binary_sensor.kitchen_motion", "binary_sensor.kitchen_mmwave"],
+            fusion_sensor_choices: [
+              { entity_id: "binary_sensor.kitchen_motion", name: "Kitchen Motion" },
+              { entity_id: "binary_sensor.kitchen_mmwave", name: "Kitchen mmWave" },
+            ],
+            fusion_mode: "weighted",
+            fusion_threshold_pct: 50,
+            fusion_sensors: ["binary_sensor.kitchen_motion"],
+          },
+        ],
+      },
+    });
+    store.state!.system_devices[0] = {
+      ...store.state!.system_devices[0]!,
+      ble_tracked: true,
+      ble_packets_seen: 10,
+      ble_survey_rows: [
+        {
+          scanner_source: "proxy_kitchen",
+          scanner_name: "Kitchen Proxy",
+          area_id: "kitchen",
+          area_name: "Kitchen",
+          raw_rssi: -52,
+          offset_db: 0,
+          effective_rssi: -52,
+          distance_m: 1.4,
+          age_seconds: 1,
+          is_fresh: true,
+          is_winner: true,
+        },
+      ],
+    };
+
+    assert.equal(discoveredBleCandidateKey(store, manyBle[0]!), "aa:bb:cc:dd:00:00");
+    assert.equal(discoveredBleCandidateKey(store, manyBle[0]!).includes("::0"), false);
+    assert.equal(
+      discoveredLatterDeviceKey(store.state!.discovered_latter_devices![0]!),
+      "esp_entry",
+    );
+
+    const discHtml = flattenWithDirectives(renderDevicesDiscoveredView(store));
+    assert.equal(discHtml.includes("Beacon 01"), true);
+    assert.equal(
+      discHtml.includes(`Beacon ${String(DISCOVERED_BLE_PAGE_SIZE).padStart(2, "0")}`),
+      true,
+    );
+    assert.equal(
+      discHtml.includes(`Beacon ${String(DISCOVERED_BLE_PAGE_SIZE + 1).padStart(2, "0")}`),
+      false,
+    );
+    assert.equal(discHtml.includes("btn-discovered-ble-show-more"), true);
+    assert.equal(discHtml.includes("Group: Auto (Wall panels)"), true);
+
+    const { store: pendingStore } = createHeadlessStore({
+      discovered_latter_devices: [
+        {
+          esphome_device_id: "esp_pending",
+          node_name: "latter_pending",
+          title: "Pending Panel",
+          model_label: "Latter ESPHome Device",
+          area_name: "Garage",
+          default_group: "",
+        },
+      ],
+    });
+    const pendingDiscHtml = flattenWithDirectives(renderDevicesDiscoveredView(pendingStore));
+    assert.equal(pendingDiscHtml.includes("Group: Auto-detect"), true);
+    assert.equal(pendingDiscHtml.includes("Auto (Handhelds)"), false);
+
+    store.openFusionAreas.clear();
+    store.openProxyTrims.clear();
+    store.advancedBleOpen = false;
+    store.bleSurveySubentryId = "sub_desk";
+    const collapsedPresence = flattenWithDirectives(renderSystemPresenceView(store));
+    assert.equal(collapsedPresence.includes("fusion-threshold-kitchen"), false);
+    assert.equal(collapsedPresence.includes("sys-ble_away_timeout_s"), false);
+    assert.equal(collapsedPresence.includes("proxy-trim-body"), false);
+
+    store.openFusionAreas.add("kitchen");
+    store.openProxyTrims.add("proxy_kitchen");
+    store.advancedBleOpen = true;
+    const expandedPresence = flattenWithDirectives(
+      renderSystemPresenceView(store) as TemplateResult,
+    );
+    assert.equal(expandedPresence.includes("fusion-threshold-kitchen"), true);
+    assert.equal(expandedPresence.includes("binary_sensor.kitchen_motion"), true);
+    assert.equal(expandedPresence.includes("sys-ble_away_timeout_s"), true);
+    assert.equal(expandedPresence.includes("proxy-trim-body"), true);
+  });
+
+  it("scopes latter/system/subscribe resources by view, paginates photo browse, and wires Area climate & System TTS controls", async () => {
+    const { store } = createHeadlessStore({
+      live: {
+        area_presence_grid: [
+          {
+            area_id: "kitchen",
+            area_name: "Kitchen",
+            is_occupied: true,
+            confidence_pct: 92,
+            occupant_names: ["Alex"],
+          },
+        ],
+      },
+    });
+    const wsCalls: Array<Record<string, unknown>> = [];
+    const subCalls: Array<Record<string, unknown>> = [];
+    store.ws.setHass({
+      locale: { language: "en", time_format: "am_pm" },
+      config: { unit_system: { length: "km" }, time_zone: "UTC", version: "2026.12.0" },
+      themes: { darkMode: false },
+      states: {},
+      connection: {
+        subscribeMessage: async (_cb: unknown, msg: Record<string, unknown>) => {
+          subCalls.push(msg);
+          return () => {};
+        },
+      },
+      callWS: async <T = unknown>(msg: Record<string, unknown>) => {
+        wsCalls.push(msg);
+        if (msg.command === "browse_photo_library") {
+          return {
+            items: [
+              {
+                id: "preset:ocean_waves",
+                name: "Ocean Waves",
+                kind: "preset",
+                source_kind: "preset",
+                thumb_url: "/api/latter/wallpaper/system?src=preset%3Aocean_waves&shape=square",
+                collections: [],
+              },
+            ],
+            total: 1,
+            page: 1,
+            page_size: 48,
+            total_pages: 1,
+            counts: {
+              __all__: 1,
+              __defaults__: 1,
+              __uploads__: 0,
+              __uncategorized__: 0,
+            },
+            wallpaper_token: 42,
+          } as T;
+        }
+        return structuredClone(store.state) as T;
+      },
+    });
+
+    store.currentScope = "system";
+    store.currentViewId = "system_overview";
+    await store.ensureSubscription(true);
+    const overviewResources = subCalls.at(-1)?.resources as string[] | undefined;
+    assert.ok(Array.isArray(overviewResources));
+    assert.equal(overviewResources.includes("groups"), false);
+    store.currentViewId = "system_sync";
+    await store.ensureSubscription(false);
+    const syncResources = subCalls.at(-1)?.resources as string[] | undefined;
+    assert.ok(Array.isArray(syncResources));
+    assert.equal(syncResources.includes("groups"), true);
+
+    await loadPhotosPageOp(store, true);
+    assert.equal(store.photosPageData?.items.length, 1);
+    assert.equal(store.photoKnownMetaCache.get("preset:ocean_waves")?.name, "Ocean Waves");
+    assert.equal(store.state?.wallpaper_token, 42);
+    assert.ok(wsCalls.some((c) => c.command === "browse_photo_library"));
+
+    await setAreaClimateOp(store, "kitchen", {
+      temperature_entity: "sensor.kitchen_temp",
+      humidity_entity: "disabled",
+    });
+    const climateCall = wsCalls.find((c) => c.command === "set_area_climate");
+    assert.ok(climateCall);
+    assert.deepEqual(
+      (climateCall.payload as Record<string, unknown>).temperature_entity,
+      "sensor.kitchen_temp",
+    );
+    assert.deepEqual((climateCall.payload as Record<string, unknown>).humidity_entity, "disabled");
+
+    if (store.state) {
+      store.state = {
+        ...store.state,
+        live: {
+          ...store.state.live,
+          area_presence_grid: [
+            {
+              ...store.state.live.area_presence_grid![0]!,
+              climate_temperature_entity: "sensor.kitchen_temp",
+              climate_temperature_resolved_entity: "sensor.kitchen_temp",
+              climate_temperature_display: "71°",
+              climate_humidity_entity: "auto",
+              climate_humidity_display: "46%",
+              climate_temperature_choices: [
+                { entity_id: "sensor.kitchen_temp", name: "Kitchen Temp", value_display: "71°" },
+              ],
+              climate_humidity_choices: [
+                { entity_id: "sensor.kitchen_hum", name: "Kitchen Humidity", value_display: "46%" },
+              ],
+            },
+          ],
+        },
+        catalog: {
+          ...store.state.catalog,
+          tts_engines: [{ id: "tts.piper", name: "Piper" }],
+        },
+        system_config: {
+          ...store.state.system_config,
+          tts_entity: "tts.piper",
+        },
+      };
+    }
+    store.openFusionAreas.add("kitchen");
+    const presHtml = flattenWithDirectives(renderSystemPresenceView(store));
+    assert.ok(presHtml.includes("71°"));
+    assert.ok(presHtml.includes("46%"));
+    assert.ok(presHtml.includes("sensor.kitchen_temp"));
+
+    const sharedHtml = flattenWithDirectives(renderSystemSharedView(store));
+    assert.ok(sharedHtml.includes("tts.piper"));
+    assert.ok(sharedHtml.includes("Piper"));
+
+    store.hostDisconnected();
   });
 
 });

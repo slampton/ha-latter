@@ -6,8 +6,14 @@ import json
 from typing import Any
 
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import issue_registry as ir
 import pytest
 
+from custom_components.latter import (
+    binary_sensor as binary_sensor_mod,
+    device_tracker as device_tracker_mod,
+    sensor as sensor_mod,
+)
 from custom_components.latter.areas.curation import (
     compute_alarm_caps,
     compute_climate_caps,
@@ -18,9 +24,11 @@ from custom_components.latter.areas.telemetry import (
     get_home_alarms_summary,
     get_home_hub_summary,
 )
+from custom_components.latter.backup import async_restore_backup_bundle, build_backup_bundle
 from custom_components.latter.const import (
     CONF_ALARM_ENTITIES,
     CONF_BROADCAST_SPEAKERS,
+    CONF_CAMERA_CONFIGS,
     CONF_CAMERA_ENTITIES,
     CONF_GARAGE_ENTITIES,
     CONF_HOME_CATEGORIES,
@@ -29,9 +37,25 @@ from custom_components.latter.const import (
     CONF_SECURITY_PIN_POLICY,
     CONF_THERMOSTAT_ENTITIES,
     CONF_VACUUM_ENTITIES,
+    DOMAIN,
+    MIN_PROTOCOL_REV,
+    PRESENCE_UNRECORDED_ATTRS,
+    STUDIO_REV,
+    SUPPORTED_PROTOCOL_REV,
 )
 from custom_components.latter.hub_registry import get_global_config
-from custom_components.latter.protocol_policy import hash_security_pin, wrap_pin_code
+from custom_components.latter.protocol_codec import ALARMS_PANELS_MAX
+from custom_components.latter.protocol_policy import (
+    hash_security_pin,
+    is_sensitive_perimeter_action,
+    normalize_effective_area_action,
+    wrap_pin_code,
+)
+from custom_components.latter.repairs import async_audit_coordinator_health, async_audit_system_health
+from custom_components.latter.repairs_keys import missing_mapped_entity_issue_id
+from custom_components.latter.services.rpc_dispatcher import async_dispatch_bound_rpc
+from custom_components.latter.studio.settings_cleaners import SettingsScopeError, clean_system_settings
+from tests.helpers import call_ws, get_service_calls, make_ws_connection, mock_service
 
 
 async def test_home_hub_rebuild_alarm_caps_separate_pins_climate_cover_and_categories(
@@ -623,3 +647,343 @@ async def test_home_hub_rebuild_alarm_caps_separate_pins_climate_cover_and_categ
     assert ("vacuum", "turn_on", {"entity_id": "vacuum.robo_vac"}) in svc_calls
     assert ("vacuum", "turn_off", {"entity_id": "vacuum.robo_vac"}) in svc_calls
     assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+def test_perimeter_policy_and_recorder_unrecorded_attrs() -> None:
+    """Verify cover step_up PIN gating and canonical PRESENCE_UNRECORDED_ATTRS."""
+    assert normalize_effective_area_action("cover", "set_level", has_level=True) == "set_level"
+    assert is_sensitive_perimeter_action("cover", "step_up", device_class="garage") is True
+    assert is_sensitive_perimeter_action("cover", "set_level", device_class="garage", level=0.4) is False
+    assert is_sensitive_perimeter_action("cover", "set_level", device_class="garage", level=0.6) is True
+
+    # Presence entities must exclude volatile telemetry from SQLite recorder
+    for attr in ("rssi", "raw_rssi", "distance_m", "last_seen", "closest_proxy"):
+        assert attr in PRESENCE_UNRECORDED_ATTRS
+    assert PRESENCE_UNRECORDED_ATTRS.issubset(
+        sensor_mod.LatterCurrentAreaSensor._unrecorded_attributes
+    )
+    assert PRESENCE_UNRECORDED_ATTRS.issubset(
+        binary_sensor_mod.LatterAreaOccupancyBinarySensor._unrecorded_attributes
+    )
+    assert PRESENCE_UNRECORDED_ATTRS.issubset(
+        device_tracker_mod.LatterBleDeviceTracker._unrecorded_attributes
+    )
+    assert "area_id" in sensor_mod.LatterCurrentFloorSensor._unrecorded_attributes
+
+
+async def test_multi_panel_alarms_studio_backup_repairs_and_per_panel_pin(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify multi-panel CONF_ALARM_ENTITIES (up to 8), validation, backup, repairs, and per-panel PIN enforcement."""
+    assert ALARMS_PANELS_MAX == 8
+
+    # Cleaner validates domain, deduplicates preserving order, and rejects > ALARMS_PANELS_MAX
+    cleaned = clean_system_settings(
+        {
+            CONF_ALARM_ENTITIES: [
+                "alarm_control_panel.main_house",
+                "alarm_control_panel.guest_house",
+                "alarm_control_panel.main_house",
+            ]
+        }
+    )
+    assert cleaned == {
+        CONF_ALARM_ENTITIES: [
+            "alarm_control_panel.main_house",
+            "alarm_control_panel.guest_house",
+        ]
+    }
+    with pytest.raises(SettingsScopeError):
+        clean_system_settings({CONF_ALARM_ENTITIES: ["lock.front_door"]})
+    with pytest.raises(SettingsScopeError):
+        clean_system_settings(
+            {
+                CONF_ALARM_ENTITIES: [
+                    f"alarm_control_panel.zone_{i}"
+                    for i in range(ALARMS_PANELS_MAX + 1)
+                ]
+            }
+        )
+
+    entry, sys_obj, coord = await setup_latter_hub(hass)
+    try:
+        hass.states.async_set(
+            "alarm_control_panel.main_house",
+            "armed_away",
+            {
+                "friendly_name": "Main House",
+                "code_format": "number",
+                "code_arm_required": False,
+                "supported_features": 3,
+            },
+        )
+        hass.states.async_set(
+            "alarm_control_panel.guest_house",
+            "armed_home",
+            {
+                "friendly_name": "Guest House",
+                "code_format": None,
+                "code_arm_required": False,
+                "supported_features": 7,
+            },
+        )
+        await hass.async_block_till_done()
+
+        # Save via Studio WS save_system_config
+        conn = make_ws_connection(hass)
+        await call_ws(
+            hass,
+            conn,
+            1,
+            "latter/system/command",
+            studio_rev=STUDIO_REV,
+            command="save_system_config",
+            payload={
+                "config": {
+                    CONF_ALARM_ENTITIES: [
+                        "alarm_control_panel.main_house",
+                        "alarm_control_panel.guest_house",
+                    ]
+                }
+            },
+        )
+        assert conn.errors == []
+        assert get_global_config(hass)[CONF_ALARM_ENTITIES] == [
+            "alarm_control_panel.main_house",
+            "alarm_control_panel.guest_house",
+        ]
+
+        # Catalog & Live frames pack both panels in lockstep order
+        coord.invalidate_domains("home_hub_catalog", "home_hub_live")
+        _, cat_attrs = coord.domain_cache.get_home_hub_catalog_payload()
+        _, live_attrs = coord.domain_cache.get_home_hub_live_payload()
+        cat_d = json.loads(cat_attrs["frames"][0])["d"]
+        live_d = json.loads(live_attrs["payload"])["d"]
+        assert len(cat_attrs["alarms"]) == 2
+        assert {"id": "alarm_control_panel.main_house", "n": "Main House", "a": "", "c": 13} in cat_d["alarms_meta"]
+        assert {"id": "alarm_control_panel.guest_house", "n": "Guest House", "a": "", "c": 28} in cat_d["alarms_meta"]
+        assert live_d["catalog_rev"] == cat_attrs["rev"]
+        assert live_d["alarms_state"] == ["armed_away", "armed_home"]
+
+        # Per-panel PIN dispatch: panel 1 uses native HA numeric code; panel 2 uses Latter System PIN
+        get_global_config(hass)[CONF_SECURITY_PIN_HASH] = hash_security_pin("2580")
+        coord.runtime.hello_manifest = {**coord.hardware_manifest, "stationary": 1}
+        assert coord.transport.refresh_pin_session_key() is True
+
+        disarm_calls: list[dict[str, Any]] = []
+        mock_service(
+            hass,
+            "alarm_control_panel",
+            "alarm_disarm",
+            lambda call: disarm_calls.append(dict(call.data)),
+        )
+
+        # Panel 2 (no native code_format) enforces Latter System PIN ("2580")
+        bad_pin = wrap_pin_code(
+            coord.transport.pin_key_id,
+            coord.transport.pin_key_bytes,
+            1,
+            "alarm_control_panel.guest_house",
+            "disarm",
+            "9999",
+        )
+        with pytest.raises(ServiceValidationError) as exc_bad:
+            await sys_obj.rpc_dispatcher.async_dispatch(
+                coord,
+                "area_action",
+                {
+                    "entity_id": "alarm_control_panel.guest_house",
+                    "action": "disarm",
+                    "code": bad_pin,
+                },
+            )
+        assert exc_bad.value.translation_key == "security_pin_invalid"
+
+        good_guest_pin = wrap_pin_code(
+            coord.transport.pin_key_id,
+            coord.transport.pin_key_bytes,
+            2,
+            "alarm_control_panel.guest_house",
+            "disarm",
+            "2580",
+        )
+        await sys_obj.rpc_dispatcher.async_dispatch(
+            coord,
+            "area_action",
+            {
+                "entity_id": "alarm_control_panel.guest_house",
+                "action": "disarm",
+                "code": good_guest_pin,
+            },
+        )
+        assert disarm_calls == [
+            {"entity_id": "alarm_control_panel.guest_house", "code": "2580"}
+        ]
+
+        # Primary panel (alarm_entities[0]) disarms with native numeric PIN; retired "home_hub.alarm" alias is blocked
+        disarm_calls.clear()
+        good_main_pin = wrap_pin_code(
+            coord.transport.pin_key_id,
+            coord.transport.pin_key_bytes,
+            3,
+            "alarm_control_panel.main_house",
+            "disarm",
+            "4321",
+        )
+        await sys_obj.rpc_dispatcher.async_dispatch(
+            coord,
+            "area_action",
+            {"entity_id": "alarm_control_panel.main_house", "action": "disarm", "code": good_main_pin},
+        )
+        assert disarm_calls == [
+            {"entity_id": "alarm_control_panel.main_house", "code": "4321"}
+        ]
+        with pytest.raises(ServiceValidationError) as exc_retired_alias:
+            await sys_obj.rpc_dispatcher.async_dispatch(
+                coord,
+                "area_action",
+                {"entity_id": "home_hub.alarm", "action": "arm_home"},
+            )
+        assert exc_retired_alias.value.translation_key == "security_action_blocked"
+
+        # Backup export/restore preserves alarm_entities
+        bundle = build_backup_bundle(hass, "system", [coord])
+        assert bundle["global_config"][CONF_ALARM_ENTITIES] == [
+            "alarm_control_panel.main_house",
+            "alarm_control_panel.guest_house",
+        ]
+        get_global_config(hass)[CONF_ALARM_ENTITIES] = []
+        await async_restore_backup_bundle(hass, bundle, [coord])
+        assert get_global_config(hass)[CONF_ALARM_ENTITIES] == [
+            "alarm_control_panel.main_house",
+            "alarm_control_panel.guest_house",
+        ]
+
+        # Repairs audit flags missing panel in System CONF_ALARM_ENTITIES and clears once removed
+        get_global_config(hass)[CONF_ALARM_ENTITIES] = [
+            "alarm_control_panel.main_house",
+            "alarm_control_panel.deleted_panel",
+        ]
+        warnings = async_audit_system_health(hass)
+        assert any(
+            w.get("code") == "missing_entity"
+            and "alarm_control_panel.deleted_panel" in str(w.get("message") or "")
+            for w in warnings
+        )
+        iss_reg = ir.async_get(hass)
+        missing_issue = iss_reg.async_get_issue(
+            DOMAIN, missing_mapped_entity_issue_id("system")
+        )
+        assert missing_issue is not None
+        assert "alarm_control_panel.deleted_panel" in str(
+            (missing_issue.translation_placeholders or {}).get("missing_list") or ""
+        )
+
+        get_global_config(hass)[CONF_ALARM_ENTITIES] = [
+            "alarm_control_panel.main_house"
+        ]
+        warnings_after = async_audit_system_health(hass)
+        assert not any(
+            "alarm_control_panel.deleted_panel" in str(w.get("message") or "")
+            for w in warnings_after
+        )
+        assert (
+            iss_reg.async_get_issue(
+                DOMAIN, missing_mapped_entity_issue_id("system")
+            )
+            is None
+        )
+        assert async_audit_coordinator_health(hass, coord) == []
+    finally:
+        assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+@pytest.mark.asyncio
+async def test_configured_unlock_entity_requires_pin_on_rpc(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Configured garage_entities & camera_configs[*].unlock_entity require perimeter PIN."""
+    assert isinstance(STUDIO_REV, int) and STUDIO_REV >= 1
+    assert MIN_PROTOCOL_REV <= SUPPORTED_PROTOCOL_REV
+    assert (
+        is_sensitive_perimeter_action(
+            "switch",
+            "turn_on",
+            entity_id="switch.side_relay",
+            is_configured_unlock_entity=True,
+        )
+        is True
+    )
+    assert (
+        is_sensitive_perimeter_action(
+            "cover",
+            "open_cover",
+            entity_id="cover.living_room_shades",
+            is_configured_unlock_entity=False,
+        )
+        is False
+    )
+
+    entry, _sys_obj, coord = await setup_latter_hub(hass)
+    try:
+        global_cfg = get_global_config(hass)
+        global_cfg[CONF_SECURITY_PIN_HASH] = "sha256:1111111111111111:deadbeef"
+        global_cfg[CONF_GARAGE_ENTITIES] = ["cover.north_bay_opener"]
+        global_cfg[CONF_CAMERA_ENTITIES] = ["camera.front_door"]
+        global_cfg[CONF_CAMERA_CONFIGS] = {
+            "camera.front_door": {"unlock_entity": "switch.entry_strike_relay"}
+        }
+        coord.update_device_config(
+            {**coord.device_data, CONF_SECURITY_PIN_POLICY: "require_pin"}
+        )
+        from tests.helpers import register_entity
+
+        register_entity(
+            hass,
+            "cover.living_room_shades",
+            platform="test",
+            area_id="living_room",
+            original_name="Living Room Shades",
+        )
+        hass.states.async_set("switch.entry_strike_relay", "off")
+        hass.states.async_set("cover.north_bay_opener", "closed")
+        hass.states.async_set("cover.living_room_shades", "closed")
+
+        calls = get_service_calls(hass)
+        calls.clear()
+
+        # Configured camera unlock relay blocked without PIN even though entity_id is switch.*
+        with pytest.raises(ServiceValidationError):
+            await async_dispatch_bound_rpc(
+                hass,
+                coord,
+                "area_action",
+                {"entity_id": "switch.entry_strike_relay", "action": "turn_on"},
+            )
+        assert [c for c in calls if c.domain == "switch"] == []
+
+        # Configured garage cover blocked without PIN even without "garage" in entity_id
+        with pytest.raises(ServiceValidationError):
+            await async_dispatch_bound_rpc(
+                hass,
+                coord,
+                "area_action",
+                {"entity_id": "cover.north_bay_opener", "action": "open"},
+            )
+        assert [c for c in calls if c.domain == "cover"] == []
+
+        # Unconfigured indoor shade remains unrestricted
+        await async_dispatch_bound_rpc(
+            hass,
+            coord,
+            "area_action",
+            {"entity_id": "cover.living_room_shades", "action": "open"},
+        )
+        assert any(
+            c.domain == "cover"
+            and c.service == "open_cover"
+            and c.data.get("entity_id") == "cover.living_room_shades"
+            for c in calls
+        )
+    finally:
+        assert await hass.config_entries.async_unload(entry.entry_id) is True

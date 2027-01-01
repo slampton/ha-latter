@@ -635,4 +635,134 @@ describe("group-overlay, URL routing & pending entity state controllers", () => 
     }
   });
 
+  it("failed Device switch A -> B renders #studio-load-error and never falls through to Device A settings under Device B header", async () => {
+    const origHtmlElement = Object.getOwnPropertyDescriptor(globalThis, "HTMLElement");
+    const origCustomElements = Object.getOwnPropertyDescriptor(globalThis, "customElements");
+    const origDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+    const origCSSStyleSheet = Object.getOwnPropertyDescriptor(globalThis, "CSSStyleSheet");
+
+    class StubHTMLElement {
+      isConnected = true;
+      shadowRoot: unknown = null;
+      attachShadow() {
+        return {};
+      }
+      setAttribute() {}
+      removeAttribute() {}
+      toggleAttribute() {}
+    }
+    const registry = new Map<string, unknown>();
+
+    if (!origHtmlElement) {
+      Object.defineProperty(globalThis, "HTMLElement", {
+        configurable: true,
+        value: StubHTMLElement,
+      });
+    }
+    if (!origCustomElements) {
+      Object.defineProperty(globalThis, "customElements", {
+        configurable: true,
+        value: {
+          get: (name: string) => registry.get(name),
+          define: (name: string, ctor: unknown) => {
+            registry.set(name, ctor);
+          },
+        },
+      });
+    }
+    if (!origDocument) {
+      Object.defineProperty(globalThis, "document", {
+        configurable: true,
+        value: { adoptedStyleSheets: [], title: "" },
+      });
+    }
+    if (!origCSSStyleSheet) {
+      Object.defineProperty(globalThis, "CSSStyleSheet", {
+        configurable: true,
+        value: class {
+          replaceSync() {}
+        },
+      });
+    }
+
+    try {
+      const mod = (await import("../../src/latter-studio.js")) as unknown as {
+        LatterStudio: {
+          prototype: {
+            render: (this: Record<string, unknown>) => unknown;
+            _renderSidebar: (this: Record<string, unknown>) => unknown;
+            _renderDeviceNav: (this: Record<string, unknown>) => unknown;
+          };
+        };
+      };
+
+      const { store } = createHeadlessStore({
+        subentry_id: "sub_desk",
+        title: "Alpha Panel",
+        config: { kind: "device", screensaver_mode: "always" },
+        device_prefs: [
+          {
+            key: "screensaver_mode",
+            label: "Screensaver mode",
+            domain: "select",
+            section: "display",
+            value: "always",
+            options: ["docked_only", "always", "never"],
+            group_tier: "behavior",
+          },
+        ],
+      });
+      store.state!.system_devices = store.state!.system_devices.map((d) =>
+        d.subentry_id === "sub_desk"
+          ? { ...d, title: "Alpha Panel" }
+          : d.subentry_id === "sub_pocket"
+            ? { ...d, title: "Beta Panel" }
+            : d,
+      );
+
+      store.currentScope = "device";
+      store.currentViewId = "display";
+      store.activeSubentryId = "sub_pocket";
+      store.deviceSelected = true;
+      store.deviceLoading = false;
+      store.loadError = "Timed out loading Beta Panel";
+
+      const fakeEl = {
+        store,
+        _renderSidebar: () => "",
+        _renderDeviceNav: () => "",
+      };
+      const joined = flattenTemplate(mod.LatterStudio.prototype.render.call(fakeEl));
+
+      assert.ok(
+        joined.includes('id="studio-load-error"'),
+        "must render #studio-load-error on failed A->B switch",
+      );
+      assert.ok(joined.includes("Timed out loading Beta Panel"));
+      assert.ok(joined.includes("Beta Panel"), "page subtitle must reflect target Device B");
+      assert.equal(
+        joined.includes('id="view-display"'),
+        false,
+        "must NEVER render stale Device A display view under Device B header",
+      );
+      assert.equal(
+        joined.includes("cfg-screensaver_mode"),
+        false,
+        "must NEVER render Device A controls under Device B header",
+      );
+
+      store.loadError = "";
+      const joinedLoading = flattenTemplate(mod.LatterStudio.prototype.render.call(fakeEl));
+      assert.ok(joinedLoading.includes('id="studio-device-loading"'));
+      assert.equal(joinedLoading.includes('id="view-display"'), false);
+
+      store.hostDisconnected();
+    } finally {
+      if (!origHtmlElement) delete (globalThis as Record<string, unknown>).HTMLElement;
+      if (!origCustomElements) delete (globalThis as Record<string, unknown>).customElements;
+      if (!origDocument) delete (globalThis as Record<string, unknown>).document;
+      if (!origCSSStyleSheet) delete (globalThis as Record<string, unknown>).CSSStyleSheet;
+    }
+  });
+
 });

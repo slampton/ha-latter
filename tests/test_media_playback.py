@@ -8,11 +8,9 @@ from types import SimpleNamespace
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import SupportsResponse
 from homeassistant.helpers import (
     aiohttp_client as ha_aiohttp_client,
-    device_registry as dr,
 )
 from PIL import Image
 import pytest
@@ -25,137 +23,9 @@ from tests.helpers import (
     add_mock_entry,
     mock_clientsession_get,
     mock_service,
-    register_device,
     register_entity,
+    seed_music_assistant,
 )
-
-
-def _seed_music_assistant(
-    hass: Any,
-    *,
-    local_speaker: str = "media_player.pocket_assistant_music",
-    ma_entity: str = "media_player.ma_pocket",
-    queue_id: str = "ma_queue_pocket",
-    mac: str = "aa:bb:cc:dd:ee:01",
-    with_runtime_mass: bool = True,
-    queue_items: list[dict[str, Any]] | None = None,
-    supported_features: int = (
-        1 | 2 | 4 | 8 | 16 | 32 | 1024 | 16384 | 32768 | 262144 | 524288
-    ),
-) -> tuple[Any, SimpleNamespace | None]:
-    """Register a loaded Music Assistant config entry, linked entity, and optional `mass` runtime client."""
-    ma_entry = add_mock_entry(
-        hass,
-        domain="music_assistant",
-        title="Music Assistant",
-        entry_id="entry_ma_test",
-        data={},
-    )
-    if hasattr(ma_entry, "mock_state"):
-        ma_entry.mock_state(hass, ConfigEntryState.LOADED)
-
-    mass_client: SimpleNamespace | None = None
-    if with_runtime_mass:
-        q_list = list(queue_items or [])
-        play_index_calls: list[tuple[str, str]] = []
-        move_item_calls: list[tuple[str, str, int]] = []
-        delete_item_calls: list[tuple[str, Any]] = []
-        fav_set_calls: list[tuple[Any, bool | None]] = []
-
-        async def _play_index(qid: str, index_or_id: str) -> None:
-            play_index_calls.append((qid, index_or_id))
-
-        async def _move_item(qid: str, queue_item_id: str, pos_shift: int = 1) -> None:
-            move_item_calls.append((qid, queue_item_id, pos_shift))
-
-        async def _delete_item(qid: str, item_id_or_index: Any) -> None:
-            delete_item_calls.append((qid, item_id_or_index))
-
-        async def _set_item_favorite(item: Any, favorite: bool | None) -> None:
-            fav_set_calls.append((item, favorite))
-
-        async def _get_item_by_uri(uri: str) -> dict[str, Any]:
-            return {
-                "uri": uri,
-                "item_id": "843",
-                "media_type": "track",
-                "favorite": False,
-                "name": "Would?",
-            }
-
-        queue_state_obj = SimpleNamespace(
-            queue_id=queue_id,
-            items=len(q_list),
-            current_index=1,
-            shuffle_enabled=False,
-            repeat_mode=SimpleNamespace(value="off"),
-            current_item=(
-                q_list[1] if len(q_list) > 1 else (q_list[0] if q_list else None)
-            ),
-        )
-        player_queues = SimpleNamespace(
-            play_index=_play_index,
-            move_item=_move_item,
-            delete_item=_delete_item,
-            get=lambda qid: queue_state_obj if qid == queue_id else None,
-            play_index_calls=play_index_calls,
-            move_item_calls=move_item_calls,
-            delete_item_calls=delete_item_calls,
-            queue_state_obj=queue_state_obj,
-        )
-        music_ctrl = SimpleNamespace(
-            set_item_favorite=_set_item_favorite,
-            get_item_by_uri=_get_item_by_uri,
-            fav_set_calls=fav_set_calls,
-        )
-        mass_client = SimpleNamespace(
-            player_queues=player_queues,
-            music=music_ctrl,
-            players=SimpleNamespace(get=lambda _uid: None),
-        )
-        ma_entry.runtime_data = SimpleNamespace(mass=mass_client)
-
-    ma_dev = register_device(
-        hass,
-        config_entry_id=ma_entry.entry_id,
-        entry_domain="music_assistant",
-        connections={(dr.CONNECTION_NETWORK_MAC, mac)},
-        identifiers={("music_assistant", queue_id)},
-        name="Pocket Assistant MA",
-        manufacturer="Latter",
-    )
-    register_entity(
-        hass,
-        ma_entity,
-        platform="music_assistant",
-        device_id=ma_dev.id,
-        config_entry=ma_entry,
-        unique_id=queue_id,
-        original_name="Pocket Assistant MA",
-    )
-    hass.states.async_set(
-        ma_entity,
-        "playing",
-        {
-            "friendly_name": "Pocket Assistant MA",
-            "mass_player_type": "player",
-            "active_queue": queue_id,
-            "media_title": "Would?",
-            "media_artist": "Alice In Chains",
-            "media_album_name": "Dirt",
-            "media_content_id": "library://track/843",
-            "media_content_type": "music",
-            "media_duration": 208,
-            "media_position": 42,
-            "volume_level": 0.65,
-            "is_volume_muted": False,
-            "shuffle": False,
-            "repeat": "off",
-            "supported_features": supported_features,
-        },
-    )
-    _ = local_speaker
-    return ma_entry, mass_client
 
 
 async def test_enqueue_modes_radio_mode_and_queue_manipulation_commands(
@@ -187,7 +57,7 @@ async def test_enqueue_modes_radio_mode_and_queue_manipulation_commands(
             "media_item": {"name": "Would?", "uri": "library://track/5"},
         },
     ]
-    _ma_entry, mass = _seed_music_assistant(hass, queue_items=q_items)
+    _ma_entry, mass = seed_music_assistant(hass, queue_items=q_items)
     assert mass is not None
     # current_index = 1 ("Dam That River")
     mass.player_queues.queue_state_obj.current_index = 1

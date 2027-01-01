@@ -2,9 +2,24 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 import unittest
+from unittest.mock import MagicMock
 
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import area_registry as ar, device_registry as dr
+import pytest
+
+from custom_components.latter.const import CONF_GAMES_ITEMS, CONF_TOOLS_ITEMS
+from custom_components.latter.coordinator.hello_prefs import _DEV_PREFS_DOMAIN_KEYS
+from custom_components.latter.presence.ble_math import normalize_ble_scanner_offsets
+from custom_components.latter.studio.commands import _actor_from_ws_connection
+from custom_components.latter.studio.domains.common import is_coordinator_online_for_studio
+from custom_components.latter.studio.domains.devices_queries import build_system_device_item
+from custom_components.latter.studio.settings_cleaners import SettingsScopeError, clean_system_settings
+from custom_components.latter.wallpapers.media_import import _stage_late_item_outside_lock
+from custom_components.latter.wallpapers.models import MAX_WALLPAPER_UPLOAD_BYTES
 from tests.conftest import (
     NODE_BIN as NODE,
     run_studio_node_esm as _run_node_esm,
@@ -288,3 +303,110 @@ async def test_studio_telemetry_link_report_and_discovered_devices_payload(
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_backend_survey_rows_on_overview_and_ws_site_scope(hass: HomeAssistant) -> None:
+    """Active BLE device gets survey rows on Overview; admin WS gets site_scope='*'."""
+    conn = SimpleNamespace(user=SimpleNamespace(id="admin-1"))
+    actor = _actor_from_ws_connection(conn, {"expected_config_rev": 3})  # type: ignore[arg-type]
+    assert actor.site_scope == "*"
+    assert actor.expected_rev == 3
+
+    tracker = SimpleNamespace(
+        get_scanner_calibration_telemetry=lambda: [{"scanner": "proxy_a", "rssi": -62}],
+        winning_rssi=-62,
+        winning_distance_m=1.4,
+        packets_seen=12,
+        current_area_id="office",
+    )
+    coord = SimpleNamespace(
+        subentry_id="ble_sub_1",
+        device_slug="keys_tag",
+        device_title="Keys",
+        is_ble_tag=True,
+        esphome_device_id="",
+        device_group="ble_tags",
+        hardware_manifest={},
+        has_battery=True,
+        has_ble_beacon=False,
+        is_round_display=False,
+        has_imu=False,
+        is_roaming_device=True,
+        supports_hw_jpeg=False,
+        is_online=True,
+        is_device_away=lambda: False,
+        is_transport_unavailable=lambda: False,
+        is_ble_sleep_expected=lambda: False,
+        device_state=lambda *_a: None,
+        device_entity=lambda *_a: None,
+        get_current_area_and_distance=lambda: ("Office", {"distance_m": 1.4}),
+        presence=SimpleNamespace(
+            active_area_id="office",
+            active_area_name="Office",
+            assigned_person="",
+            ble_tracker=tracker,
+            native_ble_tracking_enabled=False,
+            has_assigned_area=False,
+            configured_default_area="",
+            ble_target_address="",
+            configured_ble_category="ble_tag",
+            cached_ble_model=None,
+        ),
+        prefs=SimpleNamespace(
+            device_config_rev=1,
+            device_remote_group="",
+            pinned_items=[],
+            device_telemetry={},
+            last_device_health=None,
+            has_security_pin=False,
+        ),
+        transport=SimpleNamespace(entered_hibernate=False),
+        cfg=SimpleNamespace(device_remote_group=""),
+        live_subentry_data=lambda: {},
+        get_opt=lambda _k, d=None: d,
+    )
+    item = build_system_device_item(
+        hass,
+        coord,  # type: ignore[arg-type]
+        current_subentry_id="ble_sub_1",
+        group_name_map={},
+        registries=(ar.async_get(hass), dr.async_get(hass), MagicMock(entities=SimpleNamespace(values=lambda: []))),
+        is_online=True,
+        survey_subentry_id="",
+    )
+    assert item["ble_survey_rows"] == [{"scanner": "proxy_a", "rssi": -62}]
+
+
+def test_cleaners_hibernate_status_and_media_retry_cap(tmp_path) -> None:
+    """tools/games pref mapping, strict cleaner validation, hibernate offline, retry cap."""
+    assert CONF_TOOLS_ITEMS in _DEV_PREFS_DOMAIN_KEYS
+    assert CONF_GAMES_ITEMS in _DEV_PREFS_DOMAIN_KEYS
+
+    with pytest.raises(SettingsScopeError):
+        clean_system_settings({"custom_colors": ["not-a-mapping"]})
+    with pytest.raises(SettingsScopeError):
+        clean_system_settings({"custom_colors": [{"hex": "not-hex"}]})
+    with pytest.raises(SettingsScopeError):
+        clean_system_settings({"ignored_discovered_devices": [123]})
+    with pytest.raises(ValueError, match="cannot be empty"):
+        normalize_ble_scanner_offsets({"  ": 1.0}, strict=True)
+    with pytest.raises(ValueError, match="at most 1"):
+        normalize_ble_scanner_offsets({"AA": 1.0, "BB": 2.0}, max_entries=1, strict=True)
+
+    hib_coord = SimpleNamespace(
+        is_ble_tag=False,
+        is_transport_unavailable=lambda: False,
+        transport=SimpleNamespace(entered_hibernate=True),
+    )
+    assert is_coordinator_online_for_studio(MagicMock(), hib_coord) is False  # type: ignore[arg-type]
+
+    # L-9: oversized retry media file rejected before read_bytes()
+    big_file = tmp_path / "huge.jpg"
+    with big_file.open("wb") as fh:
+        fh.seek(MAX_WALLPAPER_UPLOAD_BYTES)
+        fh.write(b"\x00")
+    staged, err = _stage_late_item_outside_lock(
+        tmp_path, ("huge.jpg", "huge.jpg", big_file, "abc", None)
+    )
+    assert staged is None
+    assert err is not None and "15 MB" in err["error"]

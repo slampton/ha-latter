@@ -5,7 +5,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
 import pytest
 
@@ -20,8 +21,12 @@ from custom_components.latter.const import (
     CONF_MA_PLAYER_ENTITY,
     CONF_SECURITY_PIN_HASH,
     CONF_SECURITY_PIN_POLICY,
+    RPC_AREA_ACTION,
+    STUDIO_REV,
     SUBENTRY_DEVICE,
 )
+from custom_components.latter.coordinator.protocol_transport import CoordinatorTransport
+from custom_components.latter.coordinator.runtime import apply_stored_runtime, build_persisted_snapshot
 from custom_components.latter.hub_registry import get_global_config
 from custom_components.latter.media import (
     linking as linking_mod,
@@ -35,17 +40,27 @@ from custom_components.latter.media.linking import (
 )
 from custom_components.latter.media.state_payload import build_active_media_payload
 from custom_components.latter.protocol_policy import (
+    MAX_PIN_LEN,
+    MIN_PIN_LEN,
+    PinLockoutTracker,
+    PinWrapError,
     check_perimeter_action_allowed,
+    derive_pin_session_key,
     hash_security_pin,
     is_sensitive_perimeter_action,
+    unwrap_pin_code,
     verify_security_pin,
     wrap_pin_code,
 )
+from custom_components.latter.services.rpc_dispatcher import async_dispatch_bound_rpc
 from tests.helpers import (
     TEST_CORE_REV,
     add_mock_entry,
+    call_ws,
     get_service_calls,
     make_subentry,
+    make_ws_connection,
+    mock_service,
     register_device,
     register_entity,
 )
@@ -952,3 +967,473 @@ async def test_hkdf_pin_derivation_persistent_lockout_and_protocol_skew(
         assert issue_reg.async_get_issue(DOMAIN, outdated_id) is None
     finally:
         assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+async def test_pin_session_key_crypto_bounds_and_exponential_lockout(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify v1 session-key PIN wrap/unwrap, 4..12 digit bounds, anti-replay, and 5-try lockout."""
+    assert (MIN_PIN_LEN, MAX_PIN_LEN) == (4, 12)
+    psk = bytes(range(1, 33))
+    key_id, key_bytes = derive_pin_session_key(psk, "boot-sec-1")
+    assert len(key_id) == 8 and key_id == key_id.lower()
+    assert len(key_bytes) == 32
+
+    # 1. Round-trip 4-digit and 12-digit PINs
+    w4 = wrap_pin_code(key_id, key_bytes, 1, "lock.front_door", "unlock", "2468")
+    assert w4.startswith(f"v1:{key_id}:00000001:")
+    pin4, n1 = unwrap_pin_code(key_id, key_bytes, 0, "lock.front_door", "unlock", w4)
+    assert (pin4, n1) == ("2468", 1)
+
+    w12 = wrap_pin_code(
+        key_id, key_bytes, 2, "alarm_control_panel.main", "disarm", "987654321012"
+    )
+    pin12, n2 = unwrap_pin_code(
+        key_id, key_bytes, n1, "alarm_control_panel.main", "disarm", w12
+    )
+    assert (pin12, n2) == ("987654321012", 2)
+
+    # 2. Out-of-bounds / non-digit PINs rejected
+    for bad_pin in ("123", "1234567890123", "12a4", ""):
+        with pytest.raises(ValueError):
+            wrap_pin_code(key_id, key_bytes, 3, "lock.front_door", "unlock", bad_pin)
+        with pytest.raises(ValueError):
+            hash_security_pin(bad_pin)
+    assert hash_security_pin("987654321012").startswith("pbkdf2_sha256$")
+
+    # 3. Replay, key mismatch, entity/action binding mismatch, tampered MAC, and plaintext rejection
+    with pytest.raises(PinWrapError) as err_replay:
+        unwrap_pin_code(key_id, key_bytes, n2, "alarm_control_panel.main", "disarm", w12)
+    assert err_replay.value.reason == "replay"
+
+    other_id, other_bytes = derive_pin_session_key(psk, "boot-sec-2")
+    with pytest.raises(PinWrapError) as err_kid:
+        unwrap_pin_code(
+            other_id, other_bytes, 0, "lock.front_door", "unlock", w4
+        )
+    assert err_kid.value.reason == "key_mismatch"
+
+    with pytest.raises(PinWrapError) as err_ent:
+        unwrap_pin_code(key_id, key_bytes, 0, "lock.back_door", "unlock", w4)
+    assert err_ent.value.reason == "bad_mac"
+
+    with pytest.raises(PinWrapError) as err_act:
+        unwrap_pin_code(key_id, key_bytes, 0, "lock.front_door", "open", w4)
+    assert err_act.value.reason == "bad_mac"
+
+    tampered = w4[:-2] + ("00" if w4[-2:] != "00" else "ff")
+    with pytest.raises(PinWrapError) as err_mac:
+        unwrap_pin_code(key_id, key_bytes, 0, "lock.front_door", "unlock", tampered)
+    assert err_mac.value.reason == "bad_mac"
+
+    with pytest.raises(PinWrapError) as err_plain:
+        unwrap_pin_code(key_id, key_bytes, 0, "lock.front_door", "unlock", "2468")
+    assert err_plain.value.reason == "malformed"
+
+    # 4. PinLockoutTracker deterministic 5-try lockout + 60s exponential backoff up to 900s
+    fake_now = 1000.0
+    tracker = PinLockoutTracker(clock=lambda: fake_now)
+    for attempt in range(1, 5):
+        assert tracker.record_failure("dev1") == 0.0
+        assert tracker.failure_count("dev1") == attempt
+        assert tracker.is_locked_out("dev1") is False
+
+    assert tracker.record_failure("dev1") == 60.0
+    assert tracker.is_locked_out("dev1") is True
+    assert tracker.remaining_cooldown("dev1") == 60.0
+
+    # Persistence round-trip preserves failure count & remaining cooldown across restart
+    exported = tracker.export_state(now=fake_now)
+    restored = PinLockoutTracker(clock=lambda: fake_now)
+    restored.load_state(exported, now=fake_now)
+    assert restored.failure_count("dev1") == 5
+    assert restored.is_locked_out("dev1") is True
+    assert restored.remaining_cooldown("dev1") > 55.0
+
+    fake_now += 61.0
+    assert tracker.is_locked_out("dev1") is False
+    # 6th consecutive failure doubles cooldown to 120s; subsequent failures cap at 900s
+    assert tracker.record_failure("dev1") == 120.0
+    fake_now += 121.0
+    for expected_cd in (240.0, 480.0, 900.0, 900.0):
+        assert tracker.record_failure("dev1") == expected_cd
+        fake_now += expected_cd + 1.0
+    tracker.record_success("dev1")
+    assert tracker.failure_count("dev1") == 0
+
+    # 5. End-to-end RPC enforcement: plaintext rejected, 5 bad tries trigger security_pin_locked_out
+    entry, sys_obj, coord = await setup_latter_hub(hass, stationary=1)
+    hass.states.async_set("lock.front_door", "locked", {"friendly_name": "Front Door"})
+    unlocked_calls: list[dict[str, Any]] = []
+    mock_service(
+        hass, "lock", "unlock", lambda call: unlocked_calls.append(dict(call.data))
+    )
+    global_cfg = get_global_config(hass)
+    global_cfg[CONF_SECURITY_PIN_HASH] = hash_security_pin("135790123456")
+    global_cfg[CONF_LOCK_ENTITIES] = ["lock.front_door"]
+    coord.update_device_config(
+        {**coord.device_data, CONF_SECURITY_PIN_POLICY: "require_pin"}
+    )
+
+    assert coord.transport.refresh_pin_session_key() is True
+    clock_val = 5000.0
+    coord.prefs.pin_lockout._clock = lambda: clock_val
+
+    # Plaintext PIN over RPC is rejected (counts as failure 1)
+    with pytest.raises(ServiceValidationError) as exc_plain:
+        await sys_obj.rpc_dispatcher.async_dispatch(
+            coord,
+            RPC_AREA_ACTION,
+            {
+                "entity_id": "lock.front_door",
+                "action": "unlock",
+                "code": "135790123456",
+            },
+        )
+    assert exc_plain.value.translation_key == "security_pin_invalid"
+
+    # Attempts 2..4 with wrong wrapped PIN -> security_pin_invalid
+    for nonce in (1, 2, 3):
+        bad_wrapped = wrap_pin_code(
+            coord.transport.pin_key_id,
+            coord.transport.pin_key_bytes,
+            nonce,
+            "lock.front_door",
+            "unlock",
+            "0000",
+        )
+        with pytest.raises(ServiceValidationError) as exc_bad:
+            await sys_obj.rpc_dispatcher.async_dispatch(
+                coord,
+                RPC_AREA_ACTION,
+                {
+                    "entity_id": "lock.front_door",
+                    "action": "unlock",
+                    "code": bad_wrapped,
+                },
+            )
+        assert exc_bad.value.translation_key == "security_pin_invalid"
+
+    # 5th failure triggers security_pin_locked_out
+    bad_wrapped_5 = wrap_pin_code(
+        coord.transport.pin_key_id,
+        coord.transport.pin_key_bytes,
+        4,
+        "lock.front_door",
+        "unlock",
+        "1111",
+    )
+    with pytest.raises(ServiceValidationError) as exc_lock5:
+        await sys_obj.rpc_dispatcher.async_dispatch(
+            coord,
+            RPC_AREA_ACTION,
+            {
+                "entity_id": "lock.front_door",
+                "action": "unlock",
+                "code": bad_wrapped_5,
+            },
+        )
+    assert exc_lock5.value.translation_key == "security_pin_locked_out"
+
+    # Even the VALID 12-digit PIN is blocked while locked out!
+    valid_during_lockout = wrap_pin_code(
+        coord.transport.pin_key_id,
+        coord.transport.pin_key_bytes,
+        5,
+        "lock.front_door",
+        "unlock",
+        "135790123456",
+    )
+    with pytest.raises(ServiceValidationError) as exc_still_locked:
+        await sys_obj.rpc_dispatcher.async_dispatch(
+            coord,
+            RPC_AREA_ACTION,
+            {
+                "entity_id": "lock.front_door",
+                "action": "unlock",
+                "code": valid_during_lockout,
+            },
+        )
+    assert exc_still_locked.value.translation_key == "security_pin_locked_out"
+    assert unlocked_calls == []
+
+    # Advance past 60s cooldown -> valid 12-digit wrapped PIN succeeds and resets failure count
+    clock_val += 61.0
+    valid_after_cooldown = wrap_pin_code(
+        coord.transport.pin_key_id,
+        coord.transport.pin_key_bytes,
+        6,
+        "lock.front_door",
+        "unlock",
+        "135790123456",
+    )
+    await sys_obj.rpc_dispatcher.async_dispatch(
+        coord,
+        RPC_AREA_ACTION,
+        {
+            "entity_id": "lock.front_door",
+            "action": "unlock",
+            "code": valid_after_cooldown,
+        },
+    )
+    assert unlocked_calls == [{"entity_id": "lock.front_door"}]
+    assert coord.prefs.pin_lockout.failure_count(coord.subentry_id) == 0
+    assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+def test_pin_nonce_persists_across_same_boot_reload(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Persisted (pin_key_id, pin_last_nonce) survives HA reload for same boot_id."""
+    monkeypatch.setattr(
+        "custom_components.latter.coordinator.protocol_transport.resolve_esphome_noise_psk",
+        lambda _h, _d: b"\x11" * 32,
+    )
+    sched_calls = 0
+
+    def _make_coord(boot_id: str) -> SimpleNamespace:
+        nonlocal sched_calls
+
+        def _sched() -> None:
+            nonlocal sched_calls
+            sched_calls += 1
+
+        c = SimpleNamespace(
+            hass=hass,
+            subentry_id="sub_1",
+            esphome_device_id="esp_1",
+            is_ble_tag=False,
+            is_cleaned_up=False,
+            last_boot_id=boot_id,
+            schedule_persist_runtime_state=_sched,
+            intercom=SimpleNamespace(alert_id=0),
+            media=SimpleNamespace(
+                active_speaker="",
+                last_speaker="",
+                active_remote_slot=1,
+                remote_session_active=False,
+                remote_session_area_id="",
+                last_media_uri="",
+                last_media_type="music",
+                last_media_title="",
+                last_media_artist="",
+                last_media_album="",
+                last_media_duration=0.0,
+                last_media_position=0.0,
+                persisted_media_position=0.0,
+                apply_active_speaker_change=lambda *_a, **_k: None,
+                restore_remote_session_state=lambda *_a, **_k: None,
+            ),
+            prefs=SimpleNamespace(
+                last_device_health=None,
+                prefs_seq=1,
+                prefs_key_seq={},
+                device_config_rev=1,
+                pin_lockout=SimpleNamespace(
+                    export_state=lambda: {}, load_state=lambda _s: None
+                ),
+            ),
+            presence=SimpleNamespace(
+                active_area_id="", matched_ble_addresses=[]
+            ),
+            visuals=SimpleNamespace(
+                current_wallpaper="", current_screensaver_photo=""
+            ),
+            runtime=SimpleNamespace(hello_manifest={}, last_boot_id=boot_id),
+        )
+        c.transport = CoordinatorTransport(c, b"\x22" * 32)  # type: ignore[arg-type]
+        return c
+
+    c1 = _make_coord("123456")
+    assert c1.transport.refresh_pin_session_key()
+    c1.transport.record_pin_nonce(42)
+    assert sched_calls == 1
+    snap = build_persisted_snapshot(c1)  # type: ignore[arg-type]
+    assert snap["pin_key_id"] == c1.transport.pin_key_id
+    assert snap["pin_last_nonce"] == 42
+
+    # Same boot_id after HA reload restores pin_last_nonce == 42
+    c2 = _make_coord("123456")
+    apply_stored_runtime(c2, snap)  # type: ignore[arg-type]
+    assert c2.transport.refresh_pin_session_key()
+    assert c2.transport.pin_last_nonce == 42
+
+    # New ESP32 boot_id resets pin_last_nonce to 0
+    c3 = _make_coord("999999")
+    apply_stored_runtime(c3, snap)  # type: ignore[arg-type]
+    c3.last_boot_id = "999999"
+    assert c3.transport.refresh_pin_session_key()
+    assert c3.transport.pin_last_nonce == 0
+
+
+async def test_per_device_pin_lockout_isolation(
+    hass: Any, setup_latter_hub: Any, make_esphome_device: Any
+) -> None:
+    """Verify failed PIN attempts on Device A never lock out Device B sharing the System PIN."""
+    entry, _sys_obj, _coord_a = await setup_latter_hub(hass)
+    try:
+        dev_b, _ = make_esphome_device(
+            hass,
+            slug="hall_panel",
+            mac="aa:bb:cc:dd:ee:09",
+            name="Hall Panel",
+            area_id="living_room",
+            stationary=1,
+            w=720,
+            h=720,
+            shape="square",
+        )
+        hass.config_entries.async_add_subentry(
+            entry,
+            make_subentry(
+                subentry_id="sub_hall",
+                subentry_type=SUBENTRY_DEVICE,
+                title="Hall Panel",
+                data={
+                    CONF_DEVICE_SLUG: "hall_panel",
+                    CONF_ESPHOME_DEVICE_ID: dev_b.id,
+                },
+            ),
+        )
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+
+        sys_obj = entry.runtime_data
+        coord_a = sys_obj.coordinators["sub_pocket"]
+        coord_b = sys_obj.coordinators["sub_hall"]
+        global_cfg = get_global_config(hass)
+        global_cfg[CONF_SECURITY_PIN_HASH] = hash_security_pin("2468")
+        global_cfg[CONF_LOCK_ENTITIES] = ["lock.front_door"]
+        for c in (coord_a, coord_b):
+            c.update_device_config(
+                {**c.device_data, CONF_SECURITY_PIN_POLICY: "require_pin"}
+            )
+            if not c.last_boot_id:
+                c.runtime.last_boot_id = f"boot_{c.subentry_id}"
+            assert c.transport.refresh_pin_session_key() is True
+
+        hass.states.async_set("lock.front_door", "locked", {"friendly_name": "Front Door"})
+        unlocks: list[dict[str, Any]] = []
+        mock_service(hass, "lock", "unlock", lambda call: unlocks.append(dict(call.data)))
+
+        # Exhaust lockout on Device A (6 consecutive failures -> locked out)
+        for nonce in range(1, 7):
+            bad_code = wrap_pin_code(
+                coord_a.transport.pin_key_id,
+                coord_a.transport.pin_key_bytes,
+                nonce,
+                "lock.front_door",
+                "unlock",
+                "9999",
+            )
+            with pytest.raises(ServiceValidationError):
+                await sys_obj.rpc_dispatcher.async_dispatch(
+                    coord_a,
+                    RPC_AREA_ACTION,
+                    {"entity_id": "lock.front_door", "action": "unlock", "code": bad_code},
+                )
+        assert coord_a.prefs.pin_lockout.is_locked_out(coord_a.subentry_id) is True
+
+        # Device B sharing the exact same System PIN is NOT locked out and unlocks cleanly!
+        assert coord_b.prefs.pin_lockout.is_locked_out(coord_b.subentry_id) is False
+        good_b = wrap_pin_code(
+            coord_b.transport.pin_key_id,
+            coord_b.transport.pin_key_bytes,
+            1,
+            "lock.front_door",
+            "unlock",
+            "2468",
+        )
+        await sys_obj.rpc_dispatcher.async_dispatch(
+            coord_b,
+            RPC_AREA_ACTION,
+            {"entity_id": "lock.front_door", "action": "unlock", "code": good_b},
+        )
+        assert len(unlocks) == 1
+
+        # Changing System PIN resets per-Device lockout across all coordinators
+        conn = make_ws_connection(hass)
+        await call_ws(
+            hass,
+            conn,
+            1,
+            "latter/system/command",
+            command="set_security_pin",
+            payload={"pin": "1357"},
+            studio_rev=STUDIO_REV,
+        )
+        assert not conn.errors
+        assert coord_a.prefs.pin_lockout.is_locked_out(coord_a.subentry_id) is False
+    finally:
+        assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+async def test_transactional_pin_key_and_isolated_lockout(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify [A-12] transactional PIN provisioning and [A-13] per-Device lockout isolation & native alarm failures."""
+    entry, sys_obj, coord = await setup_latter_hub(hass, with_device=True)
+
+    # [A-12] HKDF PIN session key fails closed when Noise PSK is absent and derives cleanly when present
+    esp_entry = hass.config_entries.async_get_entry(f"esp_entry_{coord.device_slug}")
+    assert esp_entry is not None
+    orig_data = dict(esp_entry.data)
+    hass.config_entries.async_update_entry(esp_entry, data={"device_name": coord.device_slug})
+    assert coord.transport.refresh_pin_session_key() is False
+    assert coord.transport.pin_key_id == ""
+    assert coord.transport.pin_key_bytes == b""
+
+    hass.config_entries.async_update_entry(esp_entry, data=orig_data)
+    assert coord.transport.refresh_pin_session_key() is True
+    assert len(coord.transport.pin_key_id) == 8
+    assert len(coord.transport.pin_key_bytes) == 32
+
+    # [A-13] Per-Device PIN failure does NOT increment System lockout tracker
+    coord.update_device_config(
+        {
+            **coord.device_data,
+            CONF_SECURITY_PIN_HASH: hash_security_pin("1234"),
+            "security_pin_policy": "require_pin",
+        },
+        bump_prefs_seq=False,
+        mark_applied=True,
+    )
+    assert coord.prefs.has_device_security_pin is True
+    hass.states.async_set("lock.front_door", "locked", {"friendly_name": "Front Door"})
+    kid = coord.transport.pin_key_id
+    kbytes = coord.transport.pin_key_bytes
+    assert kid and kbytes
+    bad_wrapped = wrap_pin_code(kid, kbytes, 1, "lock.front_door", "unlock", "9999")
+    with pytest.raises(ServiceValidationError) as err:
+        await async_dispatch_bound_rpc(
+            hass,
+            coord,
+            RPC_AREA_ACTION,
+            {"entity_id": "lock.front_door", "action": "unlock", "code": bad_wrapped},
+        )
+    assert err.value.translation_key == "security_pin_invalid"
+    assert coord.prefs.pin_lockout.failure_count(coord.subentry_id) == 1
+    assert not hasattr(sys_obj, "pin_lockout")
+
+    # [A-13] Native alarm_control_panel service rejection increments lockout counter
+    get_global_config(hass)[CONF_ALARM_ENTITIES] = ["alarm_control_panel.home"]
+    hass.states.async_set(
+        "alarm_control_panel.home",
+        "armed_away",
+        {"code_format": "number", "supported_features": 3},
+    )
+
+    def _reject_alarm(_call: Any) -> None:
+        raise HomeAssistantError("Invalid alarm code")
+
+    mock_service(hass, "alarm_control_panel", "alarm_disarm", _reject_alarm)
+    alarm_wrapped = wrap_pin_code(kid, kbytes, 2, "alarm_control_panel.home", "disarm", "0000")
+    with pytest.raises(HomeAssistantError):
+        await async_dispatch_bound_rpc(
+            hass,
+            coord,
+            RPC_AREA_ACTION,
+            {"entity_id": "alarm_control_panel.home", "action": "disarm", "code": alarm_wrapped},
+        )
+    assert coord.prefs.pin_lockout.failure_count(coord.subentry_id) == 2
+    assert await hass.config_entries.async_unload(entry.entry_id) is True

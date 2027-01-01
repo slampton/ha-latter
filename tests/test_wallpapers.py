@@ -4,21 +4,61 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import os
 from pathlib import Path
 import tempfile
+import threading
 from types import SimpleNamespace
 from typing import Any
 import unittest
 
 from PIL import Image
+import pytest
 
-from custom_components.latter.http import signing as resource_signing
+from custom_components.latter.const import (
+    CONF_DEVICE_GROUPS,
+    CONF_WALLPAPER_CYCLE_MINUTES,
+    CONF_WALLPAPER_MODE,
+    CONF_WALLPAPER_SOURCE,
+    STUDIO_REV,
+)
+from custom_components.latter.http import signing as resource_signing, wallpaper_views
+from custom_components.latter.http.wallpaper_views import LatterWallpaperProxyView
+from custom_components.latter.hub_registry import (
+    get_domain_data,
+    get_global_config,
+    is_media_position_only_tick,
+)
+from custom_components.latter.media_cache import (
+    ImageCacheStore,
+    exif_transpose_if_needed,
+    flatten_image_to_rgb,
+)
+from custom_components.latter.site_runtime import clear_site_http_caches
 from custom_components.latter.wallpapers import (
     media_import as _wp_import,
     models as _wp_models,
     pools as _wp_pools,
     store as _wp_store,
+)
+from custom_components.latter.wallpapers.media_import import async_import_media_photos
+from custom_components.latter.wallpapers.models import get_wallpaper_root
+from custom_components.latter.wallpapers.store import (
+    async_refresh_wallpaper_cache,
+    create_collection,
+    delete_photo,
+    get_photo_library_snapshot,
+    originals_dir,
+    update_photo_metadata,
+)
+from tests.helpers import (
+    RealWsCapture,
+    call_ws,
+    make_jpeg_bytes,
+    make_mock_request,
+    make_png_bytes,
+    save_test_photo_bytes,
 )
 
 wp = SimpleNamespace(
@@ -602,3 +642,285 @@ class TestPhotoLibraryAndCrop(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_multithreaded_lru_cache_and_mask_concurrency_stress() -> None:
+    """Verify concurrent ImageCacheStore artwork/thumb reads, writes, and evictions never raise."""
+    store = ImageCacheStore()
+    errors: list[BaseException] = []
+    barrier = threading.Barrier(8)
+
+    def _worker(tid: int) -> None:
+        try:
+            barrier.wait(timeout=5.0)
+            for i in range(250):
+                key = (f"photo:photo_{i % 48}", 240, 240, tid % 2 == 0, 1.0)
+                store.put(store.artwork, key, b"\xff\xd8\xff\xd9", limit=24)
+                store.put(store.thumbs, key, b"\xff\xd8\xff\xd9", limit=32)
+                _ = store.get(store.artwork, key)
+                _ = store.get(store.thumbs, key)
+                if i % 7 == 0:
+                    store.evict_wallpaper(f"photo:photo_{i % 48}")
+                if i % 19 == 0:
+                    _ = store.get_circular_mask_surfaces(
+                        64 + (tid % 3) * 16, 64 + (tid % 3) * 16
+                    )
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=_worker, args=(idx,)) for idx in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10.0)
+
+    assert errors == []
+
+
+@pytest.mark.asyncio
+async def test_wallpapers_singleflight_crop_cache_and_media_import(
+    hass: Any, setup_latter_hub: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cover photo singleflight, crop cache bust, tmp sweep, 0-dim repair, media import, and pool fallbacks."""
+    entry, _sys_obj, coord = await setup_latter_hub(hass)
+    created_ids: list[str] = []
+    try:
+        # Leftover dot-prefixed .tmp and .staged_*.jpg files are swept on cold load
+        wp_root = get_wallpaper_root(hass)
+        orig_dir = originals_dir(wp_root)
+        orig_dir.mkdir(parents=True, exist_ok=True)
+        stray_tmp = wp_root / ".photo_orphan.jpg.tmp"
+        stray_staged = orig_dir / ".staged_leftover.jpg"
+        stray_tmp.write_bytes(b"partial")
+        stray_staged.write_bytes(b"partial")
+        await async_refresh_wallpaper_cache(hass)
+        assert not stray_tmp.exists()
+        assert not stray_staged.exists()
+
+        # Upload an RGBA PNG (alpha flattening) and verify crop cache bust + singleflight
+        png_rgba = make_png_bytes(400, 300, mode="RGBA", color=(20, 180, 220, 128))
+        rec = save_test_photo_bytes(hass, "sky.png", png_rgba, name="Sky")
+        pid = rec["id"]
+        created_ids.append(pid)
+
+        wp_view = LatterWallpaperProxyView(hass)
+        clear_site_http_caches(hass)
+        transcode_calls = 0
+        orig_transcode = wallpaper_views._transcode_photo_to_baseline_jpeg
+
+        def _slow_transcode(*args: Any, **kwargs: Any) -> bytes:
+            nonlocal transcode_calls
+            transcode_calls += 1
+            return orig_transcode(*args, **kwargs)
+
+        sig = coord.transport.sign_payload_resource(f"wallpaper:{pid}|240|240|square|wallpaper")
+        req_url = f"/api/latter/wallpaper/{coord.device_slug}?src={pid}&w=240&h=240&shape=square&mode=wallpaper&sig={sig}"
+        with monkeypatch.context() as mp:
+            mp.setattr(wallpaper_views, "_transcode_photo_to_baseline_jpeg", _slow_transcode)
+            r1, r2 = await asyncio.gather(
+                wp_view.get(make_mock_request(req_url), coord.device_slug),
+                wp_view.get(make_mock_request(req_url), coord.device_slug),
+            )
+            assert r1.status == 200 and r2.status == 200
+            assert transcode_calls == 1
+
+        # Editing crop immediately busts the cached JPEG (X-Latter-Cache == MISS)
+        update_photo_metadata(hass, pid, crop={"x": 0.2, "y": 0.8, "zoom": 2.0})
+        r_after_crop = await wp_view.get(make_mock_request(req_url), coord.device_slug)
+        assert r_after_crop.status == 200
+        assert r_after_crop.headers["X-Latter-Cache"] == "MISS"
+
+        # 0-dimension metadata entry in index.json is repaired from the real JPEG on disk
+        idx_path = wp_root / "index.json"
+        idx_raw = json.loads(idx_path.read_text(encoding="utf-8"))
+        idx_raw["photos"][pid]["width"] = 0
+        idx_raw["photos"][pid]["height"] = 0
+        idx_path.write_text(json.dumps(idx_raw), encoding="utf-8")
+        await async_refresh_wallpaper_cache(hass)
+        repaired = get_photo_library_snapshot(hass).photos.get(pid)
+        assert repaired is not None
+        assert repaired.width == 400 and repaired.height == 300
+
+        # /media import pre-validates paths before creating collection & reports tagged_duplicates
+        media_dir = Path(hass.config.config_dir) / "media_w6"
+        media_dir.mkdir(parents=True, exist_ok=True)
+        (media_dir / "lake.jpg").write_bytes(make_jpeg_bytes(320, 240))
+        hass.config.media_dirs = {"local": str(media_dir)}
+
+        conn = RealWsCapture(hass)
+        await call_ws(
+            hass,
+            conn,
+            1,
+            "latter/system/command",
+            command="import_media_photos",
+            payload={
+                "root": "local",
+                "paths": ["../escape.jpg"],
+                "new_collection_name": "Should Not Exist",
+            },
+            studio_rev=STUDIO_REV,
+        )
+        assert conn.errors and conn.errors[-1][1] == "invalid_format"
+        assert all(
+            c.name != "Should Not Exist" for c in get_photo_library_snapshot(hass).collections
+        )
+
+        col_a = create_collection(hass, "Trips")
+        col_b = create_collection(hass, "Favorites")
+        res_imp1 = await async_import_media_photos(
+            hass, hass.config.media_dirs, "local", ["lake.jpg"], collection_id=col_a["id"]
+        )
+        assert res_imp1["imported"] == 1
+        lake_id = res_imp1["photos"][0]["id"]
+        created_ids.append(lake_id)
+
+        # Re-importing the same /media file into col_b tags it and returns tagged_duplicates
+        res_imp2 = await async_import_media_photos(
+            hass, hass.config.media_dirs, "local", ["lake.jpg"], collection_id=col_b["id"]
+        )
+        assert res_imp2["imported"] == 0
+        assert res_imp2["skipped"] == 1
+        assert res_imp2["tagged_duplicates"] == 1
+        lake_rec = get_photo_library_snapshot(hass).photos.get(lake_id)
+        assert lake_rec is not None and col_b["id"] in lake_rec.collections
+
+        # Deleting a photo resets wallpaper_cycle_minutes=0 when single-photo device falls back,
+        # and prunes orphaned device_groups baseline references
+        coord.update_device_config(
+            {
+                **coord.device_data,
+                CONF_WALLPAPER_MODE: "single",
+                CONF_WALLPAPER_SOURCE: pid,
+                CONF_WALLPAPER_CYCLE_MINUTES: 15,
+            }
+        )
+        global_cfg = get_global_config(hass)
+        global_cfg[CONF_DEVICE_GROUPS] = [
+            {
+                "id": "bedside",
+                "name": "Bedside",
+                "device_config": {
+                    CONF_WALLPAPER_MODE: "single",
+                    CONF_WALLPAPER_SOURCE: pid,
+                    CONF_WALLPAPER_CYCLE_MINUTES: 30,
+                },
+            }
+        ]
+        get_domain_data(hass).device_groups_cache = None
+        conn_del = RealWsCapture(hass)
+        await call_ws(
+            hass,
+            conn_del,
+            2,
+            "latter/system/command",
+            command="delete_photo",
+            payload={"photo_id": pid},
+            studio_rev=STUDIO_REV,
+        )
+        assert not conn_del.errors
+        assert coord.device_data[CONF_WALLPAPER_MODE] == "off"
+        assert coord.device_data[CONF_WALLPAPER_SOURCE] == ""
+        assert coord.device_data[CONF_WALLPAPER_CYCLE_MINUTES] == 0
+        grp_cfg = next(
+            g["device_config"]
+            for g in get_global_config(hass)[CONF_DEVICE_GROUPS]
+            if g["id"] == "bedside"
+        )
+        assert grp_cfg[CONF_WALLPAPER_MODE] == "off"
+        assert grp_cfg[CONF_WALLPAPER_SOURCE] == ""
+        assert grp_cfg[CONF_WALLPAPER_CYCLE_MINUTES] == 0
+    finally:
+        for pid in created_ids:
+            delete_photo(hass, pid)
+        clear_site_http_caches(hass)
+        assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+def test_zero_sacrifice_media_cache_and_registry_optimizations() -> None:
+    """Cover single-buffer alpha flatten, zero-copy EXIF skip, and zero-alloc media tick checks."""
+    # 1. flatten_image_to_rgb: RGB identity, RGBA, LA, and palette-transparency PNG
+    rgb_src = Image.new("RGB", (8, 8), (10, 20, 30))
+    assert flatten_image_to_rgb(rgb_src) is rgb_src
+
+    rgba = Image.new("RGBA", (3, 1), (0, 0, 0, 0))
+    rgba.putpixel((0, 0), (255, 0, 0, 0))
+    rgba.putpixel((1, 0), (200, 100, 0, 128))
+    rgba.putpixel((2, 0), (10, 220, 30, 255))
+    flat_rgba = flatten_image_to_rgb(rgba)
+    assert flat_rgba.mode == "RGB"
+    assert flat_rgba.getpixel((0, 0)) == (0, 0, 0)
+    mid_px = flat_rgba.getpixel((1, 0))
+    assert isinstance(mid_px, tuple)
+    assert 98 <= mid_px[0] <= 102 and 48 <= mid_px[1] <= 52 and mid_px[2] == 0
+    assert flat_rgba.getpixel((2, 0)) == (10, 220, 30)
+
+    la = Image.new("LA", (2, 1), (200, 0))
+    la.putpixel((1, 0), (200, 255))
+    flat_la = flatten_image_to_rgb(la)
+    assert flat_la.getpixel((0, 0)) == (0, 0, 0)
+    assert flat_la.getpixel((1, 0)) == (200, 200, 200)
+
+    pal = Image.new("P", (2, 1))
+    pal.putpalette([255, 0, 0, 0, 200, 0] + [0] * (768 - 6))
+    pal.putpixel((0, 0), 0)
+    pal.putpixel((1, 0), 1)
+    pal.info["transparency"] = 0
+    flat_pal = flatten_image_to_rgb(pal)
+    assert flat_pal.getpixel((0, 0)) == (0, 0, 0)
+    assert flat_pal.getpixel((1, 0)) == (0, 200, 0)
+
+    # 2. exif_transpose_if_needed: zero-copy when orientation absent/1 or getexif errors, rotates on 6
+    plain = Image.new("RGB", (12, 6), (255, 0, 0))
+    assert exif_transpose_if_needed(plain) is plain
+
+    exif_rot6 = plain.getexif()
+    exif_rot6[0x0112] = 6
+    buf = io.BytesIO()
+    plain.save(buf, format="JPEG", exif=exif_rot6.tobytes())
+    with Image.open(io.BytesIO(buf.getvalue())) as rot_src:
+        rotated = exif_transpose_if_needed(rot_src)
+        assert rotated.size == (6, 12)
+
+    class _BadExifImg:
+        def getexif(self) -> Any:
+            raise RuntimeError("corrupt exif")
+
+    bad_img = _BadExifImg()
+    assert exif_transpose_if_needed(bad_img) is bad_img  # type: ignore[arg-type]
+
+    # 3. is_media_position_only_tick: zero-alloc in-place attribute comparison
+    s1 = SimpleNamespace(
+        domain="media_player",
+        state="playing",
+        attributes={"media_title": "Track", "media_position": 10.0, "volume_level": 0.5},
+    )
+    s2_tick = SimpleNamespace(
+        domain="media_player",
+        state="playing",
+        attributes={
+            "media_title": "Track",
+            "media_position": 15.0,
+            "media_position_updated_at": "2026-12-01T00:00:05Z",
+            "volume_level": 0.5,
+        },
+    )
+    s3_vol = SimpleNamespace(
+        domain="media_player",
+        state="playing",
+        attributes={"media_title": "Track", "media_position": 15.0, "volume_level": 0.6},
+    )
+    s4_added = SimpleNamespace(
+        domain="media_player",
+        state="playing",
+        attributes={"media_title": "Track", "volume_level": 0.5, "media_artist": "New"},
+    )
+    s5_removed = SimpleNamespace(
+        domain="media_player",
+        state="playing",
+        attributes={"media_title": "Track"},
+    )
+    assert is_media_position_only_tick(s1, s2_tick) is True  # type: ignore[arg-type]
+    assert is_media_position_only_tick(s1, s3_vol) is False  # type: ignore[arg-type]
+    assert is_media_position_only_tick(s1, s4_added) is False  # type: ignore[arg-type]
+    assert is_media_position_only_tick(s1, s5_removed) is False  # type: ignore[arg-type]

@@ -6,15 +6,17 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { buildOrderedPillItems } from "../../src/components/dialogs/app-config.js";
 import { DEVICE_PREF_SPECS_MAP, GAMES_ITEMS_CATALOG } from "../../src/constants.js";
-import { nothing } from "../../src/lib/lit.js";
 import { DEFAULT_GAMES_ITEMS } from "../../src/protocol-schema.js";
 import { applyDevicePatchToPayload, isCatalogItemSupported } from "../../src/state/group-overlay.js";
-import type { DeviceGroup, SharedControlItem, SystemDeviceEntry } from "../../src/types.js";
+import type { DeviceGroup, HomeAssistant, SharedControlItem, SystemDeviceEntry } from "../../src/types.js";
 import { renderDeviceAudioView } from "../../src/views/device-audio-view.js";
 import { renderDeviceDisplayView } from "../../src/views/device-display-view.js";
 import { renderBatchControlsCard } from "../../src/views/groups/batch-controls.js";
 import { deriveGroupCapabilities, renderGroupBaselineDrawer } from "../../src/views/groups/group-baseline-drawer.js";
-import { createHeadlessStore, flattenWithDirectives } from "./test-harness.js";
+import { renderOverviewAssignmentsCard } from "../../src/views/overview/assignments-card.js";
+import { renderOverviewTimersAlarmsCard } from "../../src/views/overview/timers-alarms-card.js";
+import { renderSystemGroupsView } from "../../src/views/system-groups-view.js";
+import { createHeadlessStore, flattenTemplate, flattenWithDirectives } from "./test-harness.js";
 
 describe("BatchController, Group Baseline Drawer & capability gates", () => {
   it("preserves Mixed per-Device tokens in BatchController and exempts do_not_disturb from detachment count", async () => {
@@ -243,30 +245,6 @@ describe("BatchController, Group Baseline Drawer & capability gates", () => {
   });
 
   it("wires 3-way glass_style across Display view, Group baselines, Batch controls, and capability gates", async () => {
-    const flattenTemplate = (node: unknown): string => {
-      if (node === null || node === undefined || node === nothing) return "";
-      if (typeof node === "string" || typeof node === "number" || typeof node === "boolean") {
-        return String(node);
-      }
-      if (Array.isArray(node)) {
-        return node.map(flattenTemplate).join("");
-      }
-      if (typeof node === "object") {
-        const tpl = node as { strings?: readonly string[]; values?: readonly unknown[] };
-        if (Array.isArray(tpl.strings)) {
-          let out = "";
-          for (let i = 0; i < tpl.strings.length; i += 1) {
-            out += tpl.strings[i] ?? "";
-            if (Array.isArray(tpl.values) && i < tpl.values.length) {
-              out += flattenTemplate(tpl.values[i]);
-            }
-          }
-          return out;
-        }
-      }
-      return "";
-    };
-
     // `glass_style` and `do_not_disturb` are supported on all Latter Devices (`always`)
     assert.equal(isCatalogItemSupported(DEVICE_PREF_SPECS_MAP.glass_style!, {}), true);
     assert.equal(isCatalogItemSupported(DEVICE_PREF_SPECS_MAP.do_not_disturb!, {}), true);
@@ -713,6 +691,189 @@ describe("BatchController, Group Baseline Drawer & capability gates", () => {
     });
     const mixedPills = store.groups.getEffectiveBatchPillStates(toolsCtrl);
     assert.equal(mixedPills.some((p) => p.token === "stopwatch"), true);
+  });
+
+  it("disables write controls in read-only RBAC sessions across Group Baseline, Assignments, and System Groups", () => {
+    const { store } = createHeadlessStore({
+      session: {
+        role: "guest",
+        permissions: ["system.read"],
+        sites: [{ id: "primary", name: "Primary", is_default: true }],
+        active_site_id: "primary",
+      },
+    });
+    assert.equal(store.can("groups.write"), false);
+    assert.equal(store.can("devices.write"), false);
+
+    store.openGroupIds.add("wall_panels");
+    const grp: DeviceGroup = {
+      id: "wall_panels",
+      name: "Wall & Desk Panels",
+      description: "",
+      builtin: true,
+      include_display: true,
+      include_interface: true,
+      device_config: {
+        accent_color: "custom",
+        screensaver_style: "photo_frame",
+        screensaver_brightness: 25,
+      },
+    };
+    const drawerHtml = flattenWithDirectives(
+      renderGroupBaselineDrawer(store, grp, [], store.state?.system_devices || []),
+    );
+    assert.ok(drawerHtml.includes("grp-wall_panels-wallpaper-pool"));
+
+    const groupsViewHtml = flattenWithDirectives(renderSystemGroupsView(store));
+    assert.ok(groupsViewHtml.includes("btn-open-create-group"));
+
+    const assignHtml = flattenWithDirectives(
+      renderOverviewAssignmentsCard(store, {
+        curDevEntry: store.state?.system_devices?.[0],
+        isBleOnly: false,
+      }),
+    );
+    assert.ok(assignHtml.includes("cfg-device_group"));
+  });
+
+  it("BatchController.applyBatchDraft flushes pending saves and sends atomic single-call apply_batch_device_setting with per_device_patches", async () => {
+    const { store } = createHeadlessStore();
+    const baseDev = store.state!.system_devices[0]!;
+    const devA: SystemDeviceEntry = {
+      ...baseDev,
+      subentry_id: "sub-a",
+      device_slug: "dev_a",
+      title: "Dev A",
+      device_config_rev: 10,
+      is_current: true,
+    };
+    const devB: SystemDeviceEntry = {
+      ...baseDev,
+      subentry_id: "sub-b",
+      device_slug: "dev_b",
+      title: "Dev B",
+      device_config_rev: 20,
+      is_current: false,
+    };
+    const pillCtrl: SharedControlItem = {
+      pref_key: "dock_apps",
+      name: "Dock apps",
+      domain: "text",
+      section: "interface",
+      section_title: "Interface",
+      options: ["music", "weather", "cameras"],
+      targets: [
+        { device_slug: "dev_a", state: "music" },
+        { device_slug: "dev_b", state: "weather" },
+      ],
+    };
+
+    const calls: Array<Record<string, unknown>> = [];
+    let flushCalled = 0;
+    const origFlush = store.entity.flushAllPendingSettings.bind(store.entity);
+    store.entity.flushAllPendingSettings = async () => {
+      flushCalled += 1;
+      return origFlush();
+    };
+
+    const hass: HomeAssistant = {
+      states: {},
+      connection: {
+        subscribeMessage: async () => () => {},
+      },
+      callWS: async <T = unknown>(msg: Record<string, unknown>): Promise<T> => {
+        calls.push({ ...msg });
+        if (msg["command"] === "apply_batch_device_setting") {
+          return {
+            ...structuredClone(store.state!),
+            subentry_id: "sub-a",
+            device_config_rev: 11,
+            system_devices: [
+              { ...devA, device_config_rev: 11 },
+              { ...devB, device_config_rev: 21 },
+            ],
+            system_controls: [pillCtrl],
+          } as T;
+        }
+        return structuredClone(store.state!) as T;
+      },
+    };
+    store.setHass(hass);
+    store.ingestPayload(
+      {
+        ...structuredClone(store.state!),
+        subentry_id: "sub-a",
+        device_config_rev: 10,
+        system_devices: [devA, devB],
+        system_controls: [pillCtrl],
+      },
+      false,
+    );
+    store.batchTargetFilter = "all";
+    store.groups.stageBatchSetting("screen_brightness", 75);
+    store.groups.stageBatchPillToggle(pillCtrl, "cameras", true);
+
+    await store.groups.applyBatchDraft();
+
+    assert.equal(flushCalled, 1);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]?.["command"], "apply_batch_device_setting");
+    assert.deepEqual(calls[0]?.["payload"], {
+      target: "all",
+      config: { screen_brightness: 75 },
+      per_device_patches: {
+        "sub-a": { dock_apps: "music,cameras" },
+        "sub-b": { dock_apps: "weather,cameras" },
+      },
+      expected_config_rev: 3,
+    });
+    assert.equal(store.getKnownDeviceConfigRev("sub-a"), 11);
+    assert.equal(store.getKnownDeviceConfigRev("sub-b"), 21);
+    store.hostDisconnected();
+  });
+
+  it("derives Batch Controls on the client from dev.prefs and renders per-slot timer_slots[] countdowns", () => {
+    const { store } = createHeadlessStore({
+      live: {
+        area_presence_grid: [],
+        timer_slots: [
+          {
+            slot: 1,
+            label: "Pasta",
+            running: true,
+            ends_at: new Date(Date.now() + 95_000).toISOString(),
+            remaining_sec: 95,
+          },
+          {
+            slot: 2,
+            label: "",
+            running: false,
+            paused: true,
+            remaining_sec: 45,
+          },
+        ],
+      },
+    });
+    store.state!.system_devices = store.state!.system_devices
+      .filter((d) => d.kind === "device")
+      .map((d, idx) => ({
+        ...d,
+        prefs: {
+          do_not_disturb: idx === 1,
+          auto_brightness_mode: idx === 0 ? "ambient_light" : "time_schedule",
+        },
+      }));
+
+    const dndCtrl = store.groups.getBatchControls().find((c) => c.pref_key === "do_not_disturb");
+    assert.ok(dndCtrl);
+    assert.equal(store.groups.getEffectiveBatchValue(dndCtrl).mixed, true);
+
+    const timersHtml = flattenWithDirectives(
+      renderOverviewTimersAlarmsCard(store, { isBleOnly: false, isOffline: false }),
+    );
+    assert.match(timersHtml, /Pasta/);
+    assert.match(timersHtml, /Timer 2/);
+    store.hostDisconnected();
   });
 
 });

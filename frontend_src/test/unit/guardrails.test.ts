@@ -3,7 +3,10 @@
  */
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 
 interface GuardrailEntry {
   label: string;
@@ -348,5 +351,38 @@ describe("Studio build guardrails ([STUDIO INLINE STYLES], HS-23)", () => {
     g.checkInitialBundleBudget(meta, bundles, budgetExceeded, 10);
     assert.equal(budgetExceeded.length, 1);
     assert.match(budgetExceeded[0]!, /STUDIO BUNDLE BUDGET/);
+  });
+
+  it("builds slim entry + coarse lazy chunks via stock esbuild with .gz/.br siblings", async () => {
+    const buildModPath = "../../build.mjs";
+    const buildMod = (await import(buildModPath)) as Record<string, unknown>;
+    assert.equal("minifyLitTemplatesInSource" in buildMod, false);
+
+    const frontendDir = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "..",
+      "..",
+      "..",
+      "custom_components",
+      "latter",
+      "frontend",
+    );
+    const entryBr = fs.readFileSync(path.join(frontendDir, "latter-studio.js.br")).length;
+    assert.ok(entryBr < 16 * 1024, `Expected slim entry chunk < 16 KB .br, got ${entryBr} B`);
+
+    const jsFiles = fs
+      .readdirSync(frontendDir)
+      .filter((f) => f.startsWith("latter-studio") && f.endsWith(".js"));
+    assert.ok(jsFiles.includes("latter-studio.js"));
+    assert.ok(jsFiles.includes("latter-studio-mdi.js"));
+    const lazyChunks = jsFiles.filter((f) => f.startsWith("latter-studio-chunk-"));
+    assert.ok(
+      lazyChunks.length >= 3 && lazyChunks.length <= 10,
+      `Expected 3..10 coarse lazy chunks, got ${lazyChunks.length}`,
+    );
+    for (const jsFile of jsFiles) {
+      assert.ok(fs.existsSync(path.join(frontendDir, `${jsFile}.gz`)), `Missing .gz for ${jsFile}`);
+      assert.ok(fs.existsSync(path.join(frontendDir, `${jsFile}.br`)), `Missing .br for ${jsFile}`);
+    }
   });
 });

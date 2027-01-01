@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections import OrderedDict
 import io
 import shutil
 import subprocess
@@ -10,11 +12,13 @@ from typing import Any
 from PIL import Image
 import pytest
 
+from custom_components.latter import media_cache as media_cache_mod
 from custom_components.latter.cameras import transcode as cameras_mod
 from custom_components.latter.cameras.transcode import (
     CAMERA_CAP_PINNED,
     MjpegStreamParser,
     align16,
+    async_terminate_ffmpeg_process,
     build_ffmpeg_video_cmd,
     compose_grid_frame,
     compute_contain_size,
@@ -27,44 +31,13 @@ from custom_components.latter.cameras.transcode import (
     normalize_rotation,
     transcode_camera_frame,
 )
+from custom_components.latter.intercom.doorbell_bridge import build_doorbell_rx_ffmpeg_cmd
 from custom_components.latter.media_cache import transcode_to_baseline_jpeg
-
-
-def _make_baseline_420_jpeg(width: int, height: int) -> bytes:
-    """Build a valid Baseline 4:2:0 JPEG (real via Pillow when installed, SOF0 stub fallback)."""
-    real_raw = _make_real_or_stub_jpeg(width, height)
-    is_b420, rw, rh = inspect_jpeg_header(real_raw)
-    if is_b420 and rw == width and rh == height:
-        return real_raw
-    sof0 = (
-        b"\xff\xc0"
-        + (17).to_bytes(2, "big")
-        + b"\x08"
-        + height.to_bytes(2, "big")
-        + width.to_bytes(2, "big")
-        + b"\x03"
-        + b"\x01\x22\x00"
-        + b"\x02\x11\x01"
-        + b"\x03\x11\x01"
-    )
-    sos = b"\xff\xda\x00\x08\x01\x01\x00\x00?\x00\x00"
-    return b"\xff\xd8" + sof0 + sos + b"\xff\xd9"
-
-def _make_real_or_stub_jpeg(width: int = 320, height: int = 240) -> bytes:
-    """Create a valid RGB JPEG for transcode tests."""
-    buf = io.BytesIO()
-    Image.new("RGB", (width, height), (40, 120, 200)).save(
-        buf, format="JPEG", quality=85, subsampling=2
-    )
-    return buf.getvalue()
-
-
-def _jpeg_size(raw: bytes) -> tuple[int, int]:
-    _is_b420, w, h = inspect_jpeg_header(raw)
-    if w > 0 and h > 0:
-        return w, h
-    with Image.open(io.BytesIO(raw)) as im:
-        return im.size
+from tests.helpers import (
+    jpeg_dimensions,
+    make_baseline_420_jpeg,
+    make_jpeg_bytes,
+)
 
 
 def test_align16_and_contain_aspect_preservation() -> None:
@@ -101,10 +74,10 @@ def test_align16_and_contain_aspect_preservation() -> None:
 
 def test_transcode_contain_vs_fill_and_circular_mask(monkeypatch: pytest.MonkeyPatch) -> None:
     """Default `fit='contain'` preserves aspect ratio with zero crop; `fit='fill'` fills target & supports circular mask."""
-    raw_16x9 = _make_real_or_stub_jpeg(640, 360)
+    raw_16x9 = make_jpeg_bytes(640, 360)
 
     out_contain = transcode_camera_frame(raw_16x9, 466, 466, fit="contain", circular_mask=True)
-    cw, ch = _jpeg_size(out_contain)
+    cw, ch = jpeg_dimensions(out_contain)
     assert (cw, ch) == (464, 256)
 
     # Confirm circular_mask is ONLY invoked for fit="fill", never for fit="contain"
@@ -121,18 +94,18 @@ def test_transcode_contain_vs_fill_and_circular_mask(monkeypatch: pytest.MonkeyP
     assert mask_calls == []
 
     out_fill = transcode_camera_frame(raw_16x9, 466, 466, fit="fill", circular_mask=True)
-    assert _jpeg_size(out_fill) == (464, 464)
+    assert jpeg_dimensions(out_fill) == (464, 464)
     assert mask_calls == [(464, 464)]
 
     # Rotation 90 swaps 640x360 -> 360x640 before fitting into 464x464 -> 256x464
     out_rot = transcode_camera_frame(raw_16x9, 466, 466, fit="contain", rot=90)
-    assert _jpeg_size(out_rot) == (256, 464)
+    assert jpeg_dimensions(out_rot) == (256, 464)
 
 
 def test_mjpeg_parser_and_chunk_content_length() -> None:
     """Multipart MJPEG chunks include exact Content-Length and parse cleanly across arbitrary splits."""
-    f1 = _make_baseline_420_jpeg(320, 192)
-    f2 = _make_baseline_420_jpeg(480, 272)
+    f1 = make_baseline_420_jpeg(320, 192)
+    f2 = make_baseline_420_jpeg(480, 272)
 
     chunk1 = format_mjpeg_chunk(f1)
     assert b"--latterframe\r\n" in chunk1
@@ -235,9 +208,9 @@ def test_grid_font_caching_aligned_tiles_and_media_cache_draft(
     assert len(font_loads) <= 2
 
     # 2) Pre-aligned 16px tiles (fill exact, contain <=16px delta, fill <=16px crop) avoid resize/fit
-    tile_fill = _make_real_or_stub_jpeg(399, 239)
-    tile_crop = _make_real_or_stub_jpeg(400, 240)
-    tile_contain = _make_real_or_stub_jpeg(384, 224)
+    tile_fill = make_jpeg_bytes(399, 239)
+    tile_crop = make_jpeg_bytes(400, 240)
+    tile_contain = make_jpeg_bytes(384, 224)
 
     resize_calls = 0
     fit_calls = 0
@@ -261,18 +234,18 @@ def test_grid_font_caching_aligned_tiles_and_media_cache_draft(
         out_fill = compose_grid_frame(
             [tile_fill, tile_crop, None, None], ["A", "B"], 800, 480, fit="fill"
         )
-        assert _jpeg_size(out_fill) == (800, 480)
+        assert jpeg_dimensions(out_fill) == (800, 480)
 
         out_contain = compose_grid_frame(
             [tile_contain, tile_fill, None, None], ["A", "B"], 800, 480, fit="contain"
         )
-        assert _jpeg_size(out_contain) == (800, 480)
+        assert jpeg_dimensions(out_contain) == (800, 480)
 
     assert resize_calls == 0
     assert fit_calls == 0
 
     # 3) media_cache.transcode_to_baseline_jpeg calls img.draft('RGB', (max*2, max*2)) for JPEGs
-    large_jpeg = _make_real_or_stub_jpeg(1600, 900)
+    large_jpeg = make_jpeg_bytes(1600, 900)
     draft_calls: list[tuple[Any, Any]] = []
     from PIL import JpegImagePlugin
 
@@ -285,7 +258,7 @@ def test_grid_font_caching_aligned_tiles_and_media_cache_draft(
     with monkeypatch.context() as mp:
         mp.setattr(JpegImagePlugin.JpegImageFile, "draft", _spy_draft)
         out_art = transcode_to_baseline_jpeg(large_jpeg, 200, 120)
-    assert _jpeg_size(out_art) == (200, 120)
+    assert jpeg_dimensions(out_art) == (200, 120)
     assert draft_calls == [("RGB", (400, 400))]
 
 
@@ -296,16 +269,16 @@ def test_pinned_cap_exact_contain_and_exact_size_primer() -> None:
     assert compute_contain_size(1920, 1080, 480, 288) == (480, 272)
 
     # 4:3 snapshot transcoded with exact_size=(464, 256) matches 16:9 RTSP output without vertical jump
-    snap_4x3 = _make_real_or_stub_jpeg(640, 480)
+    snap_4x3 = make_jpeg_bytes(640, 480)
     framed_primer = transcode_camera_frame(
         snap_4x3, 464, 464, fit="contain", exact_size=(464, 256)
     )
-    assert _jpeg_size(framed_primer) == (464, 256)
+    assert jpeg_dimensions(framed_primer) == (464, 256)
 
     # Large 1920x1080 JPEG preserves native pre-draft aspect ratio
-    large_16x9 = _make_real_or_stub_jpeg(1920, 1080)
+    large_16x9 = make_jpeg_bytes(1920, 1080)
     out_hd = transcode_camera_frame(large_16x9, 768, 480, fit="contain")
-    assert _jpeg_size(out_hd) == (768, 432)
+    assert jpeg_dimensions(out_hd) == (768, 432)
 
 
 def _measure_grid_quadrant_bbox(
@@ -437,7 +410,7 @@ def test_compute_contain_size_real_ffmpeg_parity() -> None:
                 "pipe:1",
             ]
         )
-        assert _jpeg_size(raw) == compute_contain_size(sw, sh, mw, mh)
+        assert jpeg_dimensions(raw) == compute_contain_size(sw, sh, mw, mh)
 
 
 def test_grid_tile_height_invariance_across_single_primer_and_rtsp() -> None:
@@ -494,7 +467,7 @@ def test_grid_tile_height_invariance_across_single_primer_and_rtsp() -> None:
 
 def test_mjpeg_parser_recovers_from_truncated_boundary_frame() -> None:
     """Truncated frame missing EOI recovers cleanly at the next multipart boundary."""
-    valid_f2 = _make_baseline_420_jpeg(320, 192)
+    valid_f2 = make_baseline_420_jpeg(320, 192)
     truncated_stream = (
         b"--frame\r\nContent-Length: 0\r\n\r\n"
         b"--frame\r\nContent-Type: image/jpeg\r\n\r\n"
@@ -510,3 +483,86 @@ def test_mjpeg_parser_recovers_from_truncated_boundary_frame() -> None:
     for idx in range(0, len(truncated_stream), 13):
         extracted.extend(chunked_parser.feed(truncated_stream[idx : idx + 13]))
     assert extracted == [valid_f2]
+
+
+def test_ffmpeg_cli_hardening_and_lru_cache_put() -> None:
+    """Verify -nostdin, RTSP -timeout vs non-RTSP -rw_timeout, and cache_put LRU order."""
+    rtsp_cmd = build_ffmpeg_video_cmd(
+        "/usr/bin/ffmpeg", "rtsp://cam.local/live", 320, 240, 10
+    )
+    assert "-nostdin" in rtsp_cmd
+    assert "-timeout" in rtsp_cmd
+    assert "-rw_timeout" not in rtsp_cmd
+
+    http_cmd = build_ffmpeg_video_cmd(
+        "/usr/bin/ffmpeg", "http://cam.local/mjpeg", 320, 240, 10
+    )
+    assert "-nostdin" in http_cmd
+    assert "-rw_timeout" in http_cmd
+    assert "-timeout" not in http_cmd
+
+    audio_cmd = build_doorbell_rx_ffmpeg_cmd(
+        "/usr/bin/ffmpeg", "rtsp://cam.local/live", "light"
+    )
+    assert "-nostdin" in audio_cmd
+    assert "-timeout" in audio_cmd
+    assert "-rw_timeout" not in audio_cmd
+
+    # ImageCacheStore.put must refresh LRU recency on overwrite
+    store = media_cache_mod.ImageCacheStore()
+    bucket: OrderedDict[Any, bytes] = OrderedDict()
+    k1 = ("k1", 64, 64, False, 1.0)
+    k2 = ("k2", 64, 64, False, 1.0)
+    k3 = ("k3", 64, 64, False, 1.0)
+    store.put(bucket, k1, b"v1", 2)
+    store.put(bucket, k2, b"v2", 2)
+    store.put(bucket, k1, b"v1b", 2)
+    store.put(bucket, k3, b"v3", 2)
+    assert k1 in bucket
+    assert k2 not in bucket
+    assert k3 in bucket
+
+
+async def test_ffmpeg_terminate_shields_kill_on_cancel() -> None:
+    """Verify async_terminate_ffmpeg_process kills and reaps subprocess on CancelledError."""
+    killed = False
+    wait_calls = 0
+
+    class _StubProc:
+        returncode = None
+
+        def terminate(self) -> None:
+            pass
+
+        def kill(self) -> None:
+            nonlocal killed
+            killed = True
+
+        async def wait(self) -> int:
+            nonlocal wait_calls
+            wait_calls += 1
+            if wait_calls == 1:
+                raise asyncio.CancelledError
+            self.returncode = -9
+            return -9
+
+    proc = _StubProc()
+    with pytest.raises(asyncio.CancelledError):
+        await async_terminate_ffmpeg_process(proc)  # type: ignore[arg-type]
+    assert killed is True
+    assert wait_calls == 2
+
+
+def test_alpha_flattening_in_camera_transcode() -> None:
+    """RGBA PNG camera frames composite transparently onto black cleanly in transcode_camera_frame."""
+    rgba = Image.new("RGBA", (64, 64), (250, 20, 20, 0))
+    rgba.paste(Image.new("RGBA", (32, 64), (20, 220, 20, 255)), (32, 0))
+    buf = io.BytesIO()
+    rgba.save(buf, format="PNG")
+    out = transcode_camera_frame(buf.getvalue(), 64, 64, fit="fill")
+    with Image.open(io.BytesIO(out)) as im:
+        left = im.getpixel((8, 32))
+        right = im.getpixel((48, 32))
+        assert isinstance(left, tuple) and isinstance(right, tuple)
+        assert sum(left) < 30
+        assert right[1] > 180

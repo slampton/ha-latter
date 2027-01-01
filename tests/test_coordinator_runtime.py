@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from datetime import datetime
+from datetime import date, datetime, timedelta
 import json
 import time
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
+from homeassistant.components.weather import WeatherEntityFeature
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     EVENT_CORE_CONFIG_UPDATE,
@@ -26,6 +27,13 @@ from homeassistant.helpers import (
 from homeassistant.util import dt as dt_util
 import pytest
 
+from custom_components.latter import _async_update_listener
+from custom_components.latter.areas.telemetry import _AREA_CACHE_TTL_S
+from custom_components.latter.backup import _async_apply_device_snapshot_to_coordinator
+from custom_components.latter.cameras.stream_hub import (
+    MAX_STREAM_SUBSCRIBERS_PER_DEVICE,
+    MAX_TOTAL_STREAM_SUBSCRIBERS,
+)
 from custom_components.latter.const import (
     CONF_ACTIVITY_SOURCES,
     CONF_AREA_CATEGORIES,
@@ -40,9 +48,14 @@ from custom_components.latter.const import (
     CONF_BLE_REF_POWER,
     CONF_BLE_SCANNER_OFFSETS,
     CONF_BROADCAST_PHRASES,
+    CONF_CALENDAR_ENTITIES,
     CONF_CUSTOM_COLORS,
     CONF_DEFAULT_AREA,
+    CONF_DEFAULT_SPEAKER,
+    CONF_DEVICE_GROUP,
     CONF_DEVICE_GROUPS,
+    CONF_DEVICE_SLUG,
+    CONF_ESPHOME_DEVICE_ID,
     CONF_GAMES_ITEMS,
     CONF_HOME_CATEGORIES,
     CONF_MA_PLAYER_ENTITY,
@@ -73,6 +86,7 @@ from custom_components.latter.const import (
     DEFAULT_SCREENSAVER_CYCLE_MINUTES,
     DEFAULT_TOOLS_ITEMS,
     DOMAIN,
+    SUBENTRY_DEVICE,
 )
 from custom_components.latter.coordinator import device_sync
 from custom_components.latter.coordinator.area_follow import LatterAreaFollowController
@@ -97,19 +111,25 @@ from custom_components.latter.coordinator.runtime import (
     build_persisted_snapshot,
 )
 from custom_components.latter.coordinator.timer_sync import async_execute_timer_action
-from custom_components.latter.groups.device_groups import get_device_groups
+from custom_components.latter.feeds import async_fetch_calendar_window
+from custom_components.latter.groups.device_groups import async_reset_device, get_device_groups
 from custom_components.latter.hub_registry import (
     async_save_global_config,
     get_area_state_index,
     get_global_config,
 )
 from custom_components.latter.identity import _esphome_entry_for_device
+from custom_components.latter.media.state_payload import _CACHE_TTL_S as MEDIA_CACHE_TTL_S
 from custom_components.latter.protocol_codec import parse_bool
+from custom_components.latter.protocol_specs import STUDIO_LIMITS
+from custom_components.latter.remotes import _PAYLOAD_CACHE_TTL_S as REMOTE_CACHE_TTL_S
 from custom_components.latter.repairs_keys import (
     ISSUE_CRASHED,
     ISSUE_ROLLED_BACK,
     device_health_issue_id,
 )
+from custom_components.latter.select import LatterDeviceGroupSelect
+from custom_components.latter.services.rpc_dispatcher import LatterRpcDispatcher
 from custom_components.latter.system_hub import async_broadcast_global_config
 from tests.helpers import (
     TEST_CORE_REV,
@@ -117,6 +137,7 @@ from tests.helpers import (
     ensure_area,
     flush_debouncers,
     get_service_calls,
+    make_subentry,
     mock_service,
     prepare_latter_dependencies,
     register_device,
@@ -1318,4 +1339,340 @@ async def test_coordinator_runtime_write_gating_options_race_and_caches(
 
     # Confirm `slug` sensor identity stayed intact through all checks
     assert hass.states.get(f"sensor.{slug}_timer_ends") is not None
+    assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+@pytest.mark.asyncio
+async def test_diff_gated_global_and_device_config_sync(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Unrelated global/device edits skip BLE re-eval, listener/timer rebinds, and unrelated Protocol v1 domains."""
+    _entry, _sys_obj, coord = await setup_latter_hub(hass)
+    assert coord is not None
+
+    # 1) Unrelated global key (`ignored_discovered_devices`) skips BLE, listeners, timers, and domain invalidation
+    with (
+        patch.object(coord, "bind_all_listeners") as spy_bind,
+        patch.object(coord.visuals, "bind_wallpaper_cycle_timer") as spy_wp,
+        patch.object(coord.visuals, "bind_screensaver_cycle_timer") as spy_ss,
+        patch.object(coord, "invalidate_domains") as spy_inv,
+    ):
+        await coord.prefs.async_on_global_config_updated({"ignored_discovered_devices"})
+    assert spy_bind.call_count == 0
+    assert spy_wp.call_count == 0
+    assert spy_ss.call_count == 0
+    assert spy_inv.call_count == 0
+
+    # 2) Device option edit (`home_show_date`) skips listeners/timers/BLE and invalidates ONLY DOMAIN_DEVICE_PREFS
+    with (
+        patch.object(coord, "bind_all_listeners") as spy_bind2,
+        patch.object(coord.visuals, "bind_wallpaper_cycle_timer") as spy_wp2,
+        patch.object(coord.visuals, "bind_screensaver_cycle_timer") as spy_ss2,
+        patch.object(coord, "invalidate_domains") as spy_inv2,
+    ):
+        coord.update_device_config(
+            {**coord.device_data, "home_show_date": False}
+        )
+        await coord.async_apply_options()
+    assert spy_bind2.call_count == 0
+    assert spy_wp2.call_count == 0
+    assert spy_ss2.call_count == 0
+    assert spy_inv2.call_count == 1
+    assert set(spy_inv2.call_args.args) == {"device_prefs"}
+
+
+async def test_config_lock_and_no_double_apply(
+    hass: Any, setup_latter_hub: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify select Custom runs async_apply_options once and backup/reset/RPC serialize under config_lock."""
+    entry, _sys_obj, coord = await setup_latter_hub(hass)
+    try:
+        # 1) Selecting "Custom" on LatterDeviceGroupSelect applies options exactly ONCE
+        apply_count = 0
+        orig_apply = coord.async_apply_options
+
+        async def _counting_apply() -> None:
+            nonlocal apply_count
+            apply_count += 1
+            await orig_apply()
+
+        monkeypatch.setattr(coord, "async_apply_options", _counting_apply)
+        coord.update_device_config(
+            {**coord.device_data, CONF_DEVICE_GROUP: "handhelds"},
+            preserve_group=True,
+            mark_applied=True,
+        )
+        sel = LatterDeviceGroupSelect(coord)
+        await sel.async_select_option("Custom")
+        await hass.async_block_till_done()
+        assert apply_count == 1
+        assert coord.device_group == "custom"
+
+        # 2) backup._async_apply_device_snapshot_to_coordinator reads device_data INSIDE config_lock
+        restore_started = asyncio.Event()
+        async with coord.config_lock:
+            restore_task = asyncio.create_task(
+                _async_apply_device_snapshot_to_coordinator(
+                    hass,
+                    coord,
+                    {"device_config": {CONF_DEFAULT_SPEAKER: "media_player.backup_spk"}},
+                )
+            )
+            await asyncio.sleep(0)
+            restore_started.set()
+            # Mutate an unrelated key while holding config_lock; backup must NOT clobber it!
+            coord.update_device_config(
+                {**coord.device_data, CONF_WALLPAPER_SOURCE: "photo:concurrent_keep"},
+                bump_prefs_seq=False,
+                mark_applied=True,
+            )
+        await restore_task
+        assert restore_started.is_set()
+        assert coord.device_data.get(CONF_DEFAULT_SPEAKER) == "media_player.backup_spk"
+        assert coord.device_data.get(CONF_WALLPAPER_SOURCE) == "photo:concurrent_keep"
+
+        # 3) async_reset_device, async_update_device_prefs, _rpc_save_custom_color, and
+        #    _async_update_listener all wait for config_lock before mutating/applying
+        events: list[str] = []
+        dispatcher = LatterRpcDispatcher(hass)
+        async with coord.config_lock:
+            t_color = asyncio.create_task(
+                dispatcher._rpc_save_custom_color(
+                    coord, {"hex_color": "#112233", "name": "Test"}
+                )
+            )
+            t_prefs = asyncio.create_task(
+                coord.async_update_device_prefs({"bedtime_active": True})
+            )
+            t_reset = asyncio.create_task(
+                async_reset_device(hass, coord, latter_options=False, device_settings=True)
+            )
+            t_listener = asyncio.create_task(_async_update_listener(hass, entry))
+            await asyncio.sleep(0)
+            assert not t_color.done()
+            assert not t_prefs.done()
+            assert not t_reset.done()
+            assert not t_listener.done()
+            events.append("released_lock")
+        await asyncio.gather(t_color, t_prefs, t_reset, t_listener)
+        assert events == ["released_lock"]
+    finally:
+        await hass.config_entries.async_unload(entry.entry_id)
+
+    # Post-unload guard: late notify/apply calls must not resurrect debouncer timers
+    coord.schedule_debounced_notify()
+    coord.schedule_persist_runtime_state()
+    await coord.async_apply_options()
+    assert coord._notify_debouncer._timer_task is None
+
+
+async def test_selective_domain_caches_and_stream_limits(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify 15s domain cache TTLs, selective domain invalidation, and contract-owned stream caps."""
+    assert _AREA_CACHE_TTL_S == 15.0
+    assert REMOTE_CACHE_TTL_S == 15.0
+    assert MEDIA_CACHE_TTL_S == 15.0
+    assert STUDIO_LIMITS["intercom_calls_max"] == 4
+    assert MAX_TOTAL_STREAM_SUBSCRIBERS == STUDIO_LIMITS["camera_stream_subscribers_max"] == 32
+    assert (
+        MAX_STREAM_SUBSCRIBERS_PER_DEVICE
+        == STUDIO_LIMITS["camera_stream_subscribers_per_device_max"]
+        == 4
+    )
+
+    entry, _sys_obj, coord = await setup_latter_hub(hass)
+    try:
+        # Warm split area, home_hub, media, and remote caches
+        coord.domain_cache.get_area_telemetry_payload()
+        coord.domain_cache.get_home_hub_catalog_payload()
+        coord.domain_cache.get_home_hub_live_payload()
+        coord.domain_cache.get_active_media_payload()
+        coord.domain_cache.get_remote_catalog_payload()
+        coord.domain_cache.get_remote_live_payload()
+
+        assert coord.domain_cache.get_payload("area_telemetry") is not None
+        assert coord.domain_cache.get_payload("home_hub_catalog") is not None
+        assert coord.domain_cache.get_payload("home_hub_live") is not None
+        assert coord.domain_cache.get_payload("active_media") is not None
+        assert coord.domain_cache.get_payload("remote_catalog") is not None
+        assert coord.domain_cache.get_payload("remote_live") is not None
+
+        # Media-only invalidation keeps area, home_hub, and remote caches warm!
+        coord.invalidate_domains("active_media")
+        assert coord.domain_cache.get_payload("active_media") is None
+        assert coord.domain_cache.get_payload("area_telemetry") is not None
+        assert coord.domain_cache.get_payload("home_hub_catalog") is not None
+        assert coord.domain_cache.get_payload("home_hub_live") is not None
+        assert coord.domain_cache.get_payload("remote_catalog") is not None
+        assert coord.domain_cache.get_payload("remote_live") is not None
+
+        # Shortcuts-only invalidation leaves area/home_hub/remote caches untouched
+        coord.invalidate_domains("shortcuts")
+        assert coord.domain_cache.get_payload("area_telemetry") is not None
+        assert coord.domain_cache.get_payload("home_hub_catalog") is not None
+        assert coord.domain_cache.get_payload("remote_live") is not None
+
+        # Area telemetry invalidation clears area cache without nuking remote cache
+        coord.invalidate_domains("area_telemetry")
+        assert coord.domain_cache.get_payload("area_telemetry") is None
+        assert coord.domain_cache.get_payload("remote_live") is not None
+    finally:
+        assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+async def test_calendar_window_coalescing_inflight_and_hub_fanout(
+    hass: Any, setup_latter_hub: Any, make_esphome_device: Any
+) -> None:
+    """Verify identical calendar windows coalesce both in-flight and across multi-Device hub refresh."""
+    entry, sys_obj, coord_a = await setup_latter_hub(hass)
+    try:
+        # Add a second Display Device sharing the exact same System calendar window
+        dev_b, _ = make_esphome_device(
+            hass,
+            slug="kitchen_panel",
+            mac="aa:bb:cc:dd:ee:02",
+            name="Kitchen Panel",
+            area_id="living_room",
+            stationary=1,
+            w=720,
+            h=720,
+            shape="square",
+        )
+        hass.config_entries.async_add_subentry(
+            entry,
+            make_subentry(
+                subentry_id="sub_kitchen",
+                subentry_type=SUBENTRY_DEVICE,
+                title="Kitchen Panel",
+                data={
+                    CONF_DEVICE_SLUG: "kitchen_panel",
+                    CONF_ESPHOME_DEVICE_ID: dev_b.id,
+                },
+            ),
+        )
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        sys_obj = entry.runtime_data
+        coord_a = sys_obj.coordinators["sub_pocket"]
+        coord_b = sys_obj.coordinators["sub_kitchen"]
+        coord_a.update_device_config(
+            {**coord_a.device_data, "calendar_lookahead_days": "14"}
+        )
+        coord_b.update_device_config(
+            {**coord_b.device_data, "calendar_lookahead_days": "14"}
+        )
+
+        get_global_config(hass)[CONF_CALENDAR_ENTITIES] = ["calendar.home"]
+        hass.states.async_set("calendar.home", "off", {"friendly_name": "Home"})
+
+        fetch_count = 0
+        start_d = date(2026, 12, 28)
+        end_d = start_d + timedelta(days=14)
+
+        async def _fake_get_events(call: Any) -> dict[str, Any]:
+            nonlocal fetch_count
+            fetch_count += 1
+            await asyncio.sleep(0)
+            return {
+                "calendar.home": {
+                    "events": [
+                        {
+                            "uid": "evt_1",
+                            "summary": "Standup",
+                            "start": f"{start_d.isoformat()}T09:00:00-08:00",
+                            "end": f"{start_d.isoformat()}T09:30:00-08:00",
+                        }
+                    ]
+                }
+            }
+
+        hass.services.async_register(
+            "calendar",
+            "get_events",
+            _fake_get_events,
+            supports_response="only",
+        )
+
+        # 1) Concurrent in-flight calls for the same window execute only ONE HA service call
+        res_a, res_b = await asyncio.gather(
+            async_fetch_calendar_window(hass, ["calendar.home"], start_d, end_d),
+            async_fetch_calendar_window(hass, ["calendar.home"], start_d, end_d),
+        )
+        assert fetch_count == 1
+        assert len(res_a) == 1 and len(res_b) == 1
+        assert res_a[0]["summary"] == "Standup"
+
+        # 2) Hub fan-out across 2 Devices sharing the same window also executes only ONE fetch
+        fetch_count = 0
+        await sys_obj.async_refresh_calendar_agenda()
+        await flush_debouncers(hass)
+        assert fetch_count == 1
+    finally:
+        assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+async def test_weather_state_tick_throttles_forecasts_and_twice_daily_fallback(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """State ticks reuse <900s forecasts and support FORECAST_TWICE_DAILY fallback."""
+    entry, sys_obj, _coord = await setup_latter_hub(hass)
+    hass.states.async_set(
+        "weather.home",
+        "cloudy",
+        {
+            "temperature": 18.0,
+            "supported_features": int(WeatherEntityFeature.FORECAST_TWICE_DAILY),
+        },
+    )
+    fc_calls: list[dict[str, Any]] = []
+
+    def _mock_forecasts(call: Any) -> dict[str, Any]:
+        fc_calls.append(dict(call.data))
+        return {
+            "weather.home": {
+                "forecast": [
+                    {
+                        "datetime": "2026-12-20T12:00:00+00:00",
+                        "is_daytime": True,
+                        "condition": "sunny",
+                        "temperature": 21.0,
+                    },
+                    {
+                        "datetime": "2026-12-20T22:00:00+00:00",
+                        "is_daytime": False,
+                        "condition": "clear-night",
+                        "temperature": 11.0,
+                    },
+                ]
+            }
+        }
+
+    hass.services.async_register(
+        "weather", "get_forecasts", _mock_forecasts, supports_response="only"
+    )
+    sys_obj.set_global_config_for_test = None
+    with patch.object(
+        type(sys_obj), "weather_entity", new_callable=lambda: property(lambda _s: "weather.home")
+    ):
+        await sys_obj.async_refresh_weather_forecast()
+        assert len(fc_calls) == 1
+        assert fc_calls[0]["type"] == "twice_daily"
+        assert sys_obj.weather_snapshot[1]["high"] == 21.0
+        assert sys_obj.weather_snapshot[1]["low"] == 11.0
+
+        # Live temperature tick reuses cached forecast without calling weather.get_forecasts
+        hass.states.async_set(
+            "weather.home",
+            "sunny",
+            {
+                "temperature": 19.5,
+                "supported_features": int(WeatherEntityFeature.FORECAST_TWICE_DAILY),
+            },
+        )
+        await sys_obj.async_refresh_weather_forecast(state_tick_only=True)
+        assert len(fc_calls) == 1
+        assert sys_obj.weather_snapshot[1]["temperature"] == 19.5
+        assert sys_obj.weather_snapshot[1]["high"] == 21.0
+
     assert await hass.config_entries.async_unload(entry.entry_id) is True

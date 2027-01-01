@@ -7,14 +7,25 @@ from typing import Any
 
 import pytest
 
+from custom_components.latter.config_defaults import DEFAULT_DEVICE_GROUPS
 from custom_components.latter.const import (
     CONF_DEVICE_GROUPS,
+    CONF_SECURITY_PIN_POLICY,
     STUDIO_REV,
 )
 from custom_components.latter.groups.device_groups import (
     get_device_groups,
+    get_device_groups_readonly,
 )
-from custom_components.latter.hub_registry import get_global_config
+from custom_components.latter.hub_registry import get_global_config, get_latter_system, get_system_config_rev
+from custom_components.latter.media_cache import (
+    DEFAULT_MAX_IMAGE_SLOTS,
+    DEFAULT_MAX_PILLOW_THREADS,
+    MediaBudgetManager,
+)
+from custom_components.latter.studio.commands import async_execute_studio_command
+from custom_components.latter.studio.domains.common import StudioCommandError
+from custom_components.latter.studio.state_gates import SENSITIVE_PERIMETER_CONFIG_KEYS, ActorContext
 from tests.helpers import call_ws, ensure_area, make_ws_connection
 
 
@@ -719,3 +730,262 @@ def test_va_visual_profile_8_options_and_stale_group_coercion() -> None:
         }
     )
     assert preserved["device_config"]["va_visual_profile"] == "jazzy"
+
+
+@pytest.mark.asyncio
+async def test_wall_panels_description_and_media_budget_caps() -> None:
+    """Verify H16 wall_panels copy and unified MediaBudgetManager concurrency ceilings."""
+    wall_panels = next(g for g in DEFAULT_DEVICE_GROUPS if g["id"] == "wall_panels")
+    assert (
+        wall_panels["description"]
+        == "Stationary plugged-in panels with screen sleep off, wake word always on, and no hibernate."
+    )
+    budget = MediaBudgetManager()
+    assert budget.capacity_for("image") == DEFAULT_MAX_IMAGE_SLOTS == 2
+    assert budget.max_pillow_threads == DEFAULT_MAX_PILLOW_THREADS == 2
+    assert budget.max_total_async == 14
+
+
+@pytest.mark.asyncio
+async def test_sensitive_command_policy_copy_keys_patches_seeding_and_reset(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify allow_sensitive=False blocks copy_keys/per_device_patches and strips perimeter keys during seeding/reset."""
+    _entry, _sys_obj, coord = await setup_latter_hub(hass)
+    assert coord is not None
+
+    coord.update_device_config(
+        {
+            **coord.device_data,
+            CONF_SECURITY_PIN_POLICY: "block",
+            "settings_access_policy": "require_pin",
+            "backlight": 77,
+        },
+        mark_applied=True,
+    )
+
+    mcp_actor = ActorContext(origin="mcp")
+
+    # 1) copy_keys with perimeter key rejected under MCP actor
+    with pytest.raises(StudioCommandError) as exc_copy_grp:
+        await async_execute_studio_command(
+            hass,
+            "update_group_baseline",
+            {
+                "group_id": "wall_panels",
+                "source_subentry_id": coord.subentry_id,
+                "copy_keys": [CONF_SECURITY_PIN_POLICY],
+            },
+            scope="system",
+            actor=mcp_actor,
+        )
+    assert exc_copy_grp.value.code == "not_allowed"
+
+    with pytest.raises(StudioCommandError) as exc_copy_batch:
+        await async_execute_studio_command(
+            hass,
+            "apply_batch_device_setting",
+            {
+                "target": "all",
+                "source_subentry_id": coord.subentry_id,
+                "copy_keys": ["settings_access_policy"],
+            },
+            scope="system",
+            actor=mcp_actor,
+        )
+    assert exc_copy_batch.value.code == "not_allowed"
+
+    # 2) per_device_patches with perimeter key rejected under MCP actor
+    with pytest.raises(StudioCommandError) as exc_per_dev:
+        await async_execute_studio_command(
+            hass,
+            "apply_batch_device_setting",
+            {
+                "per_device_patches": {
+                    coord.subentry_id: {CONF_SECURITY_PIN_POLICY: "allow"}
+                }
+            },
+            scope="system",
+            actor=mcp_actor,
+        )
+    assert exc_per_dev.value.code == "not_allowed"
+
+    # 3) External callers cannot spoof internal `_allow_sensitive` key
+    with pytest.raises(StudioCommandError) as exc_spoof:
+        await async_execute_studio_command(
+            hass,
+            "apply_batch_device_setting",
+            {"target": "all", "config": {"backlight": 50}, "_allow_sensitive": True},
+            scope="system",
+            actor=mcp_actor,
+        )
+    assert exc_spoof.value.code == "invalid_format"
+
+    # 4) create_device_group seeding under MCP actor strips perimeter keys
+    await async_execute_studio_command(
+        hass,
+        "create_device_group",
+        {
+            "name": "Automated Seed",
+            "source_subentry_id": coord.subentry_id,
+            "include_display": True,
+            "include_interface": True,
+        },
+        scope="system",
+        actor=mcp_actor,
+    )
+    raw_groups = get_global_config(hass).get("device_groups") or []
+    raw_created = next(g for g in raw_groups if g["name"] == "Automated Seed")
+    for sk in SENSITIVE_PERIMETER_CONFIG_KEYS:
+        assert sk not in raw_created["device_config"]
+    groups = get_device_groups_readonly(hass)
+    created_grp = next(g for g in groups if g["name"] == "Automated Seed")
+    assert created_grp["device_config"].get(CONF_SECURITY_PIN_POLICY) != "block"
+    assert created_grp["device_config"].get("settings_access_policy") != "require_pin"
+
+    # 5) update_group_baseline reset_to_default=True under MCP actor does NOT reset member perimeter policies
+    coord.update_device_config(
+        {
+            **coord.device_data,
+            "device_group": "wall_panels",
+            CONF_SECURITY_PIN_POLICY: "block",
+            "settings_access_policy": "require_pin",
+        },
+        mark_applied=True,
+    )
+    await async_execute_studio_command(
+        hass,
+        "update_group_baseline",
+        {"group_id": "wall_panels", "reset_to_default": True},
+        scope="system",
+        actor=mcp_actor,
+    )
+    assert coord.device_data.get(CONF_SECURITY_PIN_POLICY) == "block"
+    assert coord.device_data.get("settings_access_policy") == "require_pin"
+
+
+@pytest.mark.asyncio
+async def test_apply_batch_device_setting_per_device_patches(
+    hass: Any, setup_latter_hub: Any, make_esphome_device: Any
+) -> None:
+    """Single apply_batch_device_setting call applies uniform + per-device patches and checks expected_device_revs."""
+    _entry, _sys_obj, coord_a = await setup_latter_hub(hass)
+    assert coord_a is not None
+    esp_b, _mac_b = make_esphome_device(
+        hass, slug="desk_panel", mac="aa:bb:cc:dd:ee:02", name="Desk Panel"
+    )
+    add_res = await async_execute_studio_command(
+        hass,
+        "add_latter_device",
+        {"esphome_device_id": esp_b.id},
+        scope="system",
+    )
+    await hass.async_block_till_done()
+    sub_a_id = coord_a.subentry_id
+    sub_b_id = str(add_res["adopted_subentry_id"])
+    live_sys = get_latter_system(hass)
+    assert live_sys is not None
+    coord_a = live_sys.coordinators[sub_a_id]
+    coord_b = live_sys.coordinators[sub_b_id]
+
+    # Stale expected_device_revs aborts BEFORE mutating either Device
+    with pytest.raises(StudioCommandError) as exc_rev:
+        await async_execute_studio_command(
+            hass,
+            "apply_batch_device_setting",
+            {
+                "per_device_patches": {
+                    coord_a.subentry_id: {"tools_items": "stopwatch"},
+                    coord_b.subentry_id: {"tools_items": "stopwatch,calculator"},
+                },
+                "expected_device_revs": {coord_b.subentry_id: 99999},
+            },
+            scope="system",
+        )
+    assert exc_rev.value.code == "conflict"
+    assert coord_a.device_data.get("tools_items") != "stopwatch"
+
+    # Valid combined uniform config + per_device_patches applies cleanly in one call
+    await async_execute_studio_command(
+        hass,
+        "apply_batch_device_setting",
+        {
+            "target": "all",
+            "config": {"alert_volume": 61},
+            "per_device_patches": {
+                coord_a.subentry_id: {"tools_items": "stopwatch"},
+                coord_b.subentry_id: {"tools_items": "stopwatch,calculator"},
+            },
+            "expected_device_revs": {
+                coord_a.subentry_id: coord_a.prefs.device_config_rev,
+                coord_b.subentry_id: coord_b.prefs.device_config_rev,
+            },
+            "expected_config_rev": get_system_config_rev(hass),
+        },
+        scope="system",
+    )
+    assert coord_a.device_data["alert_volume"] == 61
+    assert coord_b.device_data["alert_volume"] == 61
+    assert coord_a.device_data["tools_items"] == "stopwatch"
+    assert coord_b.device_data["tools_items"] == "stopwatch,calculator"
+
+    # Unknown subentry_id fails cleanly with not_found
+    with pytest.raises(StudioCommandError) as exc_nf:
+        await async_execute_studio_command(
+            hass,
+            "apply_batch_device_setting",
+            {"per_device_patches": {"sub_missing": {"backlight": 50}}},
+            scope="system",
+        )
+    assert exc_nf.value.code == "not_found"
+
+
+async def test_studio_allow_sensitive_false_rejects_preview_and_perimeter_policy(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Automated MCP sessions reject camera preview minting and perimeter policy edits."""
+    entry, _sys_obj, coord = await setup_latter_hub(hass, with_device=True)
+    mcp_actor = ActorContext(origin="mcp")
+
+    with pytest.raises(StudioCommandError) as exc_preview:
+        await async_execute_studio_command(
+            hass,
+            "mint_camera_preview_url",
+            {"camera_entity": "camera.front_door"},
+            actor=mcp_actor,
+        )
+    assert exc_preview.value.code == "not_allowed"
+
+    for policy_key, policy_val in (
+        ("security_pin_policy", "allow"),
+        ("settings_access_policy", "open"),
+    ):
+        with pytest.raises(StudioCommandError) as exc_dev:
+            await async_execute_studio_command(
+                hass,
+                "save_device_config",
+                {"config": {policy_key: policy_val}},
+                subentry_id=coord.subentry_id,
+                actor=mcp_actor,
+            )
+        assert exc_dev.value.code == "not_allowed"
+
+        with pytest.raises(StudioCommandError) as exc_batch:
+            await async_execute_studio_command(
+                hass,
+                "apply_batch_device_setting",
+                {"target": "all", "config": {policy_key: policy_val}},
+                actor=mcp_actor,
+            )
+        assert exc_batch.value.code == "not_allowed"
+
+        with pytest.raises(StudioCommandError) as exc_group:
+            await async_execute_studio_command(
+                hass,
+                "update_group_baseline",
+                {"group_id": "pocket_carry", "config": {policy_key: policy_val}},
+                actor=mcp_actor,
+            )
+        assert exc_group.value.code == "not_allowed"
+
+    assert await hass.config_entries.async_unload(entry.entry_id) is True

@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+from functools import partial
 import json
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
-from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import SupportsResponse
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr
@@ -27,62 +27,17 @@ from tests.helpers import (
     mock_service,
     register_device,
     register_entity,
+    seed_ma_player,
 )
 
-
-def _seed_ma_player(
-    hass: Any,
-    *,
-    ma_entity: str = "media_player.ma_desk",
-    queue_id: str = "ma_queue_desk",
-    mac: str = "aa:bb:cc:dd:ee:11",
-    entry_id: str = "entry_ma_cov",
-    state: str = "playing",
-    mass_client: Any = None,
-    extra_attrs: dict[str, Any] | None = None,
-) -> Any:
-    """Register a loaded Music Assistant config entry, device, and `media_player` entity."""
-    ma_entry = hass.config_entries.async_get_entry(entry_id)
-    if ma_entry is None:
-        ma_entry = add_mock_entry(
-            hass,
-            domain="music_assistant",
-            title="Music Assistant",
-            entry_id=entry_id,
-            data={},
-        )
-        if hasattr(ma_entry, "mock_state"):
-            ma_entry.mock_state(hass, ConfigEntryState.LOADED)
-    if mass_client is not None:
-        ma_entry.runtime_data = SimpleNamespace(mass=mass_client)
-
-    ma_dev = register_device(
-        hass,
-        config_entry_id=ma_entry.entry_id,
-        entry_domain="music_assistant",
-        connections={(dr.CONNECTION_NETWORK_MAC, mac)},
-        identifiers={("music_assistant", queue_id)},
-        name="Desk MA Player",
-        manufacturer="Latter",
-    )
-    register_entity(
-        hass,
-        ma_entity,
-        platform="music_assistant",
-        device_id=ma_dev.id,
-        config_entry=ma_entry,
-        unique_id=queue_id,
-        original_name="Desk MA Player",
-    )
-    attrs: dict[str, Any] = {
-        "friendly_name": "Desk MA Player",
-        "mass_player_type": "player",
-        "active_queue": queue_id,
-    }
-    if extra_attrs:
-        attrs.update(extra_attrs)
-    hass.states.async_set(ma_entity, state, attrs)
-    return ma_entry
+_seed_ma_player = partial(
+    seed_ma_player,
+    ma_entity="media_player.ma_desk",
+    queue_id="ma_queue_desk",
+    mac="aa:bb:cc:dd:ee:11",
+    device_name="Desk MA Player",
+    with_track_metadata=False,
+)
 
 
 def _seed_esphome_speaker(

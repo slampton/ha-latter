@@ -5,12 +5,15 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import SupportsResponse
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er, issue_registry as ir
 import pytest
 
+from custom_components.latter.const import DOMAIN
+from custom_components.latter.identity import is_latter_compatible_esphome_device
 from custom_components.latter.media import (
     browse as ma_browse,
     lyrics as ma_lyrics,
@@ -22,6 +25,12 @@ from custom_components.latter.media.linking import (
     ma_player_entities,
     resolve_ma_counterpart_with_source,
 )
+from custom_components.latter.media.ma_backend import (
+    MA_PRIVATE_CAPABILITY_KEYS,
+    async_set_favorite,
+    probe_ma_capabilities,
+)
+from custom_components.latter.repairs_keys import ma_capabilities_degraded_issue_id
 from custom_components.latter.services.rpc_slots import async_push_browse_slots
 from custom_components.latter.studio.domains.system import build_studio_state_payload
 from tests.helpers import (
@@ -833,3 +842,121 @@ async def test_conflicting_external_ma_player_rejected_healed_and_deduplicated(
         assert coord.media.active_speaker == "media_player.garage_hifi"
     finally:
         clear_ma_counterpart_cache(hass)
+
+
+async def test_ma_capability_probe_degraded_repair_and_identity_tightening(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify MA connect-time 7-entrypoint probe, Repair creation/clearing, Studio surfacing, and strict identity matching."""
+    entry, _sys_obj, coord = await setup_latter_hub(hass, with_device=True)
+    assert coord is not None
+
+    # 1) Without MA installed -> connected=False, not degraded, no repair issue
+    rep_none = probe_ma_capabilities(hass, force=True)
+    assert rep_none.connected is False
+    assert rep_none.is_degraded is False
+    assert ir.async_get(hass).async_get_issue(DOMAIN, ma_capabilities_degraded_issue_id()) is None
+
+    # 2) Degraded MA client (missing private methods) -> creates Repair issue & surfaces in Studio
+    ma_entry = add_mock_entry(hass, domain="music_assistant", entry_id="ma_probe_entry")
+    ma_entry._async_set_state(hass, ConfigEntryState.LOADED, None)
+    degraded_mass = SimpleNamespace(
+        players=SimpleNamespace(),
+        player_queues=SimpleNamespace(),
+        music=SimpleNamespace(),
+    )
+    ma_entry.runtime_data = SimpleNamespace(mass=degraded_mass)
+
+    rep_deg = probe_ma_capabilities(hass, force=True)
+    assert rep_deg.connected is True
+    assert rep_deg.is_degraded is True
+    assert set(rep_deg.degraded) == set(MA_PRIVATE_CAPABILITY_KEYS)
+    assert ir.async_get(hass).async_get_issue(DOMAIN, ma_capabilities_degraded_issue_id()) is not None
+
+    studio_state = build_studio_state_payload(hass, coord, include_catalog=False)
+    assert studio_state["system_info"]["ma_capabilities"]["connected"] is True
+    assert len(studio_state["system_info"]["ma_capabilities"]["degraded"]) == 7
+
+    # 3) Full healthy MA client (all 7 entrypoints present) -> clears Repair issue!
+    noop = AsyncMock()
+    healthy_mass = SimpleNamespace(
+        players=SimpleNamespace(get=lambda _pid: None),
+        player_queues=SimpleNamespace(
+            get=lambda _pid: None,
+            play_index=noop,
+            delete_item=noop,
+            move_item=noop,
+        ),
+        music=SimpleNamespace(
+            set_item_favorite=noop,
+            get_item_by_uri=noop,
+            get_track=noop,
+            recently_played=noop,
+            get_library_tracks=noop,
+            get_library_artists=noop,
+            get_library_albums=noop,
+        ),
+        metadata=SimpleNamespace(get_track_lyrics=noop),
+    )
+    ma_entry.runtime_data = SimpleNamespace(mass=healthy_mass)
+    rep_ok = probe_ma_capabilities(hass, force=True)
+    assert rep_ok.connected is True
+    assert rep_ok.is_degraded is False
+    assert rep_ok.degraded == ()
+    assert ir.async_get(hass).async_get_issue(DOMAIN, ma_capabilities_degraded_issue_id()) is None
+
+    # 4) Tightened identity.py rejects freeform ESPHome device with "Latter" model name or "splatter." sw_version
+    fake_esp_entry = add_mock_entry(hass, domain="esphome", entry_id="esp_impostor_1")
+    impostor = register_device(
+        hass,
+        config_entry_id=fake_esp_entry.entry_id,
+        identifiers={("esphome", "impostor_mac")},
+        name="Latter Impostor",
+        manufacturer="DIY",
+        model="Latter Custom Board",
+        sw_version="2026.12.0 (splatter.board 1.0)",
+    )
+    assert is_latter_compatible_esphome_device(hass, impostor) is False
+
+    genuine_sw = register_device(
+        hass,
+        config_entry_id=fake_esp_entry.entry_id,
+        identifiers={("esphome", "genuine_mac")},
+        name="Genuine Display",
+        manufacturer="Waveshare",
+        model="ESP32-S3",
+        sw_version="2026.12.0 (latter.pocket 0.9.0)",
+    )
+    assert is_latter_compatible_esphome_device(hass, genuine_sw) is True
+
+    # 5) Transient MA runtime error creates Repair, then subsequent success auto-clears it
+    failing_fav = AsyncMock(side_effect=RuntimeError("transient MA disconnect"))
+    healthy_mass.music.set_item_favorite = failing_fav
+    assert (
+        await async_set_favorite(
+            hass,
+            None,
+            "library://track/1",
+            target_fav=True,
+            is_current_track=False,
+        )
+        is False
+    )
+    assert ir.async_get(hass).async_get_issue(DOMAIN, ma_capabilities_degraded_issue_id()) is not None
+    assert "item_favorite" in probe_ma_capabilities(hass).runtime_errors
+
+    healthy_mass.music.set_item_favorite = AsyncMock()
+    assert (
+        await async_set_favorite(
+            hass,
+            None,
+            "library://track/1",
+            target_fav=True,
+            is_current_track=False,
+        )
+        is True
+    )
+    assert probe_ma_capabilities(hass).runtime_errors == {}
+    assert ir.async_get(hass).async_get_issue(DOMAIN, ma_capabilities_degraded_issue_id()) is None
+
+    assert await hass.config_entries.async_unload(entry.entry_id) is True

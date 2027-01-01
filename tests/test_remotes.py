@@ -10,9 +10,18 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import Event, State
+from homeassistant.helpers import area_registry as ar, entity_registry as er
 import pytest
 
 from custom_components.latter.areas import telemetry as telemetry_mod
+from custom_components.latter.const import (
+    CONF_DEVICE_REMOTE_GROUP,
+    CONF_REMOTE_GROUPS,
+    CONF_REMOTES_LIST,
+    CONF_VOLUME_OVERRIDES,
+)
+from custom_components.latter.coordinator.runtime import apply_stored_runtime, build_persisted_snapshot
+from custom_components.latter.hub_registry import get_global_config
 from custom_components.latter.media.volume_control import (
     VOLUME_MUTE_FLAG,
     VOLUME_SET_FLAG,
@@ -21,6 +30,7 @@ from custom_components.latter.media.volume_control import (
 from custom_components.latter.protocol_codec import DomainPayloadPacker
 from custom_components.latter.remotes import (
     REM_CAP_TEXT_INPUT,
+    REM_VOL_HALF_STEP,
     REM_VOL_HAS_LEVEL,
     REM_VOL_MUTE,
     REM_VOL_SET,
@@ -29,7 +39,10 @@ from custom_components.latter.remotes import (
     async_execute_remote_action,
     build_remote_catalog_payload,
     build_remote_live_payload,
+    resolve_effective_remote_entities,
+    resolve_remote_slot_pair,
 )
+from tests.helpers import mock_service, register_device, register_entity
 
 
 def _make_fake_hass(
@@ -1439,3 +1452,574 @@ async def test_remote_send_text_utf8_byte_cap() -> None:
     sent_text = sent_cmd.removeprefix("text:")
     assert len(sent_text.encode("utf-8")) <= 120
     assert sent_text == "€" * 40
+
+
+async def test_remotes_slot_resolution_effective_lists_and_platform_lookup(
+    hass: Any,
+) -> None:
+    """Cover empty/missing slots, disabled sibling skipping, `all`/area-group modes, and platform lookup."""
+    assert resolve_remote_slot_pair(hass, None)["name"] == "Unassigned"
+    assert resolve_remote_slot_pair(hass, "")["remote_entity"] == ""
+    assert resolve_remote_slot_pair(hass, "remote.ghost_entity")["name"] == "Unassigned"
+
+    # Device with enabled `remote.*`, disabled sibling `media_player.*`, and enabled sibling `media_player.*`
+    avr_dev = register_device(
+        hass,
+        config_entry_id="entry_denon_avr",
+        entry_domain="denonavr",
+        identifiers={("denonavr", "avr_1")},
+        name="Denon AVR",
+        area_id="living_room",
+    )
+    register_entity(
+        hass,
+        "remote.denon_avr",
+        platform="denonavr",
+        device_id=avr_dev.id,
+        config_entry_id="entry_denon_avr",
+    )
+    register_entity(
+        hass,
+        "media_player.denon_avr_disabled",
+        platform="denonavr",
+        device_id=avr_dev.id,
+        config_entry_id="entry_denon_avr",
+        disabled_by=er.RegistryEntryDisabler.USER,
+    )
+    register_entity(
+        hass,
+        "media_player.denon_avr_main",
+        platform="denonavr",
+        device_id=avr_dev.id,
+        config_entry_id="entry_denon_avr",
+    )
+    hass.states.async_set("remote.denon_avr", "on", {"friendly_name": "Denon Remote"})
+    hass.states.async_set("media_player.denon_avr_main", "playing", {"friendly_name": "Denon Main"})
+
+    pair = resolve_remote_slot_pair(hass, "remote.denon_avr")
+    assert pair["remote_entity"] == "remote.denon_avr"
+    assert pair["media_player_entity"] == "media_player.denon_avr_main"
+    assert pair["platform"] == "denonavr"
+    assert pair["name"] == "Denon Main"
+    assert pair["state"] == "playing"
+
+    # `mode="all"` slices inventory to max 64 slots
+    big_inventory = [f"remote.slot_{i}" for i in range(70)]
+    all_res = resolve_effective_remote_entities(
+        hass,
+        all_inventory=big_inventory,
+        groups=[],
+        mode="all",
+        cur_area="living_room",
+    )
+    assert len(all_res) == 64
+    assert all_res[0] == "remote.slot_0"
+    assert all_res[-1] == "remote.slot_63"
+
+    # Area-matched groups merge and deduplicate remotes
+    groups = [
+        {"id": "g_main", "area_id": "living_room", "remotes": ["remote.tv", "remote.avr"]},
+        {"id": "g_aux", "area_id": "living_room", "remotes": ["remote.avr", "remote.atv"]},
+        {"id": "g_other", "area_id": "kitchen", "remotes": ["remote.kitchen_tv"]},
+    ]
+    area_res = resolve_effective_remote_entities(
+        hass,
+        all_inventory=big_inventory,
+        groups=groups,
+        mode="auto",
+        cur_area="living_room",
+    )
+    assert area_res == ["remote.tv", "remote.avr", "remote.atv"]
+
+    # Non-matching area when groups exist returns empty list
+    assert (
+        resolve_effective_remote_entities(
+            hass,
+            all_inventory=big_inventory,
+            groups=groups,
+            mode="auto",
+            cur_area="garage",
+        )
+        == []
+    )
+
+    # `_resolve_slot_platform` registry scan fallback hit and miss
+    assert (
+        _resolve_slot_platform(
+            hass,
+            {
+                "platform": "",
+                "remote_entity": "remote.not_registered",
+                "media_player_entity": "media_player.denon_avr_main",
+            },
+        )
+        == "denonavr"
+    )
+    assert (
+        _resolve_slot_platform(
+            hass,
+            {
+                "platform": "",
+                "remote_entity": "remote.not_registered",
+                "media_player_entity": "media_player.also_missing",
+            },
+        )
+        == ""
+    )
+
+
+async def test_remotes_volume_targets_and_flags(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Cover number/input_number stepping, domain guards, feature flag telemetry, and mp mute/step."""
+    entry, _sys_obj, coord = await setup_latter_hub(
+        hass, extra_device_data={CONF_DEVICE_REMOTE_GROUP: "all"}
+    )
+    try:
+        calls_log: list[tuple[str, str, dict[str, Any]]] = []
+        for dom, svcs in (
+            ("number", ("set_value",)),
+            ("input_number", ("set_value",)),
+            ("media_player", ("volume_set", "volume_mute", "volume_up", "volume_down")),
+        ):
+            for svc in svcs:
+                mock_service(
+                    hass,
+                    dom,
+                    svc,
+                    lambda call, d=dom, s=svc: calls_log.append((d, s, dict(call.data))),
+                )
+
+        hass.states.async_set("media_player.tv_target", "on", {"friendly_name": "TV", "supported_features": 0})
+        global_cfg = get_global_config(hass)
+        global_cfg[CONF_REMOTES_LIST] = ["media_player.tv_target"]
+
+        # Invalid target format & unsupported domain
+        for bad_target in ("", "no_domain_dot", "light.lamp"):
+            global_cfg[CONF_VOLUME_OVERRIDES] = [{"speaker": "media_player.tv_target", "target": bad_target}]
+            await async_execute_remote_action(hass, coord, slot=1, action="volume_up")
+
+        # `number` / `input_number` volume stepping & guard edge cases
+        global_cfg[CONF_VOLUME_OVERRIDES] = [{"speaker": "media_player.tv_target", "target": "number.avr_vol"}]
+        await async_execute_remote_action(hass, coord, slot=1, action="volume_mute")
+        global_cfg[CONF_VOLUME_OVERRIDES] = [{"speaker": "media_player.tv_target", "target": "number.missing_vol"}]
+        await async_execute_remote_action(hass, coord, slot=1, action="volume_up")
+
+        hass.states.async_set("number.bad_vol", STATE_UNAVAILABLE, {"min": 0, "max": 100})
+        global_cfg[CONF_VOLUME_OVERRIDES] = [{"speaker": "media_player.tv_target", "target": "number.bad_vol"}]
+        await async_execute_remote_action(hass, coord, slot=1, action="volume_up")
+        coord.invalidate_domains("remote_catalog", "remote_live")
+        _, bad_attrs = build_remote_live_payload(coord)
+        assert bad_attrs["vol_caps"] == 0
+
+        hass.states.async_set("number.bad_bounds", "50", {"min": 100, "max": 10, "step": 5})
+        global_cfg[CONF_VOLUME_OVERRIDES] = [{"speaker": "media_player.tv_target", "target": "number.bad_bounds"}]
+        await async_execute_remote_action(hass, coord, slot=1, action="volume_up")
+
+        hass.states.async_set("number.nan_vol", "nan", {"min": 0, "max": 100})
+        global_cfg[CONF_VOLUME_OVERRIDES] = [{"speaker": "media_player.tv_target", "target": "number.nan_vol"}]
+        await async_execute_remote_action(hass, coord, slot=1, action="volume_up")
+
+        hass.states.async_set("number.avr_vol", "40", {"min": 0, "max": 100, "step": 5, "friendly_name": "AVR Vol"})
+        global_cfg[CONF_VOLUME_OVERRIDES] = [{"speaker": "media_player.tv_target", "target": "number.avr_vol"}]
+        await async_execute_remote_action(hass, coord, slot=1, action="volume_up")
+        coord.invalidate_domains("remote_catalog", "remote_live")
+        _, num_attrs = build_remote_live_payload(coord)
+        assert num_attrs["vol_target_name"] == "AVR Vol"
+        assert num_attrs["vol_pct"] == 40
+        assert num_attrs["vol_caps"] == (REM_VOL_SET | REM_VOL_STEP | REM_VOL_HAS_LEVEL)
+        assert json.loads(num_attrs["payload"])["d"]["vol_pct"] == 40
+
+        # Half-step number target (`step=0.5`) advertises REM_VOL_HALF_STEP and `.0`/`.5` wire format
+        hass.states.async_set("number.avr_half_vol", "40.5", {"min": 0, "max": 100, "step": 0.5, "friendly_name": "AVR Half"})
+        global_cfg[CONF_VOLUME_OVERRIDES] = [{"speaker": "media_player.tv_target", "target": "number.avr_half_vol"}]
+        coord.invalidate_domains("remote_catalog", "remote_live")
+        _, half_num_attrs = build_remote_live_payload(coord)
+        assert half_num_attrs["vol_pct"] == 40.5
+        assert half_num_attrs["vol_caps"] == (
+            REM_VOL_SET | REM_VOL_STEP | REM_VOL_HAS_LEVEL | REM_VOL_HALF_STEP
+        )
+        assert json.loads(half_num_attrs["payload"])["d"]["vol_pct"] == 40.5
+
+        # `input_number` without explicit `step` defaults to 5% of span and clamps to `min`
+        hass.states.async_set("input_number.amp_vol", "2", {"min": 0, "max": 100})
+        global_cfg[CONF_VOLUME_OVERRIDES] = [{"speaker": "media_player.tv_target", "target": "input_number.amp_vol"}]
+        await async_execute_remote_action(hass, coord, slot=1, action="volume_down")
+
+        # `media_player` step-only vs mute-only vs missing/bool/non-int features
+        global_cfg[CONF_VOLUME_OVERRIDES] = []
+        hass.states.async_set("media_player.step_only", "on", {"supported_features": 1024})
+        global_cfg[CONF_REMOTES_LIST] = ["media_player.step_only"]
+        await async_execute_remote_action(hass, coord, slot=1, action="volume_mute")
+        await async_execute_remote_action(hass, coord, slot=1, action="volume_down")
+        coord.invalidate_domains("remote_catalog", "remote_live")
+        assert build_remote_live_payload(coord)[1]["vol_caps"] == REM_VOL_STEP
+
+        hass.states.async_set(
+            "media_player.mute_only",
+            "on",
+            {"supported_features": 8, "is_volume_muted": True},
+        )
+        global_cfg[CONF_REMOTES_LIST] = ["media_player.mute_only"]
+        await async_execute_remote_action(hass, coord, slot=1, action="volume_mute")
+        await async_execute_remote_action(hass, coord, slot=1, action="volume_up")
+        coord.invalidate_domains("remote_catalog", "remote_live")
+        _, mute_attrs = build_remote_live_payload(coord)
+        assert mute_attrs["vol_caps"] == REM_VOL_MUTE
+        assert mute_attrs["vol_muted"] is True
+
+        for raw_sf in (None, True, "not_an_int"):
+            attrs: dict[str, Any] = {"is_volume_muted": False}
+            if raw_sf is not None:
+                attrs["supported_features"] = raw_sf
+            hass.states.async_set("media_player.no_sf", "on", attrs)
+            global_cfg[CONF_REMOTES_LIST] = ["media_player.no_sf"]
+            coord.invalidate_domains("remote_catalog", "remote_live")
+            assert build_remote_live_payload(coord)[1]["vol_caps"] == (
+                REM_VOL_SET | REM_VOL_STEP | REM_VOL_MUTE
+            )
+        await async_execute_remote_action(hass, coord, slot=1, action="volume_mute")
+
+        await hass.async_block_till_done()
+        assert calls_log == [
+            ("number", "set_value", {"entity_id": "number.avr_vol", "value": 45.0}),
+            ("input_number", "set_value", {"entity_id": "input_number.amp_vol", "value": 0.0}),
+            ("media_player", "volume_down", {"entity_id": "media_player.step_only"}),
+            (
+                "media_player",
+                "volume_mute",
+                {"entity_id": "media_player.mute_only", "is_volume_muted": False},
+            ),
+            (
+                "media_player",
+                "volume_mute",
+                {"entity_id": "media_player.no_sf", "is_volume_muted": True},
+            ),
+        ]
+    finally:
+        assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+async def test_remotes_dispatch_media_volume_denon_webos_and_guards(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Cover empty/select/blank-long-press guards, play_pause, volume overrides, Denon, webOS, and custom cmds."""
+    entry, _sys_obj, coord = await setup_latter_hub(
+        hass, extra_device_data={CONF_DEVICE_REMOTE_GROUP: "all"}
+    )
+    try:
+        calls_log: list[tuple[str, str, dict[str, Any]]] = []
+        for dom, svcs in (
+            ("media_player", ("media_play_pause", "volume_up", "volume_down", "volume_mute")),
+            ("number", ("set_value",)),
+            ("remote", ("send_command",)),
+            ("denonavr", ("get_command",)),
+            ("webostv", ("button",)),
+        ):
+            for svc in svcs:
+                mock_service(
+                    hass,
+                    dom,
+                    svc,
+                    lambda call, d=dom, s=svc: calls_log.append((d, s, dict(call.data))),
+                )
+
+        # 1) Empty slots returns cleanly
+        get_global_config(hass)[CONF_REMOTES_LIST] = []
+        await async_execute_remote_action(hass, coord, slot=1, action="up")
+        await hass.async_block_till_done()
+        assert calls_log == []
+
+        # 2) Seed 6 diverse remote slots
+        register_entity(hass, "media_player.denon_avr", platform="denonavr", area_id="living_room")
+        register_entity(hass, "media_player.lg_oled", platform="webostv", area_id="living_room")
+        register_entity(
+            hass, "remote.shield_only", platform="androidtv_remote", area_id="living_room"
+        )
+        register_entity(hass, "remote.atv_only", platform="apple_tv", area_id="living_room")
+        register_entity(hass, "media_player.fixed_amp", platform="generic", area_id="living_room")
+
+        hass.states.async_set(
+            "media_player.denon_avr",
+            "on",
+            {"friendly_name": "Denon AVR", "supported_features": 1 | 8 | 1024},
+        )
+        hass.states.async_set(
+            "media_player.lg_oled",
+            "on",
+            {"friendly_name": "LG OLED", "supported_features": 1},
+        )
+        hass.states.async_set("remote.shield_only", "on", {"friendly_name": "Shield"})
+        hass.states.async_set("remote.atv_only", "on", {"friendly_name": "Apple TV"})
+        hass.states.async_set(
+            "media_player.fixed_amp",
+            "on",
+            {"friendly_name": "Fixed Amp", "supported_features": 0},
+        )
+        hass.states.async_set("remote.state_only", "on", {"friendly_name": "State Only"})
+
+        get_global_config(hass)[CONF_REMOTES_LIST] = [
+            "media_player.denon_avr",
+            "media_player.lg_oled",
+            "remote.shield_only",
+            "remote.atv_only",
+            "media_player.fixed_amp",
+            "remote.state_only",
+        ]
+
+        # 3) `select_slot`, empty action, and `long_press` with blank command return early
+        await async_execute_remote_action(hass, coord, slot=2, action="select_slot")
+        assert coord.media.active_remote_slot == 2
+        await async_execute_remote_action(hass, coord, slot=1, action="")
+        assert coord.media.active_remote_slot == 1
+        await async_execute_remote_action(hass, coord, slot=1, action="long_press", command="")
+        await hass.async_block_till_done()
+        assert calls_log == []
+
+        # 4) Media play_pause & volume dispatch paths
+        await async_execute_remote_action(hass, coord, slot=1, action="media_play_pause")
+        await async_execute_remote_action(hass, coord, slot=1, action="volume_up")
+
+        hass.states.async_set("number.avr_master", "50", {"min": 0, "max": 100, "step": 2})
+        get_global_config(hass)[CONF_VOLUME_OVERRIDES] = [
+            {"speaker": "media_player.denon_avr", "target": "number.avr_master"}
+        ]
+        await async_execute_remote_action(hass, coord, slot=1, action="volume_down")
+
+        # Remote-only `media_play_pause` falls back to `remote.send_command` (Android TV vs standard)
+        await async_execute_remote_action(hass, coord, slot=3, action="media_play_pause")
+        await async_execute_remote_action(hass, coord, slot=4, action="media_play_pause")
+
+        # Fixed media_player with sf=0 and no sibling remote returns False without sending commands
+        await async_execute_remote_action(hass, coord, slot=5, action="volume_up")
+
+        # 5) Platform navigation commands: Denon AVR, webOS TV, Apple TV custom cmd, unregistered remote
+        await async_execute_remote_action(hass, coord, slot=1, action="command", command="up")
+        await async_execute_remote_action(
+            hass,
+            coord,
+            slot=1,
+            action="command",
+            command="/goform/formiPhoneAppDirect.xml?SIHDMI1",
+        )
+        await async_execute_remote_action(
+            hass, coord, slot=1, action="command", command="unmapped_noop"
+        )
+        await async_execute_remote_action(hass, coord, slot=2, action="command", command="select")
+        await async_execute_remote_action(hass, coord, slot=2, action="command", command="netflix")
+        await async_execute_remote_action(
+            hass, coord, slot=4, action="command", command="top_shelf"
+        )
+        await async_execute_remote_action(hass, coord, slot=6, action="command", command="up")
+
+        await hass.async_block_till_done()
+        assert calls_log == [
+            ("media_player", "media_play_pause", {"entity_id": "media_player.denon_avr"}),
+            ("media_player", "volume_up", {"entity_id": "media_player.denon_avr"}),
+            ("number", "set_value", {"entity_id": "number.avr_master", "value": 48.0}),
+            (
+                "remote",
+                "send_command",
+                {"entity_id": "remote.shield_only", "command": "MEDIA_PLAY_PAUSE"},
+            ),
+            (
+                "remote",
+                "send_command",
+                {"entity_id": "remote.atv_only", "command": "play_pause"},
+            ),
+            (
+                "denonavr",
+                "get_command",
+                {
+                    "entity_id": "media_player.denon_avr",
+                    "command": "/goform/formiPhoneAppDirect.xml?MNCUP",
+                },
+            ),
+            (
+                "denonavr",
+                "get_command",
+                {
+                    "entity_id": "media_player.denon_avr",
+                    "command": "/goform/formiPhoneAppDirect.xml?SIHDMI1",
+                },
+            ),
+            (
+                "webostv",
+                "button",
+                {"entity_id": "media_player.lg_oled", "button": "ENTER"},
+            ),
+            (
+                "webostv",
+                "button",
+                {"entity_id": "media_player.lg_oled", "button": "NETFLIX"},
+            ),
+            (
+                "remote",
+                "send_command",
+                {"entity_id": "remote.atv_only", "command": "top_shelf"},
+            ),
+            (
+                "remote",
+                "send_command",
+                {"entity_id": "remote.state_only", "command": "up"},
+            ),
+        ]
+    finally:
+        assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+async def test_active_remote_session_pins_area_across_screen_off_drift_and_wake(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Active `PageId::REMOTE` pins its Area's Remote Group across screen-off BLE drift & wake."""
+    area_reg = ar.async_get(hass)
+    living = area_reg.async_get_or_create("Living Room")
+    office = area_reg.async_get_or_create("Office")
+    garage = area_reg.async_get_or_create("Garage")
+    bedroom = area_reg.async_get_or_create("Bedroom")
+
+    entry, _sys_obj, coord = await setup_latter_hub(
+        hass, extra_device_data={CONF_DEVICE_REMOTE_GROUP: "auto"}
+    )
+    try:
+        calls_log: list[tuple[str, str, dict[str, Any]]] = []
+        for dom, svc in (("remote", "send_command"), ("webostv", "button")):
+            mock_service(
+                hass,
+                dom,
+                svc,
+                lambda call, d=dom, s=svc: calls_log.append((d, s, dict(call.data))),
+            )
+
+        register_entity(
+            hass, "remote.shield_tv", platform="androidtv_remote", area_id=living.id
+        )
+        register_entity(
+            hass, "media_player.lg_tv", platform="webostv", area_id=living.id
+        )
+        register_entity(
+            hass, "remote.bedroom_tv", platform="apple_tv", area_id=bedroom.id
+        )
+        hass.states.async_set("remote.shield_tv", "on", {"friendly_name": "Shield TV"})
+        hass.states.async_set("media_player.lg_tv", "on", {"friendly_name": "LG TV"})
+        hass.states.async_set("remote.bedroom_tv", "on", {"friendly_name": "Bedroom TV"})
+
+        global_cfg = get_global_config(hass)
+        global_cfg[CONF_REMOTES_LIST] = [
+            "remote.shield_tv",
+            "media_player.lg_tv",
+            "remote.bedroom_tv",
+        ]
+        global_cfg[CONF_REMOTE_GROUPS] = [
+            {
+                "id": "grp_living",
+                "name": "Living Room",
+                "area_id": living.id,
+                "remotes": ["remote.shield_tv", "media_player.lg_tv"],
+            },
+            {
+                "id": "grp_bed",
+                "name": "Bedroom",
+                "area_id": bedroom.id,
+                "remotes": ["remote.bedroom_tv"],
+            },
+        ]
+
+        # 1. User in Living Room selects slot 2 (LG TV) and opens PageId::REMOTE
+        coord.async_set_active_area(living.id, sync_device_registry=False)
+        coord.media.active_remote_slot = 2
+        coord.prefs.apply_display_state(0, 80, remote_active="1")
+        assert coord.media.remote_session_active is True
+        assert coord.media.remote_session_area_id == living.id
+
+        # 2. Screen turns off -> BLE standby burst drifts to Office (no Remote Group) -> tap to wake
+        coord.prefs.apply_display_state(2, 80, remote_active="1")
+        coord.async_set_active_area(office.id, sync_device_registry=False, ble_driven=True)
+        coord.prefs.apply_display_state(0, 80, remote_active="1")
+        await hass.async_block_till_done()
+
+        assert coord.presence.active_area_id == office.id
+        assert coord.media.get_effective_remote_entities() == [
+            "remote.shield_tv",
+            "media_player.lg_tv",
+        ]
+        assert coord.media.active_remote_slot == 2
+        coord.invalidate_domains("remote_catalog", "remote_live")
+        _, wake_attrs = build_remote_live_payload(coord)
+        assert wake_attrs["configured_count"] == 2
+        assert wake_attrs["session_active"] is True
+        assert json.loads(wake_attrs["payload"])["d"]["session_active"] is True
+
+        # Remote commands still execute against pinned slot 2 while BLE active Area is Office
+        await async_execute_remote_action(hass, coord, slot=2, action="command", command="select")
+        await hass.async_block_till_done()
+        assert calls_log == [
+            ("webostv", "button", {"entity_id": "media_player.lg_tv", "button": "ENTER"}),
+        ]
+
+        # 3. Manual Area switch from Garage -> Living Room -> Remote -> snapback to Garage stays pinned
+        coord.prefs.apply_display_state(0, 80, remote_active="0")
+        coord.async_set_active_area(garage.id, sync_device_registry=False)
+        assert coord.media.get_effective_remote_entities() == []
+        coord.async_set_active_area(living.id, sync_device_registry=False)
+        coord.prefs.apply_display_state(0, 80, remote_active="1")
+        coord.async_set_active_area(garage.id, sync_device_registry=False, ble_driven=True)
+        assert coord.media.get_effective_remote_entities() == [
+            "remote.shield_tv",
+            "media_player.lg_tv",
+        ]
+
+        # 4. Walking into Bedroom (which has its own Remote Group) switches live & advances pin
+        coord.async_set_active_area(bedroom.id, sync_device_registry=False, ble_driven=True)
+        assert coord.media.get_effective_remote_entities() == ["remote.bedroom_tv"]
+        assert coord.media.remote_session_area_id == bedroom.id
+        assert coord.media.active_remote_slot == 1
+
+        # 5. Runtime store persistence round-trip preserves active session across HA restart
+        snap = build_persisted_snapshot(coord)
+        assert snap["remote_session_active"] is True
+        assert snap["remote_session_area_id"] == bedroom.id
+        coord.media.restore_remote_session_state(False, "")
+        apply_stored_runtime(coord, snap)
+        assert coord.media.remote_session_active is True
+        assert coord.media.remote_session_area_id == bedroom.id
+
+        # 6. Studio deletes Bedroom group while on PageId::REMOTE -> empty payload + session_active=True
+        global_cfg[CONF_REMOTE_GROUPS] = [
+            {
+                "id": "grp_living",
+                "name": "Living Room",
+                "area_id": living.id,
+                "remotes": ["remote.shield_tv", "media_player.lg_tv"],
+            }
+        ]
+        coord.invalidate_domains("remote_catalog", "remote_live")
+        _, deleted_attrs = build_remote_live_payload(coord)
+        assert deleted_attrs["configured_count"] == 0
+        assert deleted_attrs["slot_states"] == ""
+        assert deleted_attrs["session_active"] is True
+        assert json.loads(deleted_attrs["payload"])["d"]["session_active"] is True
+
+        # 7. Leaving PageId::REMOTE in Office clears pin -> Home Dock hides Remote
+        coord.async_set_active_area(living.id, sync_device_registry=False)
+        coord.prefs.apply_display_state(0, 80, remote_active="1")
+        coord.async_set_active_area(office.id, sync_device_registry=False, ble_driven=True)
+        assert len(coord.media.get_effective_remote_entities()) == 2
+        coord.prefs.apply_display_state(0, 80, remote_active="0")
+        assert coord.media.remote_session_active is False
+        assert coord.media.remote_session_area_id == ""
+        assert coord.media.get_effective_remote_entities() == []
+        coord.invalidate_domains("remote_catalog", "remote_live")
+        _, exit_attrs = build_remote_live_payload(coord)
+        assert exit_attrs["configured_count"] == 0
+        assert exit_attrs["session_active"] is False
+
+        # 8. Device reboot (`device_hello` with new boot_id) clears active remote session
+        coord.async_set_active_area(living.id, sync_device_registry=False)
+        coord.prefs.apply_display_state(0, 80, remote_active="1")
+        assert coord.media.remote_session_active is True
+        await coord.async_handle_device_hello(boot_id="999888777", manifest_raw=None)
+        assert coord.media.remote_session_active is False
+        assert coord.media.remote_session_area_id == ""
+    finally:
+        assert await hass.config_entries.async_unload(entry.entry_id) is True

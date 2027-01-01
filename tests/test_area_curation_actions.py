@@ -2,13 +2,23 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import time
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
 
+from homeassistant.components.calendar import CalendarEntityFeature
+from homeassistant.components.climate import ClimateEntityFeature
 from homeassistant.components.lock.const import LockEntityFeature
+from homeassistant.components.media_player import MediaPlayerEntityFeature
+from homeassistant.components.weather import WeatherEntityFeature
 from homeassistant.exceptions import ServiceValidationError
 import pytest
 
+from custom_components.latter import feeds as feeds_mod, remotes as remotes_mod
+from custom_components.latter.areas import actions as actions_mod
 from custom_components.latter.areas.actions import async_execute_area_action
 from custom_components.latter.areas.catalogs import (
     get_area_available_domains,
@@ -54,13 +64,18 @@ from custom_components.latter.groups.esphome_inspector import (
     get_esphome_device_entities,
 )
 from custom_components.latter.hub_registry import get_global_config
+from custom_components.latter.intercom import get_call_hub
+from custom_components.latter.media import state_payload as state_payload_mod
 from custom_components.latter.protocol_policy import hash_security_pin, wrap_pin_code
 from custom_components.latter.remotes import build_remote_live_payload
+from custom_components.latter.services.rpc_dispatcher import LatterRpcDispatcher
+from custom_components.latter.studio.domains.devices import _cmd_esphome_entity_action
 from tests.helpers import (
     ensure_area,
     get_service_calls,
     make_subentry,
     mock_service,
+    register_device,
     register_entity,
 )
 
@@ -837,3 +852,476 @@ async def test_light_color_kelvin_export_and_kelvin_bounds_clamping(
     ] == ["switch.den_a", "switch.den_b"]
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+async def test_action_dispatch_water_heater_humidifier_number(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify water_heater toggle/level/step, humidifier level/step, and number fractional step."""
+    entry, _sys_obj, _coord = await setup_latter_hub(hass)
+    try:
+        calls: list[tuple[str, str, dict[str, Any]]] = []
+        for dom, svcs in (
+            ("water_heater", ("turn_on", "turn_off", "set_temperature")),
+            ("humidifier", ("set_humidity",)),
+            ("number", ("set_value",)),
+            ("input_number", ("set_value",)),
+        ):
+            for svc in svcs:
+                mock_service(
+                    hass,
+                    dom,
+                    svc,
+                    lambda call, d=dom, s=svc: calls.append((d, s, dict(call.data))),
+                )
+
+        # water_heater toggle without water_heater.toggle falls back to state-aware turn_off/turn_on
+        hass.states.async_set(
+            "water_heater.main",
+            "electric",
+            {"temperature": 50.0, "min_temp": 40.0, "max_temp": 60.0},
+        )
+        await async_execute_area_action(hass, "water_heater.main", "toggle", blocking=True)
+        assert calls[-1] == ("water_heater", "turn_off", {"entity_id": "water_heater.main"})
+
+        hass.states.async_set(
+            "water_heater.main",
+            "off",
+            {"temperature": 50.0, "min_temp": 40.0, "max_temp": 60.0},
+        )
+        await async_execute_area_action(hass, "water_heater.main", "toggle", blocking=True)
+        assert calls[-1] == ("water_heater", "turn_on", {"entity_id": "water_heater.main"})
+
+        # When water_heater.toggle IS registered, prefer it
+        mock_service(
+            hass,
+            "water_heater",
+            "toggle",
+            lambda call: calls.append(("water_heater", "toggle", dict(call.data))),
+        )
+        await async_execute_area_action(hass, "water_heater.main", "toggle", blocking=True)
+        assert calls[-1] == ("water_heater", "toggle", {"entity_id": "water_heater.main"})
+
+        # water_heater set_level / set_temperature / step_up / step_down
+        await async_execute_area_action(
+            hass, "water_heater.main", "set_level", level=52.5, blocking=True
+        )
+        assert calls[-1] == (
+            "water_heater",
+            "set_temperature",
+            {"entity_id": "water_heater.main", "temperature": 52.5},
+        )
+        await async_execute_area_action(hass, "water_heater.main", "step_up", blocking=True)
+        assert calls[-1] == (
+            "water_heater",
+            "set_temperature",
+            {"entity_id": "water_heater.main", "temperature": 51.0},
+        )
+        await async_execute_area_action(hass, "water_heater.main", "step_down", blocking=True)
+        assert calls[-1] == (
+            "water_heater",
+            "set_temperature",
+            {"entity_id": "water_heater.main", "temperature": 49.0},
+        )
+
+        # humidifier set_level / step_up / step_down clamped to min/max
+        hass.states.async_set(
+            "humidifier.bedroom",
+            "on",
+            {"humidity": 50, "min_humidity": 30, "max_humidity": 60},
+        )
+        await async_execute_area_action(
+            hass, "humidifier.bedroom", "set_level", level=75.0, blocking=True
+        )
+        assert calls[-1] == (
+            "humidifier",
+            "set_humidity",
+            {"entity_id": "humidifier.bedroom", "humidity": 60},
+        )
+        await async_execute_area_action(hass, "humidifier.bedroom", "step_up", blocking=True)
+        assert calls[-1] == (
+            "humidifier",
+            "set_humidity",
+            {"entity_id": "humidifier.bedroom", "humidity": 55},
+        )
+        await async_execute_area_action(hass, "humidifier.bedroom", "step_down", blocking=True)
+        assert calls[-1] == (
+            "humidifier",
+            "set_humidity",
+            {"entity_id": "humidifier.bedroom", "humidity": 45},
+        )
+
+        # number & input_number fractional step_up / step_down + clamping
+        hass.states.async_set(
+            "number.mic_gain",
+            "1.5",
+            {"min": 0.0, "max": 2.0, "step": 0.5},
+        )
+        await async_execute_area_action(hass, "number.mic_gain", "step_up", blocking=True)
+        assert calls[-1] == ("number", "set_value", {"entity_id": "number.mic_gain", "value": 2.0})
+        await async_execute_area_action(hass, "number.mic_gain", "step_down", blocking=True)
+        assert calls[-1] == ("number", "set_value", {"entity_id": "number.mic_gain", "value": 1.0})
+
+        hass.states.async_set(
+            "input_number.offset",
+            "0.2",
+            {"min": 0.0, "max": 1.0, "step": 0.5},
+        )
+        await async_execute_area_action(hass, "input_number.offset", "step_down", blocking=True)
+        assert calls[-1] == (
+            "input_number",
+            "set_value",
+            {"entity_id": "input_number.offset", "value": 0.0},
+        )
+    finally:
+        await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_studio_verbs_select_option_media_step_and_security(
+    hass: Any, setup_latter_hub: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify Studio float level, set_value, turn_on+level, empty option guard, blocking step, and security."""
+    entry, _sys_obj, coord = await setup_latter_hub(hass)
+    try:
+        calls: list[tuple[str, str, dict[str, Any]]] = []
+        for dom, svcs in (
+            ("number", ("set_value",)),
+            ("light", ("turn_on", "turn_off")),
+            ("fan", ("set_percentage", "turn_off")),
+            ("cover", ("set_cover_position",)),
+            ("select", ("select_option",)),
+            ("media_player", ("volume_set",)),
+        ):
+            for svc in svcs:
+                mock_service(
+                    hass,
+                    dom,
+                    svc,
+                    lambda call, d=dom, s=svc: calls.append((d, s, dict(call.data))),
+                )
+
+        # Register entities bound to the coordinator's ESPHome device so Studio gate accepts them
+        for eid, st, attrs in (
+            ("number.pocket_gain", "1.0", {"min": 0.0, "max": 5.0, "step": 0.5}),
+            ("light.pocket_screen", "on", {"brightness": 128}),
+            ("fan.pocket_fan", "on", {"percentage": 40}),
+            ("cover.pocket_shade", "open", {"current_position": 60}),
+            ("media_player.pocket_spk", "idle", {"volume_level": 0.4}),
+            ("select.pocket_mode", "Auto", {"options": ["Auto", "Manual"]}),
+        ):
+            register_entity(hass, eid, platform="esphome", device_id=coord.esphome_device_id)
+            hass.states.async_set(eid, st, attrs)
+
+        # Studio fractional float level on number.* preserved (not rounded to int!)
+        await _cmd_esphome_entity_action(
+            hass, coord, {"entity_id": "number.pocket_gain", "level": 0.5}, {}, {}
+        )
+        assert calls[-1] == ("number", "set_value", {"entity_id": "number.pocket_gain", "value": 0.5})
+
+        # set_value + level accepted across light/fan/cover/media_player (rounds integer domains)
+        await _cmd_esphome_entity_action(
+            hass,
+            coord,
+            {"entity_id": "light.pocket_screen", "action": "set_value", "level": 42.6},
+            {},
+            {},
+        )
+        assert calls[-1] == (
+            "light",
+            "turn_on",
+            {"entity_id": "light.pocket_screen", "brightness_pct": 43},
+        )
+        await _cmd_esphome_entity_action(
+            hass,
+            coord,
+            {"entity_id": "fan.pocket_fan", "action": "set_value", "level": 55},
+            {},
+            {},
+        )
+        assert calls[-1] == ("fan", "set_percentage", {"entity_id": "fan.pocket_fan", "percentage": 55})
+        await _cmd_esphome_entity_action(
+            hass,
+            coord,
+            {"entity_id": "cover.pocket_shade", "action": "set_value", "level": 35},
+            {},
+            {},
+        )
+        assert calls[-1] == (
+            "cover",
+            "set_cover_position",
+            {"entity_id": "cover.pocket_shade", "position": 35},
+        )
+        await _cmd_esphome_entity_action(
+            hass,
+            coord,
+            {"entity_id": "media_player.pocket_spk", "action": "set_value", "level": 65},
+            {},
+            {},
+        )
+        assert calls[-1][0] == "media_player"
+        assert calls[-1][1] == "volume_set"
+        assert calls[-1][2]["volume_level"] == pytest.approx(0.65)
+
+        # turn_on + level on light/fan and open + level on cover do NOT drop level
+        await async_execute_area_action(
+            hass, "light.pocket_screen", "turn_on", level=50, blocking=True
+        )
+        assert calls[-1] == (
+            "light",
+            "turn_on",
+            {"entity_id": "light.pocket_screen", "brightness_pct": 50},
+        )
+        await async_execute_area_action(
+            hass, "fan.pocket_fan", "turn_on", level=70, blocking=True
+        )
+        assert calls[-1] == ("fan", "set_percentage", {"entity_id": "fan.pocket_fan", "percentage": 70})
+        await async_execute_area_action(
+            hass, "cover.pocket_shade", "open", level=80, blocking=True
+        )
+        assert calls[-1] == (
+            "cover",
+            "set_cover_position",
+            {"entity_id": "cover.pocket_shade", "position": 80},
+        )
+
+        # Empty option="" on select never calls select_option
+        calls.clear()
+        await async_execute_area_action(
+            hass, "select.pocket_mode", "", option="", blocking=True, raise_on_missing=False
+        )
+        assert calls == []
+        with pytest.raises(ServiceValidationError) as exc_opt:
+            await async_execute_area_action(
+                hass, "select.pocket_mode", "", option="   ", blocking=True, raise_on_missing=True
+            )
+        assert exc_opt.value.translation_key == "explicit_action_required"
+
+        # _execute_media_step forwards blocking=True
+        vol_kwargs: list[dict[str, Any]] = []
+
+        async def _fake_vol(*_args: Any, **kwargs: Any) -> None:
+            vol_kwargs.append(kwargs)
+
+        monkeypatch.setattr(actions_mod, "async_execute_volume_action", _fake_vol)
+        await async_execute_area_action(
+            hass, "media_player.pocket_spk", "step_up", blocking=True
+        )
+        assert vol_kwargs == [{"blocking": True}]
+
+        # Explicit-only security domains still reject toggle, step_up, step_down, and blank action
+        hass.states.async_set("lock.front_door", "locked", {})
+        hass.states.async_set("alarm_control_panel.home", "armed_away", {})
+        for sec_eid in ("lock.front_door", "alarm_control_panel.home"):
+            for bad_verb in ("", "toggle", "step_up", "step_down"):
+                with pytest.raises(ServiceValidationError) as exc_sec:
+                    await async_execute_area_action(hass, sec_eid, bad_verb, blocking=True)
+                assert exc_sec.value.translation_key == "explicit_action_required"
+    finally:
+        await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_rpc_area_action_reactive_and_doorbell_lock(
+    hass: Any, setup_latter_hub: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify _rpc_area_action wakes immediately on state_changed and doorbell restore honors lock."""
+    entry, _sys_obj, coord = await setup_latter_hub(hass)
+    try:
+        # 1) Fast entity state update wakes _rpc_area_action without sleeping 150ms
+        register_entity(hass, "light.fast_lamp", platform="hue", area_id="living_room")
+        hass.states.async_set("light.fast_lamp", "off", {"friendly_name": "Fast Lamp"})
+        mock_service(
+            hass,
+            "light",
+            "turn_on",
+            lambda _call: hass.states.async_set("light.fast_lamp", "on"),
+        )
+        dispatcher = LatterRpcDispatcher(hass)
+        t0 = time.monotonic()
+        await dispatcher._rpc_area_action(
+            coord, {"entity_id": "light.fast_lamp", "action": "turn_on"}
+        )
+        elapsed_fast = time.monotonic() - t0
+        assert elapsed_fast < 0.12
+        assert hass.states.get("light.fast_lamp").state == "on"
+
+        # No-op entity completes cleanly within timeout cap
+        register_entity(hass, "switch.noop_plug", platform="matter", area_id="living_room")
+        hass.states.async_set("switch.noop_plug", "off", {"friendly_name": "No-op Plug"})
+        mock_service(hass, "switch", "turn_on", lambda _call: None)
+        await dispatcher._rpc_area_action(
+            coord, {"entity_id": "switch.noop_plug", "action": "turn_on"}
+        )
+        assert any(
+            c.domain == "switch" and c.service == "turn_on"
+            for c in get_service_calls(hass)
+        )
+
+        # 2) Doorbell _post_reply_restore acquires doorbell_talk_lock and never overwrites idle
+        db_dev = register_device(
+            hass,
+            config_entry_id="entry_db_w3",
+            entry_domain="unifiprotect",
+            identifiers={("unifiprotect", "db_w3")},
+            name="Front Door",
+            area_id="entryway",
+        )
+        register_entity(
+            hass,
+            "camera.front_w3",
+            platform="unifiprotect",
+            device_id=db_dev.id,
+            config_entry_id="entry_db_w3",
+        )
+        register_entity(
+            hass,
+            "media_player.front_w3_spk",
+            platform="unifiprotect",
+            device_id=db_dev.id,
+            config_entry_id="entry_db_w3",
+        )
+        hass.states.async_set("camera.front_w3", "streaming", {})
+        hass.states.async_set("media_player.front_w3_spk", "idle", {"volume_level": 0.9})
+        hass.states.async_set("tts.piper", "unknown", {})
+        mock_service(hass, "tts", "speak", lambda _call: None)
+        mock_service(hass, "media_player", "play_media", lambda _call: None)
+        mock_service(hass, "media_player", "media_stop", lambda _call: None)
+        get_global_config(hass)[CONF_CAMERA_ENTITIES] = ["camera.front_w3"]
+
+        call_hub = get_call_hub(hass)
+
+        async def _idle_rx(self_b: Any, _cmd: Any) -> None:
+            await self_b._stop_event.wait()
+
+        with (
+            patch(
+                "custom_components.latter.intercom.doorbell_bridge.DoorbellBridge._async_get_camera_stream_url",
+                return_value="rtsp://10.0.0.10/front_w3",
+            ),
+            patch(
+                "custom_components.latter.intercom.doorbell_bridge.async_resolve_ffmpeg_binary",
+                return_value="/usr/bin/ffmpeg",
+            ),
+            patch(
+                "custom_components.latter.intercom.doorbell_bridge.DoorbellBridge._async_rx_loop",
+                new=_idle_rx,
+            ),
+        ):
+            info = await call_hub.async_start_doorbell_call(
+                coord,
+                camera_entity="camera.front_w3",
+                listen_only=True,
+                aec_available=True,
+            )
+            assert info["status"] == "active"
+            view = call_hub.build_device_call_view(coord)
+            assert view.state == "active" and view.duplex == "listen"
+
+            res_reply = await call_hub.async_quick_reply(
+                coord,
+                camera_entity="camera.front_w3",
+                message="Hello",
+            )
+            assert res_reply["status"] == "ok"
+            await call_hub.async_hangup_call(coord)
+            assert call_hub.build_device_call_view(coord).state == "idle"
+    finally:
+        await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.asyncio
+async def test_pinned_slots_task_uses_tracked_background_task() -> None:
+    """`CONF_AREA_PINNED_ENTITIES` slot pushes use `create_background_task`, never untracked `hass.async_create_task`."""
+    from custom_components.latter.const import CONF_AREA_PINNED_ENTITIES
+    from custom_components.latter.coordinator.hello_prefs import CoordinatorPrefs
+
+    created_tasks: list[str] = []
+    push_calls: list[Any] = []
+
+    async def _on_push(coord_arg: Any) -> None:
+        push_calls.append(coord_arg)
+
+    def _create_bg(coro: Any, name: str) -> asyncio.Task[Any]:
+        created_tasks.append(name)
+        return asyncio.create_task(coro)
+
+    fake_coord = SimpleNamespace(
+        is_cleaned_up=False,
+        is_ble_tag=False,
+        device_slug="desk_panel",
+        hass=SimpleNamespace(
+            async_create_task=MagicMock(
+                side_effect=AssertionError("Must not call untracked hass.async_create_task")
+            )
+        ),
+        presence=SimpleNamespace(
+            ble_tracker=None,
+            on_area_changed_push_slots=_on_push,
+            sync_ble_tracker=MagicMock(),
+        ),
+        media=SimpleNamespace(refresh_remote_session_pinning=MagicMock()),
+        transport=SimpleNamespace(async_push_beacon_uuid=AsyncMock()),
+        bind_all_listeners=MagicMock(),
+        async_notify_listeners=MagicMock(),
+        invalidate_domains=MagicMock(),
+        create_background_task=_create_bg,
+    )
+    fake_prefs = SimpleNamespace(
+        _coord=fake_coord,
+        rebuild_config_snapshot=lambda: None,
+    )
+
+    await CoordinatorPrefs.async_on_global_config_updated(
+        fake_prefs,  # type: ignore[arg-type]
+        {CONF_AREA_PINNED_ENTITIES},
+        skip_shared_feed_refresh=True,
+    )
+    await asyncio.sleep(0)
+    assert created_tasks == ["latter_area_pinned_slots_desk_panel"]
+    assert push_calls == [fake_coord]
+    fake_coord.hass.async_create_task.assert_not_called()
+
+
+def test_entity_feature_bitmask_parity_with_ha_core() -> None:
+    """Verify every hardcoded *EntityFeature bitmask matches Home Assistant Core enums."""
+    assert int(MediaPlayerEntityFeature.PAUSE) == state_payload_mod._HA_FEATURE_PAUSE
+    assert int(MediaPlayerEntityFeature.SEEK) == state_payload_mod._HA_FEATURE_SEEK
+    assert (
+        int(MediaPlayerEntityFeature.PREVIOUS_TRACK)
+        == state_payload_mod._HA_FEATURE_PREVIOUS_TRACK
+    )
+    assert (
+        int(MediaPlayerEntityFeature.NEXT_TRACK)
+        == state_payload_mod._HA_FEATURE_NEXT_TRACK
+    )
+    assert (
+        int(MediaPlayerEntityFeature.SHUFFLE_SET)
+        == state_payload_mod._HA_FEATURE_SHUFFLE_SET
+    )
+    assert (
+        int(MediaPlayerEntityFeature.REPEAT_SET)
+        == state_payload_mod._HA_FEATURE_REPEAT_SET
+    )
+    assert (
+        int(MediaPlayerEntityFeature.GROUPING)
+        == state_payload_mod._HA_FEATURE_GROUPING
+    )
+    assert (
+        int(MediaPlayerEntityFeature.PAUSE | MediaPlayerEntityFeature.PLAY)
+        == remotes_mod._MP_PLAY_PAUSE_MASK
+    )
+    assert (
+        int(MediaPlayerEntityFeature.TURN_ON | MediaPlayerEntityFeature.TURN_OFF)
+        == remotes_mod._MP_POWER_MASK
+    )
+    assert (
+        int(WeatherEntityFeature.FORECAST_DAILY)
+        == feeds_mod._WEATHER_FORECAST_DAILY_BIT
+    )
+    assert (
+        int(WeatherEntityFeature.FORECAST_TWICE_DAILY)
+        == feeds_mod._WEATHER_FORECAST_TWICE_DAILY_BIT
+    )
+    assert int(ClimateEntityFeature.TURN_OFF) == 128
+    assert int(ClimateEntityFeature.TURN_ON) == 256
+    assert int(CalendarEntityFeature.CREATE_EVENT) == 1
+    assert int(CalendarEntityFeature.DELETE_EVENT) == 2

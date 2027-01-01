@@ -11,6 +11,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { renderAppConfigModalBody } from "../../src/components/dialogs/app-config.js";
 import { LatterDialog, renderLatterDialog } from "../../src/components/dialogs/latter-dialog.js";
 import { LatterEntityCombobox } from "../../src/components/islands/latter-entity-combobox.js";
 import { LatterSortableList } from "../../src/components/islands/latter-sortable-list.js";
@@ -20,8 +21,21 @@ import {
   renderBoundSettingRow,
   renderUnifiedDevicePrefRow,
 } from "../../src/components/settings-renderer.js";
-import { GROUP_ARCHETYPE_CAPABILITIES, PROTOCOL_CAP_BITS } from "../../src/constants.js";
-import { html, type TemplateResult } from "../../src/lib/lit.js";
+import {
+  DEVICE_PREF_SPECS_MAP,
+  GROUP_ARCHETYPE_CAPABILITIES,
+  PROTOCOL_CAP_BITS,
+} from "../../src/constants.js";
+import {
+  FocusSafeDirective,
+  html,
+  noChange,
+  PartType,
+  repeat,
+  type Part,
+  type PartInfo,
+  type TemplateResult,
+} from "../../src/lib/lit.js";
 import { buildSiteScopedPath } from "../../src/state/routing.js";
 import { checkPrefProtocolSupport } from "../../src/state/store-types.js";
 import type { DeviceGroup, DevicePrefItem, HomeAssistant } from "../../src/types.js";
@@ -92,8 +106,8 @@ describe("D-111 StudioIslandElement, <latter-dialog>, Multi-Site Routing, RBAC &
         role: "msp_admin",
         permissions: ["system.read", "devices.write", "system.write"],
         sites: [
-          { id: "primary", name: "North Campus", is_default: true, device_count: 2 },
-          { id: "annex", name: "South Annex", is_default: false, device_count: 1 },
+          { id: "primary", name: "Main Site", is_default: true, device_count: 2 },
+          { id: "annex", name: "West Annex", is_default: false, device_count: 1 },
         ],
         active_site_id: "primary",
       },
@@ -112,8 +126,8 @@ describe("D-111 StudioIslandElement, <latter-dialog>, Multi-Site Routing, RBAC &
     assert.equal(store.currentScope, "sites");
     assert.equal(store.currentViewId, "sites_overview");
     const sitesHtml = flattenWithDirectives(renderSitesListView(store));
-    assert.match(sitesHtml, /North Campus/);
-    assert.match(sitesHtml, /South Annex/);
+    assert.match(sitesHtml, /Main Site/);
+    assert.match(sitesHtml, /West Annex/);
 
     store.applyRoute({ prefix: "/latter", path: "/sites/annex/system/presence" }, { subscribe: false });
     assert.equal(store.activeSiteId, "annex");
@@ -329,5 +343,133 @@ describe("D-111 StudioIslandElement, <latter-dialog>, Multi-Site Routing, RBAC &
     );
     assert.match(sortHtml, /Body a/);
     assert.match(sortHtml, /Body b/);
+  });
+
+  it("setSiteScope resets active Device, search/category filters, and threads non-primary site_id on WS", async () => {
+    const { store, wsLog } = createHeadlessStore();
+    store.currentScope = "device";
+    store.deviceSelected = true;
+    store.activeSubentryId = "sub_desk";
+    store.currentViewId = "display";
+    store.deviceSearchQuery = "desk";
+    store.deviceCategoryFilter = "online";
+
+    store.setSiteScope("branch_west");
+    assert.equal(store.activeSiteId, "branch_west");
+    assert.equal(store.deviceSelected, false);
+    assert.equal(store.activeSubentryId, "");
+    assert.equal(store.currentViewId, "select_device_prompt");
+    assert.equal(store.deviceSearchQuery, "");
+    assert.equal(store.deviceCategoryFilter, "all");
+
+    await store.ws.runSystemCommand("rotate_signing_key", { expected_config_rev: 3 }, null);
+    assert.equal(wsLog[0]?.site_id, "branch_west");
+
+    wsLog.length = 0;
+    store.setSiteScope("primary");
+    await store.ws.runSystemCommand("rotate_signing_key", { expected_config_rev: 3 }, null);
+    assert.equal("site_id" in (wsLog[0] || {}), false);
+  });
+
+  it("enforces required_cap='games' on game_sound_effects and Configure Games pills", () => {
+    assert.equal(DEVICE_PREF_SPECS_MAP.game_sound_effects?.required_cap, "games");
+    const noGamesMask =
+      (1 << PROTOCOL_CAP_BITS.icon_cache) | (1 << PROTOCOL_CAP_BITS.two_way_audio);
+    const withGamesMask = noGamesMask | (1 << PROTOCOL_CAP_BITS.games);
+
+    const unsupported = checkPrefProtocolSupport(DEVICE_PREF_SPECS_MAP.game_sound_effects, {
+      proto_rev: 3,
+      proto_caps: noGamesMask,
+    });
+    assert.equal(unsupported.supported, false);
+    assert.ok(unsupported.hint);
+
+    const supported = checkPrefProtocolSupport(DEVICE_PREF_SPECS_MAP.game_sound_effects, {
+      proto_rev: 3,
+      proto_caps: withGamesMask,
+    });
+    assert.equal(supported.supported, true);
+
+    const { store } = createHeadlessStore({
+      live: { proto_rev: 3, proto_caps: noGamesMask },
+    });
+    const prefHtml = flattenWithDirectives(
+      renderUnifiedDevicePrefRow(store, {
+        key: "game_sound_effects",
+        label: "Game sound effects",
+        domain: "switch",
+        value: true,
+        section: "audio",
+      }),
+    );
+    assert.match(prefHtml, /\?disabled=|disabled/);
+
+    store.appConfigModal = { open: true, app: "games" };
+    const gamesBody = flattenWithDirectives(renderAppConfigModalBody(store));
+    assert.ok(gamesBody.includes("games-items-pills"));
+  });
+
+  it("FocusSafeDirective syncs via host.requestUpdate() once on blur and repeat() avoids __dup_ collisions", () => {
+    const inst = new FocusSafeDirective({ type: PartType.PROPERTY, name: "value" } as PartInfo);
+
+    let blurHandler: (() => void) | null = null;
+    let listenerOpts: AddEventListenerOptions | undefined;
+    let requestUpdates = 0;
+
+    const fakeRoot = {
+      activeElement: null as unknown,
+      host: {
+        requestUpdate() {
+          requestUpdates += 1;
+        },
+      },
+    };
+    const fakeInput = {
+      tagName: "INPUT",
+      type: "text",
+      value: "",
+      isConnected: true,
+      getRootNode: () => fakeRoot,
+      addEventListener(evt: string, fn: () => void, opts?: AddEventListenerOptions) {
+        if (evt === "blur") {
+          blurHandler = fn;
+          listenerOpts = opts;
+        }
+      },
+    };
+    const part = {
+      type: PartType.PROPERTY,
+      name: "value",
+      element: fakeInput,
+    } as unknown as Part;
+
+    assert.equal(inst.update(part, ["hello"]), noChange);
+    assert.equal(fakeInput.value, "hello");
+
+    fakeRoot.activeElement = fakeInput;
+    fakeInput.value = "user typing";
+    assert.equal(inst.update(part, ["server update"]), noChange);
+    assert.equal(fakeInput.value, "user typing");
+    assert.ok(blurHandler !== null);
+    assert.equal(listenerOpts?.once, true);
+
+    (blurHandler as () => void)();
+    assert.equal(requestUpdates, 1);
+
+    fakeRoot.activeElement = null;
+    assert.equal(inst.update(part, ["server update"]), noChange);
+    assert.equal(fakeInput.value, "server update");
+
+    const items = ["a", "a__dup_1", "a", "a"];
+    const repeatRes = repeat(
+      items,
+      (x) => x,
+      (x) => x,
+    ) as { values?: [unknown, (item: string, idx: number) => unknown, unknown] };
+    const safeKeyFn = repeatRes.values?.[1];
+    assert.equal(typeof safeKeyFn, "function");
+    const keys = items.map((item, idx) => safeKeyFn!(item, idx));
+    assert.equal(new Set(keys).size, items.length);
+    assert.deepEqual(keys, ["a", "a__dup_1", "a__dup_2", "a__dup_3"]);
   });
 });

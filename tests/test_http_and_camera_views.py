@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from aiohttp import MultipartReader, web
+from aiohttp import web
 from homeassistant.components import camera as ha_camera, ffmpeg as ha_ffmpeg
 from homeassistant.helpers import aiohttp_client as ha_aiohttp_client
 from homeassistant.setup import async_setup_component
@@ -109,22 +109,17 @@ from custom_components.latter.wallpapers.store import (
     delete_photo,
 )
 from tests.helpers import (
+    FakeFfmpegStdout,
+    FakeFfmpegSubproc,
+    MultipartPartMock,
+    MultipartRequestMock,
+    NestedMultipartMock,
     install_camera_mocks,
     make_jpeg_bytes,
+    make_mock_request,
     mock_clientsession_get,
     register_entity,
 )
-
-
-def _make_get_request(
-    url: str,
-    *,
-    remote: str | None = "127.0.0.1",
-    headers: dict[str, str] | None = None,
-) -> Any:
-    parsed = urlsplit(url)
-    query = {k: v[0] for k, v in parse_qs(parsed.query, keep_blank_values=True).items()}
-    return SimpleNamespace(query=query, headers=dict(headers or {}), remote=remote)
 
 
 def _make_sof0_stub(width: int = 320, height: int = 192) -> bytes:
@@ -169,145 +164,6 @@ class _MockHttpResp:
 
     async def __aexit__(self, *_exc: Any) -> None:
         return None
-
-
-class _MultipartPart:
-    def __init__(
-        self,
-        name: str,
-        *,
-        text_val: str = "",
-        file_bytes: bytes | None = None,
-        filename: str = "photo.jpg",
-    ) -> None:
-        self.name = name
-        self._text_val = text_val
-        self._file_bytes = file_bytes
-        self.filename = filename
-        self._offset = 0
-        self.released = False
-
-    async def read_chunk(self, size: int = 65536) -> bytes:
-        buf = (
-            self._file_bytes
-            if self._file_bytes is not None
-            else self._text_val.encode("utf-8")
-        )
-        if self._offset >= len(buf):
-            return b""
-        chunk = buf[self._offset : self._offset + size]
-        self._offset += size
-        return chunk
-
-    async def release(self) -> None:
-        self.released = True
-
-
-class _NestedMultipartStub(MultipartReader):
-    """Lightweight `MultipartReader` subclass for exercising nested-part skip branches."""
-
-    def __init__(self) -> None:
-        self.released = False
-
-    async def release(self) -> None:
-        self.released = True
-
-
-class _MultipartReaderStub:
-    def __init__(self, parts: list[Any]) -> None:
-        self._parts = list(parts)
-
-    async def next(self) -> Any:
-        return self._parts.pop(0) if self._parts else None
-
-
-class _MultipartRequestStub:
-    def __init__(
-        self,
-        *,
-        parts: list[Any],
-        query: dict[str, str] | None = None,
-        is_admin: bool = True,
-        content_length: int | None = None,
-    ) -> None:
-        self._user = SimpleNamespace(is_admin=is_admin)
-        self._parts = parts
-        self.query = query or {}
-        self.content_length = content_length
-
-    def get(self, key: str, default: Any = None) -> Any:
-        if key == "hass_user":
-            return self._user
-        return default
-
-    async def multipart(self) -> _MultipartReaderStub:
-        return _MultipartReaderStub(self._parts)
-
-
-class _FakeStdoutPipe:
-    def __init__(
-        self,
-        chunks: list[bytes],
-        *,
-        stall_event: asyncio.Event | None = None,
-        on_read: Any = None,
-    ) -> None:
-        self._chunks = list(chunks)
-        self._stall_event = stall_event
-        self._on_read = on_read
-
-    async def read(self, _n: int = 4096) -> bytes:
-        if self._on_read is not None:
-            self._on_read()
-        if self._chunks:
-            return self._chunks.pop(0)
-        if self._stall_event is not None:
-            await self._stall_event.wait()
-        return b""
-
-
-class _FakeSubproc:
-    def __init__(
-        self,
-        chunks: list[bytes] | None = None,
-        *,
-        has_stdout: bool = True,
-        returncode: int | None = None,
-        hang_terminate: bool = False,
-        raise_lookup: bool = False,
-        stall_event: asyncio.Event | None = None,
-        on_read: Any = None,
-    ) -> None:
-        self.stdout = (
-            _FakeStdoutPipe(chunks or [], stall_event=stall_event, on_read=on_read)
-            if has_stdout
-            else None
-        )
-        self.returncode = returncode
-        self.terminated = False
-        self.killed = False
-        self._hang_terminate = hang_terminate
-        self._raise_lookup = raise_lookup
-        self._wait_gate = asyncio.Event()
-
-    def terminate(self) -> None:
-        if self._raise_lookup:
-            raise ProcessLookupError("process already exited")
-        self.terminated = True
-        if not self._hang_terminate:
-            self.returncode = 0
-            self._wait_gate.set()
-
-    def kill(self) -> None:
-        self.killed = True
-        self.returncode = -9
-        self._wait_gate.set()
-
-    async def wait(self) -> int:
-        if self.returncode is not None:
-            return self.returncode
-        await self._wait_gate.wait()
-        return self.returncode if self.returncode is not None else 0
 
 
 @pytest.mark.asyncio
@@ -539,17 +395,17 @@ async def test_proxy_views_artwork_and_client_ip_branches(
     clear_site_http_caches(hass)
     # 1) Pure helpers (fail-closed on missing remote or public X-Forwarded-For)
     assert parse_dimensions_and_shape(
-        _make_get_request("/x?w=not_int&h=bad"), 466, 466
+        make_mock_request("/x?w=not_int&h=bad"), 466, 466
     ) == (466, 466, False, "square")
-    assert is_private_or_loopback_client(_make_get_request("/x", remote=None)) is False
-    assert is_private_or_loopback_client(_make_get_request("/x", remote="")) is False
+    assert is_private_or_loopback_client(make_mock_request("/x", remote=None)) is False
+    assert is_private_or_loopback_client(make_mock_request("/x", remote="")) is False
     assert (
-        is_private_or_loopback_client(_make_get_request("/x", remote="127.0.0.1"))
+        is_private_or_loopback_client(make_mock_request("/x", remote="127.0.0.1"))
         is True
     )
     assert (
         is_private_or_loopback_client(
-            _make_get_request(
+            make_mock_request(
                 "/x",
                 remote="127.0.0.1",
                 headers={"X-Forwarded-For": "192.168.1.42, 127.0.0.1"},
@@ -559,7 +415,7 @@ async def test_proxy_views_artwork_and_client_ip_branches(
     )
     assert (
         is_private_or_loopback_client(
-            _make_get_request(
+            make_mock_request(
                 "/x",
                 remote="127.0.0.1",
                 headers={"X-Forwarded-For": "203.0.113.9, 127.0.0.1"},
@@ -569,7 +425,7 @@ async def test_proxy_views_artwork_and_client_ip_branches(
     )
     assert (
         is_private_or_loopback_client(
-            _make_get_request(
+            make_mock_request(
                 "/x",
                 remote="127.0.0.1",
                 headers={"X-Forwarded-For": "not-an-ip"},
@@ -578,25 +434,25 @@ async def test_proxy_views_artwork_and_client_ip_branches(
         is False
     )
     assert (
-        is_private_or_loopback_client(_make_get_request("/x", remote="fe80::1%eth0"))
+        is_private_or_loopback_client(make_mock_request("/x", remote="fe80::1%eth0"))
         is True
     )
     assert (
         is_private_or_loopback_client(
-            _make_get_request("/x", remote="::ffff:192.168.1.5")
+            make_mock_request("/x", remote="::ffff:192.168.1.5")
         )
         is True
     )
     assert (
-        is_private_or_loopback_client(_make_get_request("/x", remote="::ffff:8.8.8.8"))
+        is_private_or_loopback_client(make_mock_request("/x", remote="::ffff:8.8.8.8"))
         is False
     )
     assert (
-        is_private_or_loopback_client(_make_get_request("/x", remote="93.184.216.34"))
+        is_private_or_loopback_client(make_mock_request("/x", remote="93.184.216.34"))
         is False
     )
     assert (
-        is_private_or_loopback_client(_make_get_request("/x", remote="not-an-ip"))
+        is_private_or_loopback_client(make_mock_request("/x", remote="not-an-ip"))
         is False
     )
 
@@ -607,13 +463,13 @@ async def test_proxy_views_artwork_and_client_ip_branches(
 
         # Unknown target device -> 404; invalid signature -> 403
         r_unknown = await view.get(
-            _make_get_request("/api/latter/artwork/unknown_dev?w=466&h=466"),
+            make_mock_request("/api/latter/artwork/unknown_dev?w=466&h=466"),
             "unknown_dev",
         )
         assert r_unknown.status == 404
 
         r_bad_sig = await view.get(
-            _make_get_request(
+            make_mock_request(
                 f"/api/latter/artwork/{coord.device_slug}?w=466&h=466&sig=bad"
             ),
             coord.device_slug,
@@ -624,7 +480,7 @@ async def test_proxy_views_artwork_and_client_ip_branches(
         hass.states.async_remove(coord.media.active_speaker)
         coord.media.last_valid_raw_pic = ""
         r_no_art = await view.get(
-            _make_get_request(
+            make_mock_request(
                 f"/api/latter/artwork/{coord.device_slug}?w=466&h=466&sig={art_sig}"
             ),
             coord.device_slug,
@@ -672,7 +528,7 @@ async def test_proxy_views_artwork_and_client_ip_branches(
                 coord.media.active_speaker, "playing", {"media_title": "Big Cover"}
             )
             r_ent_413 = await view.get(
-                _make_get_request(
+                make_mock_request(
                     f"/api/latter/artwork/{coord.device_slug}?w=466&h=466&sig={art_sig}"
                 ),
                 coord.device_slug,
@@ -682,7 +538,7 @@ async def test_proxy_views_artwork_and_client_ip_branches(
             # Valid entity image with media_title token -> MISS then HIT
             ent_mode["mode"] = "valid"
             r_ent_miss = await view.get(
-                _make_get_request(
+                make_mock_request(
                     f"/api/latter/artwork/{coord.device_slug}?w=466&h=466&sig={art_sig}"
                 ),
                 coord.device_slug,
@@ -691,7 +547,7 @@ async def test_proxy_views_artwork_and_client_ip_branches(
             assert r_ent_miss.headers["X-Latter-Cache"] == "MISS"
 
             r_ent_hit = await view.get(
-                _make_get_request(
+                make_mock_request(
                     f"/api/latter/artwork/{coord.device_slug}?w=466&h=466&sig={art_sig}"
                 ),
                 coord.device_slug,
@@ -702,7 +558,7 @@ async def test_proxy_views_artwork_and_client_ip_branches(
             # Valid entity image without any state token -> hashes raw prefix
             hass.states.async_set(coord.media.active_speaker, "playing", {})
             r_ent_notok = await view.get(
-                _make_get_request(
+                make_mock_request(
                     f"/api/latter/artwork/{coord.device_slug}?w=466&h=466&sig={art_sig}"
                 ),
                 coord.device_slug,
@@ -726,7 +582,7 @@ async def test_proxy_views_artwork_and_client_ip_branches(
                 lambda *a, **kw: ha_aiohttp_client.async_get_clientsession(*a, **kw),
             )
             r_502_status = await view.get(
-                _make_get_request(
+                make_mock_request(
                     f"/api/latter/artwork/{coord.device_slug}?w=466&h=466&sig={art_sig}"
                 ),
                 coord.device_slug,
@@ -748,7 +604,7 @@ async def test_proxy_views_artwork_and_client_ip_branches(
                 ),
             )
             r_413_chunked = await view.get(
-                _make_get_request(
+                make_mock_request(
                     f"/api/latter/artwork/{coord.device_slug}?w=466&h=466&sig={art_sig}"
                 ),
                 coord.device_slug,
@@ -767,7 +623,7 @@ async def test_proxy_views_artwork_and_client_ip_branches(
 
             mock_clientsession_get(mp, _raise_get)
             r_502_exc = await view.get(
-                _make_get_request(
+                make_mock_request(
                     f"/api/latter/artwork/{coord.device_slug}?w=466&h=466&sig={art_sig}"
                 ),
                 coord.device_slug,
@@ -787,7 +643,7 @@ async def test_proxy_views_artwork_and_client_ip_branches(
                 ),
             )
             r_422 = await view.get(
-                _make_get_request(
+                make_mock_request(
                     f"/api/latter/artwork/{coord.device_slug}?w=466&h=466&sig={art_sig}"
                 ),
                 coord.device_slug,
@@ -809,7 +665,7 @@ async def test_wallpaper_views_proxy_and_upload_edge_branches(
 
     # 1) Uninitialized System checks before hub setup
     r_uninit_media = await wp_view.get(
-        _make_get_request(
+        make_mock_request(
             "/api/latter/wallpaper/system?media_root=local&media_path=a.jpg&sig=bad"
         ),
         "system",
@@ -817,7 +673,7 @@ async def test_wallpaper_views_proxy_and_upload_edge_branches(
     assert r_uninit_media.status == 404
 
     r_uninit_sys = await wp_view.get(
-        _make_get_request(
+        make_mock_request(
             "/api/latter/wallpaper/system?src=preset:forest_mountains&sig=bad"
         ),
         "system",
@@ -852,7 +708,7 @@ async def test_wallpaper_views_proxy_and_upload_edge_branches(
 
         # Media preview: non-system scope (403), invalid sig (403), cache MISS -> HIT, corrupt/empty (422)
         r_media_scope = await wp_view.get(
-            _make_get_request(
+            make_mock_request(
                 f"/api/latter/wallpaper/{coord.device_slug}?media_root=local&media_path=ok.jpg&sig=x"
             ),
             coord.device_slug,
@@ -860,7 +716,7 @@ async def test_wallpaper_views_proxy_and_upload_edge_branches(
         assert r_media_scope.status == 403
 
         r_media_badsig = await wp_view.get(
-            _make_get_request(
+            make_mock_request(
                 "/api/latter/wallpaper/system?media_root=local&media_path=ok.jpg&sig=bad"
             ),
             "system",
@@ -868,18 +724,18 @@ async def test_wallpaper_views_proxy_and_upload_edge_branches(
         assert r_media_badsig.status == 403
 
         ok_m_url = sys_obj.url_signer.build_media_preview_url("local", "ok.jpg", 160, 160)
-        r_m_miss = await wp_view.get(_make_get_request(ok_m_url), "system")
+        r_m_miss = await wp_view.get(make_mock_request(ok_m_url), "system")
         assert r_m_miss.status == 200
         assert r_m_miss.headers["X-Latter-Cache"] == "MISS"
 
-        r_m_hit = await wp_view.get(_make_get_request(ok_m_url), "system")
+        r_m_hit = await wp_view.get(make_mock_request(ok_m_url), "system")
         assert r_m_hit.status == 200
         assert r_m_hit.headers["X-Latter-Cache"] == "HIT"
 
         empty_m_url = sys_obj.url_signer.build_media_preview_url(
             "local", "empty.jpg", 160, 160
         )
-        r_m_422 = await wp_view.get(_make_get_request(empty_m_url), "system")
+        r_m_422 = await wp_view.get(make_mock_request(empty_m_url), "system")
         assert r_m_422.status == 422
 
         # Singleflight coalescing + Semaphore(2) bounded concurrency for concurrent `/media` previews
@@ -905,9 +761,9 @@ async def test_wallpaper_views_proxy_and_upload_edge_branches(
         sf_url = sys_obj.url_signer.build_media_preview_url("local", "batch_0.jpg", 160, 160)
         with monkeypatch.context() as mp:
             mp.setattr(wallpaper_views, "_transcode_media_preview_jpeg", _gated_singleflight)
-            t1 = asyncio.create_task(wp_view.get(_make_get_request(sf_url), "system"))
-            t2 = asyncio.create_task(wp_view.get(_make_get_request(sf_url), "system"))
-            t3 = asyncio.create_task(wp_view.get(_make_get_request(sf_url), "system"))
+            t1 = asyncio.create_task(wp_view.get(make_mock_request(sf_url), "system"))
+            t2 = asyncio.create_task(wp_view.get(make_mock_request(sf_url), "system"))
+            t3 = asyncio.create_task(wp_view.get(make_mock_request(sf_url), "system"))
             await asyncio.to_thread(sf_entered.wait, 2.0)
             await asyncio.sleep(0.02)
             sf_gate.set()
@@ -944,14 +800,14 @@ async def test_wallpaper_views_proxy_and_upload_edge_branches(
         with monkeypatch.context() as mp:
             mp.setattr(wallpaper_views, "_transcode_media_preview_jpeg", _tracked_preview)
             res_conc = await asyncio.gather(
-                *(wp_view.get(_make_get_request(u), "system") for u in distinct_urls)
+                *(wp_view.get(make_mock_request(u), "system") for u in distinct_urls)
             )
         assert all(r.status == 200 for r in res_conc)
         assert peak_conc <= DEFAULT_MAX_IMAGE_SLOTS
 
         # Wallpaper proxy validation errors
         r_bad_mode = await wp_view.get(
-            _make_get_request(
+            make_mock_request(
                 "/api/latter/wallpaper/system?mode=bogus&src=preset:forest_mountains"
             ),
             "system",
@@ -959,13 +815,13 @@ async def test_wallpaper_views_proxy_and_upload_edge_branches(
         assert r_bad_mode.status == 400
 
         r_sys_nosrc = await wp_view.get(
-            _make_get_request("/api/latter/wallpaper/system?mode=wallpaper"),
+            make_mock_request("/api/latter/wallpaper/system?mode=wallpaper"),
             "system",
         )
         assert r_sys_nosrc.status == 404
 
         r_unknown_dev = await wp_view.get(
-            _make_get_request(
+            make_mock_request(
                 "/api/latter/wallpaper/nonexistent_dev?src=preset:forest_mountains"
             ),
             "nonexistent_dev",
@@ -975,7 +831,7 @@ async def test_wallpaper_views_proxy_and_upload_edge_branches(
         # Device with wallpaper mode off and omitted src -> 404
         coord.update_device_config({**coord.device_data, CONF_WALLPAPER_MODE: "off"})
         r_dev_nosrc = await wp_view.get(
-            _make_get_request(f"/api/latter/wallpaper/{coord.device_slug}"),
+            make_mock_request(f"/api/latter/wallpaper/{coord.device_slug}"),
             coord.device_slug,
         )
         assert r_dev_nosrc.status == 404
@@ -991,7 +847,7 @@ async def test_wallpaper_views_proxy_and_upload_edge_branches(
                 lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("render fail")),
             )
             r_preset_422 = await wp_view.get(
-                _make_get_request(
+                make_mock_request(
                     f"/api/latter/wallpaper/system?src=preset:forest_mountains&w=240&h=240&sig={bad_preset_sig}"
                 ),
                 "system",
@@ -1003,7 +859,7 @@ async def test_wallpaper_views_proxy_and_upload_edge_branches(
             "wallpaper:photo:missing_1234|240|240|square|wallpaper"
         )
         r_photo_404 = await wp_view.get(
-            _make_get_request(
+            make_mock_request(
                 f"/api/latter/wallpaper/system?src=photo:missing_1234&w=240&h=240&sig={missing_sig}"
             ),
             "system",
@@ -1019,7 +875,7 @@ async def test_wallpaper_views_proxy_and_upload_edge_branches(
             "wallpaper:photo:corrupt_1234|240|240|square|wallpaper"
         )
         r_photo_422 = await wp_view.get(
-            _make_get_request(
+            make_mock_request(
                 f"/api/latter/wallpaper/system?src=photo:corrupt_1234&w=240&h=240&sig={corrupt_sig}"
             ),
             "system",
@@ -1032,7 +888,7 @@ async def test_wallpaper_views_proxy_and_upload_edge_branches(
             "wallpaper:ftp://unsupported|240|240|square|wallpaper"
         )
         r_bad_src = await wp_view.get(
-            _make_get_request(
+            make_mock_request(
                 f"/api/latter/wallpaper/system?src=ftp://unsupported&w=240&h=240&sig={bad_src_sig}"
             ),
             "system",
@@ -1042,50 +898,50 @@ async def test_wallpaper_views_proxy_and_upload_edge_branches(
         # Multipart upload edge branches:
         # a) Too many multipart parts -> 400
         too_many = [
-            _MultipartPart("extra", text_val="x")
+            MultipartPartMock("extra", text_val="x")
             for _ in range(MAX_MULTIPART_PARTS + 1)
         ]
-        r_400_parts = await upload_view.post(_MultipartRequestStub(parts=too_many))
+        r_400_parts = await upload_view.post(MultipartRequestMock(parts=too_many))
         assert r_400_parts.status == 400
 
         # b) Oversize text field (`crop_x` > 64 bytes) -> 413
         r_413_txt = await upload_view.post(
-            _MultipartRequestStub(
-                parts=[_MultipartPart("crop_x", text_val="9" * 80)]
+            MultipartRequestMock(
+                parts=[MultipartPartMock("crop_x", text_val="9" * 80)]
             )
         )
         assert r_413_txt.status == 413
 
         # c) Legacy `device_slug` field rejected with HTTP 400 (System Photo Library only)
         r_400_slug = await upload_view.post(
-            _MultipartRequestStub(
+            MultipartRequestMock(
                 parts=[
-                    _MultipartPart("device_slug", text_val="ghost_panel"),
-                    _MultipartPart("file", file_bytes=wide_jpeg, filename="g.jpg"),
+                    MultipartPartMock("device_slug", text_val="ghost_panel"),
+                    MultipartPartMock("file", file_bytes=wide_jpeg, filename="g.jpg"),
                 ]
             )
         )
         assert r_400_slug.status == 400
 
         # d) Nested MultipartReader & unknown multipart fields rejected with HTTP 400
-        nested_stub = _NestedMultipartStub()
+        nested_stub = NestedMultipartMock()
         r_400_nested = await upload_view.post(
-            _MultipartRequestStub(
+            MultipartRequestMock(
                 parts=[
                     nested_stub,
-                    _MultipartPart("file", file_bytes=wide_jpeg, filename="nested.jpg"),
+                    MultipartPartMock("file", file_bytes=wide_jpeg, filename="nested.jpg"),
                 ]
             )
         )
         assert r_400_nested.status == 400
         assert nested_stub.released is True
 
-        ignored_part = _MultipartPart("ignored_meta", text_val="noop")
+        ignored_part = MultipartPartMock("ignored_meta", text_val="noop")
         r_400_unknown = await upload_view.post(
-            _MultipartRequestStub(
+            MultipartRequestMock(
                 parts=[
                     ignored_part,
-                    _MultipartPart("file", file_bytes=wide_jpeg, filename="unk.jpg"),
+                    MultipartPartMock("file", file_bytes=wide_jpeg, filename="unk.jpg"),
                 ]
             )
         )
@@ -1094,10 +950,10 @@ async def test_wallpaper_views_proxy_and_upload_edge_branches(
 
         # e) Duplicate `file` part rejected with HTTP 400
         r_400_dup_file = await upload_view.post(
-            _MultipartRequestStub(
+            MultipartRequestMock(
                 parts=[
-                    _MultipartPart("file", file_bytes=wide_jpeg, filename="a.jpg"),
-                    _MultipartPart("file", file_bytes=wide_jpeg, filename="b.jpg"),
+                    MultipartPartMock("file", file_bytes=wide_jpeg, filename="a.jpg"),
+                    MultipartPartMock("file", file_bytes=wide_jpeg, filename="b.jpg"),
                 ]
             )
         )
@@ -1110,10 +966,10 @@ async def test_wallpaper_views_proxy_and_upload_edge_branches(
         )
         try:
             r_200_sys = await upload_view.post(
-                _MultipartRequestStub(
+                MultipartRequestMock(
                     parts=[
-                        _MultipartPart("name", text_val="System Shot"),
-                        _MultipartPart("file", file_bytes=wide_jpeg, filename="sys.jpg"),
+                        MultipartPartMock("name", text_val="System Shot"),
+                        MultipartPartMock("file", file_bytes=wide_jpeg, filename="sys.jpg"),
                     ]
                 )
             )
@@ -1160,23 +1016,23 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
     ]
 
     # async_terminate_ffmpeg_process: exited, normal, timeout->kill, ProcessLookupError
-    p_done = _FakeSubproc(returncode=0)
+    p_done = FakeFfmpegSubproc(returncode=0)
     await async_terminate_ffmpeg_process(p_done, 0.05)  # type: ignore[arg-type]
     assert p_done.terminated is False
 
-    p_ok = _FakeSubproc()
+    p_ok = FakeFfmpegSubproc()
     await async_terminate_ffmpeg_process(p_ok, 0.2)  # type: ignore[arg-type]
     assert p_ok.terminated is True and p_ok.killed is False
 
-    p_hang = _FakeSubproc(hang_terminate=True)
+    p_hang = FakeFfmpegSubproc(hang_terminate=True)
     await async_terminate_ffmpeg_process(p_hang, 0.01)  # type: ignore[arg-type]
     assert p_hang.terminated is True and p_hang.killed is True
 
-    p_gone = _FakeSubproc(raise_lookup=True)
+    p_gone = FakeFfmpegSubproc(raise_lookup=True)
     await async_terminate_ffmpeg_process(p_gone, 0.05)  # type: ignore[arg-type]
 
     # async_terminate_ffmpeg_process guards ProcessLookupError raised during kill() after timeout
-    class _KillGoneSubproc(_FakeSubproc):
+    class _KillGoneSubproc(FakeFfmpegSubproc):
         def kill(self) -> None:
             raise ProcessLookupError("exited before kill")
 
@@ -1186,12 +1042,12 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
     # Uninitialized snapshot checks
     snap_view = LatterCameraSnapshotView(hass)
     r_unk = await snap_view.get(
-        _make_get_request("/api/latter/camera/ghost_dev?entity_id=camera.a"),
+        make_mock_request("/api/latter/camera/ghost_dev?entity_id=camera.a"),
         "ghost_dev",
     )
     assert r_unk.status == 404
     r_sys_uninit = await snap_view.get(
-        _make_get_request("/api/latter/camera/system?entity_id=camera.a"),
+        make_mock_request("/api/latter/camera/system?entity_id=camera.a"),
         "system",
     )
     assert r_sys_uninit.status == 404
@@ -1210,15 +1066,15 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
         yield b""
 
     r_empty = await _async_stream_mjpeg_iterator(
-        _make_get_request("/"), _empty_iter(), "no frames", "test"
+        make_mock_request("/"), _empty_iter(), "no frames", "test"
     )
     assert r_empty.status == 502
     r_429 = await _async_stream_mjpeg_iterator(
-        _make_get_request("/"), _limit_iter(), "no frames", "test"
+        make_mock_request("/"), _limit_iter(), "no frames", "test"
     )
     assert r_429.status == 429
     r_502 = await _async_stream_mjpeg_iterator(
-        _make_get_request("/"), _fetch_err_iter(), "no frames", "test"
+        make_mock_request("/"), _fetch_err_iter(), "no frames", "test"
     )
     assert r_502.status == 502
 
@@ -1247,7 +1103,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
             mp.setattr(web.StreamResponse, "prepare", _fake_prepare)
             mp.setattr(web.StreamResponse, "write", _failing_write)
             resp_mjpeg = await _async_stream_mjpeg_iterator(
-                _make_get_request("/"), _two_chunks(), "no frames", "test"
+                make_mock_request("/"), _two_chunks(), "no frames", "test"
             )
             assert resp_mjpeg.status == 200
             assert writes == [b"chunk1", b"chunk2"]
@@ -1276,7 +1132,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
 
         # Device snapshot validation: non-camera entity_id (404), invalid sig (403)
         r_noncam = await snap_view.get(
-            _make_get_request(
+            make_mock_request(
                 f"/api/latter/camera/{coord.device_slug}?entity_id=light.desk"
             ),
             coord.device_slug,
@@ -1284,7 +1140,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
         assert r_noncam.status == 404
 
         r_badsig = await snap_view.get(
-            _make_get_request(
+            make_mock_request(
                 f"/api/latter/camera/{coord.device_slug}?entity_id=camera.porch&sig=invalid"
             ),
             coord.device_slug,
@@ -1296,7 +1152,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
             "camera:camera.broken|466|466|circle|0|contain"
         )
         r_fetch_502 = await snap_view.get(
-            _make_get_request(
+            make_mock_request(
                 f"/api/latter/camera/{coord.device_slug}?entity_id=camera.broken&w=466&h=466&shape=circle&sig={broken_sig}"
             ),
             coord.device_slug,
@@ -1307,7 +1163,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
             "camera:camera.corrupt|466|466|circle|0|contain"
         )
         r_trans_422 = await snap_view.get(
-            _make_get_request(
+            make_mock_request(
                 f"/api/latter/camera/{coord.device_slug}?entity_id=camera.corrupt&w=466&h=466&shape=circle&sig={corrupt_sig}"
             ),
             coord.device_slug,
@@ -1316,13 +1172,13 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
 
         # System-scoped snapshot preview: missing entity (404), bad sig (403), missing state (404), valid (200)
         r_sys_noent = await snap_view.get(
-            _make_get_request("/api/latter/camera/system?entity_id=light.bad"),
+            make_mock_request("/api/latter/camera/system?entity_id=light.bad"),
             "system",
         )
         assert r_sys_noent.status == 404
 
         r_sys_badsig = await snap_view.get(
-            _make_get_request(
+            make_mock_request(
                 "/api/latter/camera/system?entity_id=camera.porch&sig=bad"
             ),
             "system",
@@ -1333,7 +1189,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
             "camera:camera.absent|320|180|square|0|contain"
         )
         r_sys_absent = await snap_view.get(
-            _make_get_request(
+            make_mock_request(
                 f"/api/latter/camera/system?entity_id=camera.absent&sig={absent_sig}"
             ),
             "system",
@@ -1344,7 +1200,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
             "camera:camera.porch|320|180|square|0|contain"
         )
         r_sys_ok = await snap_view.get(
-            _make_get_request(
+            make_mock_request(
                 f"/api/latter/camera/system?entity_id=camera.porch&sig={porch_sys_sig}"
             ),
             "system",
@@ -1354,14 +1210,14 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
 
         # Tampering with rot or fit on a system-scoped signed URL must fail with 403 (M8)
         r_sys_tamper_rot = await snap_view.get(
-            _make_get_request(
+            make_mock_request(
                 f"/api/latter/camera/system?entity_id=camera.porch&rot=90&sig={porch_sys_sig}"
             ),
             "system",
         )
         assert r_sys_tamper_rot.status == 403
         r_sys_tamper_fit = await snap_view.get(
-            _make_get_request(
+            make_mock_request(
                 f"/api/latter/camera/system?entity_id=camera.porch&fit=fill&sig={porch_sys_sig}"
             ),
             "system",
@@ -1375,7 +1231,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
         tx_view = LatterIntercomDoorbellTxView(hass)
 
         r_wan_stream = await stream_view.get(
-            _make_get_request(
+            make_mock_request(
                 f"/api/latter/camera_stream/{coord.device_slug}?sig=x",
                 remote="93.184.216.34",
             ),
@@ -1384,7 +1240,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
         assert r_wan_stream.status == 403
 
         r_unk_stream = await stream_view.get(
-            _make_get_request("/api/latter/camera_stream/ghost_dev?sig=x"),
+            make_mock_request("/api/latter/camera_stream/ghost_dev?sig=x"),
             "ghost_dev",
         )
         assert r_unk_stream.status == 404
@@ -1397,7 +1253,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
             f"camera_stream:{camera_allowlist_hash([])}|{max_w}|{max_h}|{coord.video_max_fps}"
         )
         r_empty_stream = await stream_view.get(
-            _make_get_request(
+            make_mock_request(
                 f"/api/latter/camera_stream/{coord.device_slug}?sig={empty_sig}"
             ),
             coord.device_slug,
@@ -1408,7 +1264,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
             f"camera_grid:{camera_allowlist_hash([])}|{max_w}|{max_h}|{coord.video_grid_fps}"
         )
         r_empty_grid = await grid_view.get(
-            _make_get_request(
+            make_mock_request(
                 f"/api/latter/camera_grid/{coord.device_slug}?sig={empty_grid_sig}"
             ),
             coord.device_slug,
@@ -1416,7 +1272,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
         assert r_empty_grid.status == 404
 
         r_wan_ws = await ws_view.get(
-            _make_get_request(
+            make_mock_request(
                 f"/api/latter/intercom/ws/{coord.device_slug}?call_id=ic_1&sig=x",
                 remote="93.184.216.34",
             ),
@@ -1425,7 +1281,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
         assert r_wan_ws.status == 403
 
         r_wan_tx = await tx_view.get(
-            _make_get_request(
+            make_mock_request(
                 "/api/latter/intercom/tx/ic_1?sig=x",
                 remote="93.184.216.34",
             ),
@@ -1443,7 +1299,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
             f"|{headless_max_w}|{headless_max_h}|{coord.video_max_fps}"
         )
         r_headless = await stream_view.get(
-            _make_get_request(
+            make_mock_request(
                 f"/api/latter/camera_stream/{coord.device_slug}?sig={headless_sig}"
             ),
             coord.device_slug,
@@ -1561,11 +1417,11 @@ async def test_stream_hub_rtsp_and_lifecycle_branches(
             assert await hub._async_get_stream_source("camera.ok_src") == "rtsp://10.0.0.5/live"
 
         # 3) async_terminate_ffmpeg_process timeout->kill & ProcessLookupError
-        p_hang = _FakeSubproc(hang_terminate=True)
+        p_hang = FakeFfmpegSubproc(hang_terminate=True)
         await async_terminate_ffmpeg_process(p_hang, 0.01, kill_wait_s=0.05)  # type: ignore[arg-type]
         assert p_hang.terminated is True and p_hang.killed is True
 
-        p_gone = _FakeSubproc(raise_lookup=True)
+        p_gone = FakeFfmpegSubproc(raise_lookup=True)
         await async_terminate_ffmpeg_process(p_gone, 0.01, kill_wait_s=0.05)  # type: ignore[arg-type]
 
         # 4) Re-subscribe cancels pending idle_task and upgrades profile -> sets restart_event
@@ -1636,7 +1492,7 @@ async def test_stream_hub_rtsp_and_lifecycle_branches(
         ing_rst.restart_event.set()
         assert (
             await hub._async_read_rtsp_stdout_loop(
-                ing_rst, _FakeStdoutPipe([]), parser, profile  # type: ignore[arg-type]
+                ing_rst, FakeFfmpegStdout([]), parser, profile  # type: ignore[arg-type]
             )
             is True
         )
@@ -1649,7 +1505,7 @@ async def test_stream_hub_rtsp_and_lifecycle_branches(
             assert (
                 await hub._async_read_rtsp_stdout_loop(
                     ing_to,
-                    _FakeStdoutPipe([], stall_event=stall),  # type: ignore[arg-type]
+                    FakeFfmpegStdout([], stall_event=stall),  # type: ignore[arg-type]
                     MjpegStreamParser(),
                     profile,
                 )
@@ -1667,7 +1523,7 @@ async def test_stream_hub_rtsp_and_lifecycle_branches(
         assert (
             await hub._async_read_rtsp_stdout_loop(
                 ing_mid,
-                _FakeStdoutPipe([], stall_event=stall),  # type: ignore[arg-type]
+                FakeFfmpegStdout([], stall_event=stall),  # type: ignore[arg-type]
                 MjpegStreamParser(),
                 profile,
             )
@@ -1686,7 +1542,7 @@ async def test_stream_hub_rtsp_and_lifecycle_branches(
         assert (
             await hub._async_read_rtsp_stdout_loop(
                 ing_close,
-                _FakeStdoutPipe([format_mjpeg_chunk(frame_bytes)], on_read=_mark_closed),  # type: ignore[arg-type]
+                FakeFfmpegStdout([format_mjpeg_chunk(frame_bytes)], on_read=_mark_closed),  # type: ignore[arg-type]
                 MjpegStreamParser(),
                 profile,
             )
@@ -1702,8 +1558,8 @@ async def test_stream_hub_rtsp_and_lifecycle_branches(
         ing_rt = CameraIngest(entity_id="camera.rtsp5")
         with monkeypatch.context() as mp:
 
-            async def _no_stdout_proc(*_cmd: str, **_kw: Any) -> _FakeSubproc:
-                return _FakeSubproc(has_stdout=False)
+            async def _no_stdout_proc(*_cmd: str, **_kw: Any) -> FakeFfmpegSubproc:
+                return FakeFfmpegSubproc(has_stdout=False)
 
             mp.setattr(asyncio, "create_subprocess_exec", _no_stdout_proc)
             assert (
@@ -2159,7 +2015,7 @@ async def test_va_asset_view_lpk2_streaming_media_urls_and_site_id_upload(
         # 2) Valid LAN request loads va_jazzy.lpk2 once into domain_data.va_asset_cache (MISS -> HIT -> 304)
         dd = get_domain_data(hass)
         dd.va_asset_cache.clear()
-        resp_miss = await view.get(_make_get_request(va_url), coord.device_slug)
+        resp_miss = await view.get(make_mock_request(va_url), coord.device_slug)
         assert resp_miss.status == 200
         assert resp_miss.content_type == "application/octet-stream"
         assert resp_miss.headers["X-Latter-Cache"] == "MISS"
@@ -2168,40 +2024,40 @@ async def test_va_asset_view_lpk2_streaming_media_urls_and_site_id_upload(
         assert len(resp_miss.body) == 38217
 
         etag = resp_miss.headers["ETag"]
-        resp_hit = await view.get(_make_get_request(va_url), coord.device_slug)
+        resp_hit = await view.get(make_mock_request(va_url), coord.device_slug)
         assert resp_hit.status == 200
         assert resp_hit.headers["X-Latter-Cache"] == "HIT"
         assert resp_hit.body == resp_miss.body
 
         resp_304 = await view.get(
-            _make_get_request(va_url, headers={"If-None-Match": etag}),
+            make_mock_request(va_url, headers={"If-None-Match": etag}),
             coord.device_slug,
         )
         assert resp_304.status == 304
 
         # 3) Security & error paths: non-LAN 403, tampered sig 403, unknown asset 404, BLE tag / missing device 404, missing file 404
         resp_wan = await view.get(
-            _make_get_request(va_url, remote="8.8.8.8"), coord.device_slug
+            make_mock_request(va_url, remote="8.8.8.8"), coord.device_slug
         )
         assert resp_wan.status == 403
 
         bad_sig_url = va_url.rsplit("sig=", 1)[0] + "sig=0.deadbeef"
-        resp_bad_sig = await view.get(_make_get_request(bad_sig_url), coord.device_slug)
+        resp_bad_sig = await view.get(make_mock_request(bad_sig_url), coord.device_slug)
         assert resp_bad_sig.status == 403
 
         resp_bad_asset = await view.get(
-            _make_get_request("/api/latter/va_asset/x?id=unknown_pack&sig=1.abc"),
+            make_mock_request("/api/latter/va_asset/x?id=unknown_pack&sig=1.abc"),
             coord.device_slug,
         )
         assert resp_bad_asset.status == 404
 
-        resp_ble = await view.get(_make_get_request(va_url), "sub_tag")
+        resp_ble = await view.get(make_mock_request(va_url), "sub_tag")
         assert resp_ble.status == 404
 
         dd.va_asset_cache.clear()
         with monkeypatch.context() as mp:
             mp.setattr(proxy_views, "_VA_DATA_DIR", Path("/nonexistent_latter_va_dir"))
-            resp_io = await view.get(_make_get_request(va_url), coord.device_slug)
+            resp_io = await view.get(make_mock_request(va_url), coord.device_slug)
         assert resp_io.status == 404
 
         # Switching back to "nebula" clears va_asset_url cleanly
@@ -2212,11 +2068,11 @@ async def test_va_asset_view_lpk2_streaming_media_urls_and_site_id_upload(
         # 4) Wallpaper multipart upload accepts optional `site_id` form field cleanly
         upload_view = LatterWallpaperUploadView(hass)
         up_resp = await upload_view.post(
-            _MultipartRequestStub(
+            MultipartRequestMock(
                 parts=[
-                    _MultipartPart("site_id", text_val="primary"),
-                    _MultipartPart("name", text_val="Jazzy Test Photo"),
-                    _MultipartPart(
+                    MultipartPartMock("site_id", text_val="primary"),
+                    MultipartPartMock("name", text_val="Jazzy Test Photo"),
+                    MultipartPartMock(
                         "file",
                         file_bytes=make_jpeg_bytes(48, 48),
                         filename="jazzy_bg.jpg",

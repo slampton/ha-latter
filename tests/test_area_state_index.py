@@ -2,26 +2,33 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 import json
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
-from urllib.parse import parse_qs, urlsplit
+from unittest.mock import AsyncMock, patch
 
-from homeassistant.core import SupportsResponse
+from homeassistant.core import Event, HomeAssistant, SupportsResponse
 from homeassistant.helpers import area_registry as ar, device_registry as dr
 from homeassistant.util import dt as dt_util
+import pytest
 
+from custom_components.latter import _async_prune_deleted_area_from_site_config
 from custom_components.latter.areas.registry import (
     _AREA_ARCHETYPE_PATTERNS,
     DEFAULT_UNMATCHED_AREA_ICON,
     infer_area_icon_from_name,
+    resolve_area_climate_telemetry,
     resolve_area_icon,
 )
+from custom_components.latter.areas.sync import sync_esphome_device_area
 from custom_components.latter.const import (
+    CONF_AREA_CLIMATE_CONFIG,
+    CONF_AREA_FUSION_CONFIG,
     CONF_CAMERA_ENTITIES,
     CONF_DEFAULT_AREA,
+    STUDIO_REV,
 )
 from custom_components.latter.doorbell import (
     bind_coordinator_doorbell_listener,
@@ -33,6 +40,7 @@ from custom_components.latter.feeds import (
     compute_moon_phase,
     read_sun_and_moon_fields,
 )
+from custom_components.latter.groups.device_groups import get_device_groups, get_device_groups_readonly
 from custom_components.latter.http.intercom_views import (
     LatterIntercomDoorbellTxView,
     LatterIntercomWsView,
@@ -41,17 +49,25 @@ from custom_components.latter.hub_registry import (
     get_area_state_index,
     get_domain_data,
     get_global_config,
+    get_system_config_rev,
     is_media_position_only_tick,
+    is_own_area_write_event,
+    reset_domain_runtime_caches,
 )
 from custom_components.latter.intercom.doorbell_bridge import build_noise_reduction_filter
 from custom_components.latter.intercom.session import build_streaming_wav_header
-from tests.helpers import ensure_area, mock_service, register_device, register_entity
-
-
-def _make_query_request(url: str) -> Any:
-    parsed = urlsplit(url)
-    query = {k: v[0] for k, v in parse_qs(parsed.query, keep_blank_values=True).items()}
-    return SimpleNamespace(query=query, headers={}, remote="127.0.0.1")
+from custom_components.latter.presence import area_fusion as area_fusion_mod, ble_fabric as ble_fabric_mod
+from custom_components.latter.presence.ble_fabric import get_ble_fabric
+from custom_components.latter.site_runtime import get_site_runtime
+from tests.helpers import (
+    call_ws,
+    ensure_area,
+    make_mock_request,
+    make_ws_connection,
+    mock_service,
+    register_device,
+    register_entity,
+)
 
 
 async def test_area_state_index_reactive_lookup_and_media_tick_filtering(
@@ -334,11 +350,11 @@ async def test_calendar_feeds_and_doorbell_ring_reflex(
 
     # Intercom WebSocket & Doorbell TX HTTP Views enforce device lookup + HMAC signature binding
     ws_view = LatterIntercomWsView(hass)
-    r_404 = await ws_view.get(_make_query_request("/api/latter/intercom/ws/unknown"), "unknown")
+    r_404 = await ws_view.get(make_mock_request("/api/latter/intercom/ws/unknown"), "unknown")
     assert r_404.status == 404
 
     r_403 = await ws_view.get(
-        _make_query_request(
+        make_mock_request(
             f"/api/latter/intercom/ws/{coord.device_slug}?call_id=ic_1&sig=bad"
         ),
         coord.device_slug,
@@ -348,14 +364,14 @@ async def test_calendar_feeds_and_doorbell_ring_reflex(
     signed_ws_url = coord.transport.build_intercom_ws_url("ic_1")
     assert "call_id=ic_1" in signed_ws_url and "&sig=" in signed_ws_url
     r_tampered = await ws_view.get(
-        _make_query_request(signed_ws_url.replace("call_id=ic_1", "call_id=ic_2")),
+        make_mock_request(signed_ws_url.replace("call_id=ic_1", "call_id=ic_2")),
         coord.device_slug,
     )
     assert r_tampered.status == 403
 
     tx_view = LatterIntercomDoorbellTxView(hass)
     r_tx_403 = await tx_view.get(
-        _make_query_request("/api/latter/intercom/tx/ic_1?sig=bad"),
+        make_mock_request("/api/latter/intercom/tx/ic_1?sig=bad"),
         "ic_1",
     )
     assert r_tx_403.status == 403
@@ -518,3 +534,249 @@ async def test_area_state_index_coalesces_back_to_back_registry_updates(
         assert sync_spy.call_count == 1
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+@pytest.mark.asyncio
+async def test_area_index_rev_ble_rev_split_readonly_groups_and_single_fusion_scan(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify live AreaStateIndex.registry_rev invalidation, ble_occupancy_rev/ble_distance_rev split, readonly groups, and single fusion scan."""
+    _entry, _sys_obj, _coord = await setup_latter_hub(hass)
+
+    # 1) Offline registry mutation advances AreaStateIndex.registry_rev
+    idx = get_area_state_index(hass)
+    rev_before = idx.registry_rev
+    ensure_area(hass, "Garage", area_id="garage")
+    await hass.async_block_till_done()
+    assert idx.registry_rev > rev_before
+
+    # 2) ble_distance_rev increments without bumping ble_occupancy_rev or studio_ble_dirty_rev
+    fabric = get_ble_fabric(hass)
+    dd = get_domain_data(hass)
+    occ_0 = fabric.ble_occupancy_rev
+    dist_0 = fabric.ble_distance_rev
+    dirty_0 = dd.studio_ble_dirty_rev
+    fabric.notify_distance_listeners()
+    assert fabric.ble_distance_rev == dist_0 + 1
+    assert fabric.ble_occupancy_rev == occ_0
+    assert dd.studio_ble_dirty_rev == dirty_0
+    fabric.notify_occupancy_listeners()
+    assert fabric.ble_occupancy_rev == occ_0 + 1
+
+    # 3) get_device_groups_readonly avoids deepcopy while get_device_groups returns isolated copies
+    ro_a = get_device_groups_readonly(hass)
+    ro_b = get_device_groups_readonly(hass)
+    cp_a = get_device_groups(hass)
+    assert ro_a[0] is ro_b[0]
+    assert cp_a[0] is not ro_a[0]
+
+    # 4) get_all_areas_presence_summary calls discover_area_fusion_sensors ONCE per Area even with fusion sensors present
+    motion_ent = register_entity(
+        hass,
+        "binary_sensor.living_motion",
+        area_id="living_room",
+        original_device_class="motion",
+    )
+    hass.states.async_set(
+        motion_ent.entity_id,
+        "on",
+        {"device_class": "motion", "friendly_name": "Living Motion"},
+    )
+    area_fusion_mod.invalidate_area_fusion_index(hass)
+    area_count = len(ar.async_get(hass).async_list_areas())
+    with patch.object(
+        area_fusion_mod,
+        "discover_area_fusion_sensors",
+        wraps=area_fusion_mod.discover_area_fusion_sensors,
+    ) as spy_fusion:
+        summary = ble_fabric_mod.get_all_areas_presence_summary(hass)
+    assert any(r["area_id"] == "living_room" for r in summary)
+    assert spy_fusion.call_count == area_count
+
+
+def test_area_sync_preserves_own_writes_after_return(
+    hass: HomeAssistant, make_esphome_device
+) -> None:
+    """sync_esphome_device_area keeps TTL own_writes after return for nested EventBus listeners."""
+    area_reg = ar.async_get(hass)
+    area = area_reg.async_create("Workshop")
+    dev, _mac = make_esphome_device(
+        hass, slug="workshop_desk", name="Workshop Desk", mac="aa:bb:cc:dd:ee:01"
+    )
+    res = sync_esphome_device_area(
+        hass, dev.id, area.id, require_ble_proxy_area=False
+    )
+    assert res is not None
+    evt = Event(
+        dr.EVENT_DEVICE_REGISTRY_UPDATED,
+        {"action": "update", "device_id": dev.id, "changes": {"area_id": None}},
+    )
+    assert is_own_area_write_event(hass, evt)
+
+
+@pytest.mark.asyncio
+async def test_area_prune_global_save_and_inflight_task_cancellation(
+    hass: HomeAssistant,
+) -> None:
+    """Area prune bumps system_config_rev; reset cancels in-flight async tasks."""
+    dd = get_domain_data(hass)
+    mock_store = SimpleNamespace(async_save=AsyncMock())
+    dd.global_store = mock_store  # type: ignore[assignment]
+    dd.global_config[CONF_AREA_FUSION_CONFIG] = {"deleted_area": {"enabled": True}}
+    rev_before = get_system_config_rev(hass)
+
+    await _async_prune_deleted_area_from_site_config(hass, "deleted_area")
+    assert "deleted_area" not in dd.global_config[CONF_AREA_FUSION_CONFIG]
+    assert get_system_config_rev(hass) == rev_before + 1
+    mock_store.async_save.assert_awaited_once()
+
+    # M-16: in-flight tasks cancelled on reset
+    t_wp = asyncio.create_task(asyncio.sleep(60))
+    t_lyr = asyncio.create_task(asyncio.sleep(60))
+    t_cal = asyncio.create_task(asyncio.sleep(60))
+    site = get_site_runtime(hass)
+    site.inflight_wallpaper_transcodes["k"] = t_wp
+    site.inflight_lyrics["k"] = t_lyr
+    dd.inflight_calendar_windows[("cal", "2026-01-01", "2026-01-02")] = t_cal
+
+    reset_domain_runtime_caches(hass)
+    await asyncio.sleep(0)
+    assert t_wp.cancelled()
+    assert t_lyr.cancelled()
+    assert t_cal.cancelled()
+    assert not dd.inflight_calendar_windows
+
+
+async def test_area_climate_priority_ws_backup_and_pruning(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify 4-tier Area climate priority, set_area_climate WS, backup round-trip, and Area delete prune."""
+    entry, _sys_obj, _coord = await setup_latter_hub(hass)
+    try:
+        area = ensure_area(hass, "Office", area_id="office")
+        hall = ensure_area(hass, "Hallway", area_id="hallway")
+
+        # Seed climate entity + non-ambient CPU/fridge sensors (sort earlier!) + ambient sensor + cross-area sensor
+        register_entity(hass, "climate.office_hvac", area_id=area.id)
+        hass.states.async_set(
+            "climate.office_hvac",
+            "heat",
+            {"current_temperature": 68, "current_humidity": 42},
+        )
+        # Priority 4: climate.* fallback when no sensor.* exists
+        res_p4 = resolve_area_climate_telemetry(hass, area.id)
+        assert res_p4["temperature_display"] == "68.0°"
+        assert res_p4["temperature_resolved_entity"] == "climate.office_hvac"
+        assert res_p4["humidity_display"] == "42.0%"
+        assert res_p4["humidity_resolved_entity"] == "climate.office_hvac"
+
+        # Priority 3: smart ambient scoring deprioritizes CPU & fridge sensors even though they sort first
+        for eid, name, val, dc, unit in (
+            ("sensor.aa_office_cpu_temp", "Office CPU Temperature", "132", "temperature", "°F"),
+            ("sensor.ab_office_fridge_temp", "Office Fridge Temperature", "37", "temperature", "°F"),
+            ("sensor.zz_office_ambient_temp", "Office Temperature", "71", "temperature", "°F"),
+            ("sensor.aa_office_outdoor_humidity", "Office Outdoor Humidity", "88", "humidity", "%"),
+            ("sensor.zz_office_humidity", "Office Humidity", "48", "humidity", "%"),
+        ):
+            register_entity(hass, eid, area_id=area.id)
+            hass.states.async_set(
+                eid,
+                val,
+                {"friendly_name": name, "device_class": dc, "unit_of_measurement": unit},
+            )
+        res_p3 = resolve_area_climate_telemetry(hass, area.id)
+        assert res_p3["temperature_resolved_entity"] == "sensor.zz_office_ambient_temp"
+        assert res_p3["temperature_display"] == "71°F"
+        assert res_p3["humidity_resolved_entity"] == "sensor.zz_office_humidity"
+        assert res_p3["humidity_display"] == "48%"
+
+        # Priority 2: HA native AreaEntry.temperature_entity_id / humidity_entity_id wins over smart auto
+        register_entity(hass, "sensor.office_ha_native_temp", area_id=area.id)
+        hass.states.async_set(
+            "sensor.office_ha_native_temp",
+            "73",
+            {"friendly_name": "Wall Thermostat", "device_class": "temperature", "unit_of_measurement": "°F"},
+        )
+        register_entity(hass, "sensor.office_ha_native_hum", area_id=area.id)
+        hass.states.async_set(
+            "sensor.office_ha_native_hum",
+            "51",
+            {"friendly_name": "Wall Hygrometer", "device_class": "humidity", "unit_of_measurement": "%"},
+        )
+        ar.async_get(hass).async_update(
+            area.id,
+            temperature_entity_id="sensor.office_ha_native_temp",
+            humidity_entity_id="sensor.office_ha_native_hum",
+        )
+        res_p2 = resolve_area_climate_telemetry(hass, area.id)
+        assert res_p2["temperature_resolved_entity"] == "sensor.office_ha_native_temp"
+        assert res_p2["temperature_ha_default"] == "sensor.office_ha_native_temp"
+        assert res_p2["humidity_resolved_entity"] == "sensor.office_ha_native_hum"
+        assert res_p2["humidity_ha_default"] == "sensor.office_ha_native_hum"
+
+        # Priority 1: explicit Latter override (including cross-Area sensor & "disabled") via Studio WS command
+        register_entity(hass, "sensor.hallway_temp", area_id=hall.id)
+        hass.states.async_set(
+            "sensor.hallway_temp",
+            "70",
+            {"friendly_name": "Hallway Temp", "device_class": "temperature", "unit_of_measurement": "°F"},
+        )
+        conn = make_ws_connection(hass)
+        await call_ws(
+            hass,
+            conn,
+            1,
+            "latter/system/command",
+            command="set_area_climate",
+            payload={
+                "area_id": area.id,
+                "temperature_entity": "sensor.hallway_temp",
+                "humidity_entity": "disabled",
+            },
+            studio_rev=STUDIO_REV,
+        )
+        assert not conn.errors
+        res_p1 = resolve_area_climate_telemetry(hass, area.id)
+        assert res_p1["temperature_resolved_entity"] == "sensor.hallway_temp"
+        assert res_p1["temperature_entity"] == "sensor.hallway_temp"
+        assert res_p1["humidity_resolved_entity"] == ""
+        assert res_p1["humidity_display"] == ""
+        assert res_p1["humidity_entity"] == "disabled"
+
+        # Backup export & import round-trips area_climate_config cleanly
+        await call_ws(
+            hass,
+            conn,
+            2,
+            "latter/system/command",
+            command="export_system_backup",
+            payload={},
+            studio_rev=STUDIO_REV,
+        )
+        exported_bundle = conn.results[-1][1]["bundle"]
+        assert exported_bundle["global_config"]["area_climate_config"][area.id] == {
+            "temperature_entity": "sensor.hallway_temp",
+            "humidity_entity": "disabled",
+        }
+        get_global_config(hass)[CONF_AREA_CLIMATE_CONFIG] = {}
+        await call_ws(
+            hass,
+            conn,
+            3,
+            "latter/system/command",
+            command="import_system_backup",
+            payload={"bundle": exported_bundle},
+            studio_rev=STUDIO_REV,
+        )
+        assert not conn.errors
+        assert get_global_config(hass)[CONF_AREA_CLIMATE_CONFIG][area.id] == {
+            "temperature_entity": "sensor.hallway_temp",
+            "humidity_entity": "disabled",
+        }
+
+        # Deleting the Area prunes its entry from CONF_AREA_CLIMATE_CONFIG
+        ar.async_get(hass).async_delete(area.id)
+        await hass.async_block_till_done()
+        assert area.id not in get_global_config(hass).get(CONF_AREA_CLIMATE_CONFIG, {})
+    finally:
+        assert await hass.config_entries.async_unload(entry.entry_id) is True

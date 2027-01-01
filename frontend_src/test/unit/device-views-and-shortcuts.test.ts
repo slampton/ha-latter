@@ -5,8 +5,19 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderFirmwareOutdatedBanner } from "../../src/components/controls/device-banners.js";
+import {
+  RangeDragSafeDirective,
+  RangeReadoutSafeDirective,
+  renderRangeControl,
+} from "../../src/components/controls/rows.js";
 import { renderAppConfigModalBody } from "../../src/components/dialogs/app-config.js";
-import { nothing } from "../../src/lib/lit.js";
+import {
+  nothing,
+  PartType,
+  type PartInfo,
+  type PropertyPart,
+} from "../../src/lib/lit.js";
+import { DEVICE_PREF_SPECS_CATALOG } from "../../src/protocol-schema.js";
 import { addVolumeOverrideRowOp, getVolumeOverrideSourceChoices } from "../../src/state/lists-ops.js";
 import {
   isProtectedNativeDockItem,
@@ -17,13 +28,20 @@ import {
 } from "../../src/state/shortcuts-ops.js";
 import type { DeviceGroup, StudioStatePayload, SystemDeviceEntry } from "../../src/types.js";
 import { renderDeviceAudioView } from "../../src/views/device-audio-view.js";
+import { renderDeviceDisplayView } from "../../src/views/device-display-view.js";
 import { renderDeviceInterfaceView } from "../../src/views/device-interface-view.js";
 import { renderDeviceOverviewView } from "../../src/views/device-overview-view.js";
 import { renderDevicePowerView } from "../../src/views/device-power-view.js";
 import { renderDeviceSystemView } from "../../src/views/device-system-view.js";
+import { renderDevicesListView } from "../../src/views/devices-list-view.js";
 import { renderGroupBaselineDrawer } from "../../src/views/groups/group-baseline-drawer.js";
 import { renderSystemRemotesView } from "../../src/views/system-remotes-view.js";
-import { createHeadlessStore, flattenTemplate, flattenWithDirectives } from "./test-harness.js";
+import {
+  createHeadlessStore,
+  findClickHandlerForId,
+  flattenTemplate,
+  flattenWithDirectives,
+} from "./test-harness.js";
 
 describe("Device views, shortcuts & entity adapters", () => {
   it("normalizes per-shortcut badge_style & accent, protects native dock apps, and persists shortcut modal edits", async () => {
@@ -181,30 +199,6 @@ describe("Device views, shortcuts & entity adapters", () => {
   });
 
   it("renders core_rev and firmware_outdated warning banner/badges", () => {
-    const flattenTemplate = (node: unknown): string => {
-      if (node === null || node === undefined || node === nothing) return "";
-      if (typeof node === "string" || typeof node === "number" || typeof node === "boolean") {
-        return String(node);
-      }
-      if (Array.isArray(node)) {
-        return node.map(flattenTemplate).join("");
-      }
-      if (typeof node === "object") {
-        const tpl = node as { strings?: readonly string[]; values?: readonly unknown[] };
-        if (Array.isArray(tpl.strings)) {
-          let out = "";
-          for (let i = 0; i < tpl.strings.length; i += 1) {
-            out += tpl.strings[i] ?? "";
-            if (Array.isArray(tpl.values) && i < tpl.values.length) {
-              out += flattenTemplate(tpl.values[i]);
-            }
-          }
-          return out;
-        }
-      }
-      return "";
-    };
-
     const { store: currentStore } = createHeadlessStore({
       live: { core_rev: "2026112402", proto_rev: 1, firmware_outdated: false },
     });
@@ -590,32 +584,6 @@ describe("Device views, shortcuts & entity adapters", () => {
   });
 
   it("always renders resolved_ma_player and ma_link_source on Device Audio without node_name guessing", () => {
-    const flattenTemplate = (node: unknown): string => {
-      if (node == null || node === false || node === true || node === nothing) {
-        return "";
-      }
-      if (typeof node === "string" || typeof node === "number") {
-        return String(node);
-      }
-      if (Array.isArray(node)) {
-        return node.map(flattenTemplate).join("");
-      }
-      if (typeof node === "object") {
-        const tpl = node as { strings?: readonly string[]; values?: readonly unknown[] };
-        if (Array.isArray(tpl.strings)) {
-          let out = "";
-          for (let i = 0; i < tpl.strings.length; i += 1) {
-            out += tpl.strings[i] ?? "";
-            if (Array.isArray(tpl.values) && i < tpl.values.length) {
-              out += flattenTemplate(tpl.values[i]);
-            }
-          }
-          return out;
-        }
-      }
-      return "";
-    };
-
     const maChoices = [
       { id: "media_player.office_sendspin", name: "Office Assistant (media_player.office_sendspin)" },
       { id: "media_player.kitchen", name: "Kitchen (media_player.kitchen)" },
@@ -863,5 +831,151 @@ describe("Device views, shortcuts & entity adapters", () => {
     }
     const hassHtml = flattenTemplate(renderDeviceOverviewView(store));
     assert.ok(hassHtml.includes("Music plays on Harbor Studio Hi-Fi."));
+  });
+
+  it("renders accessible <search> + <label> filter and narrows Managed Devices list", () => {
+    const { store } = createHeadlessStore();
+    store.deviceSearchQuery = "pocket";
+    const htmlStr = flattenWithDirectives(renderDevicesListView(store));
+    assert.ok(htmlStr.includes('<search class="devices-search">'));
+    assert.ok(htmlStr.includes('for="device-search-input"'));
+    assert.ok(htmlStr.includes('id="device-search-input"'));
+    assert.ok(htmlStr.includes('id="device-search-clear"'));
+    assert.ok(htmlStr.includes("Pocket Assistant"));
+    assert.ok(!htmlStr.includes("Desk Assistant"));
+
+    store.deviceSearchQuery = "nonexistent-device-xyz";
+    const emptyHtml = flattenWithDirectives(renderDevicesListView(store));
+    assert.ok(emptyHtml.includes("No Devices match your search."));
+  });
+
+  it("renderRangeControl protects active pointer drag from background value/readout clobbering", () => {
+    let committed: number | null = null;
+    const tpl = renderRangeControl({
+      id: "brightness-slider",
+      min: 0,
+      max: 100,
+      step: 1,
+      value: 50,
+      unit: "%",
+      onCommit: (v) => {
+        committed = v;
+      },
+    }) as { values?: readonly unknown[] };
+
+    const vals = tpl.values ?? [];
+    const handlePointerDown = vals[10] as (ev: { currentTarget: unknown }) => void;
+    const handleLiveInput = vals[15] as (ev: { currentTarget: unknown }) => void;
+    const handleCommit = vals[16] as (ev: { currentTarget: unknown }) => void;
+
+    assert.equal(typeof handlePointerDown, "function");
+    assert.equal(typeof handleLiveInput, "function");
+    assert.equal(typeof handleCommit, "function");
+
+    const readoutInst = new RangeReadoutSafeDirective({
+      type: PartType.PROPERTY,
+      name: "textContent",
+    } as PartInfo);
+    const rangeInst = new RangeDragSafeDirective({
+      type: PartType.PROPERTY,
+      name: "value",
+    } as PartInfo);
+
+    let ariaValueText = "50%";
+    const fakeReadout = {
+      textContent: "50%",
+      classList: { contains: (c: string) => c === "kv-value" },
+      nextElementSibling: null as unknown,
+    };
+    const fakeInput = {
+      value: "50",
+      previousElementSibling: fakeReadout,
+      setAttribute: (k: string, v: string) => {
+        if (k === "aria-valuetext") ariaValueText = v;
+      },
+    };
+    fakeReadout.nextElementSibling = fakeInput;
+
+    const readoutPart = {
+      type: PartType.PROPERTY,
+      name: "textContent",
+      element: fakeReadout,
+    } as unknown as PropertyPart;
+    const rangePart = {
+      type: PartType.PROPERTY,
+      name: "value",
+      element: fakeInput,
+    } as unknown as PropertyPart;
+
+    handlePointerDown({ currentTarget: fakeInput });
+    fakeInput.value = "82";
+    handleLiveInput({ currentTarget: fakeInput });
+    assert.equal(fakeReadout.textContent, "82%");
+    assert.equal(ariaValueText, "82%");
+
+    rangeInst.update(rangePart, ["50"]);
+    readoutInst.update(readoutPart, ["50%"]);
+    assert.equal(fakeInput.value, "82");
+    assert.equal(fakeReadout.textContent, "82%");
+
+    handleCommit({ currentTarget: fakeInput });
+    assert.equal(committed, 82);
+
+    rangeInst.update(rangePart, ["80"]);
+    readoutInst.update(readoutPart, ["80%"]);
+    assert.equal(fakeInput.value, "80");
+    assert.equal(fakeReadout.textContent, "80%");
+  });
+
+  it("defaults bedtime_display to ambient_clock and renders Bedtime override note + jump action on #card-screensaver", () => {
+    const btSpec = DEVICE_PREF_SPECS_CATALOG.find((s) => s.key === "bedtime_display");
+    assert.equal(btSpec?.default, "ambient_clock");
+
+    const renderWithBedtime = (bedtimeActive: boolean) => {
+      const { store } = createHeadlessStore({
+        subentry_id: "sub_desk",
+        config: { bedtime_active: bedtimeActive, screensaver_mode: "always" },
+        device_prefs: [
+          {
+            key: "screensaver_mode",
+            label: "Screensaver mode",
+            domain: "select",
+            section: "display",
+            value: "always",
+            options: ["docked_only", "always", "never"],
+            group_tier: "behavior",
+          },
+          {
+            key: "bedtime_active",
+            label: "Bedtime mode",
+            domain: "switch",
+            section: "power",
+            value: bedtimeActive,
+            group_tier: null,
+          },
+        ],
+      });
+      const opened: Array<[string, string | undefined]> = [];
+      store.openDeviceSection = (section: string, focusId?: string) => {
+        opened.push([section, focusId]);
+      };
+      const tpl = renderDeviceDisplayView(store);
+      const htmlStr = flattenWithDirectives(tpl);
+      const jumpHandler = findClickHandlerForId(tpl, "btn-open-bedtime-mode");
+      store.hostDisconnected();
+      return { htmlStr, jumpHandler, opened };
+    };
+
+    const offRes = renderWithBedtime(false);
+    assert.equal(offRes.htmlStr.includes('id="btn-open-bedtime-mode"'), false);
+    assert.equal(offRes.htmlStr.includes("controlling automatic idle display"), false);
+    assert.equal(offRes.jumpHandler, null);
+
+    const onRes = renderWithBedtime(true);
+    assert.equal(onRes.htmlStr.includes('id="btn-open-bedtime-mode"'), true);
+    assert.equal(onRes.htmlStr.includes("controlling automatic idle display"), true);
+    assert.ok(onRes.jumpHandler);
+    onRes.jumpHandler();
+    assert.deepEqual(onRes.opened, [["power", "card-bedtime-mode"]]);
   });
 });

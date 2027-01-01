@@ -82,6 +82,7 @@ from tests.helpers import (
     register_common_target_services,
     register_device,
     register_entity,
+    seed_ma_player,
 )
 
 
@@ -90,66 +91,6 @@ def _encode_png(img: Image.Image) -> bytes:
     buf = io.BytesIO()
     img.save(buf, format="PNG")
     return buf.getvalue()
-
-
-def _seed_ma_player(
-    hass: Any,
-    *,
-    entry_id: str = "entry_ma_cov",
-    ma_entity: str = "media_player.ma_pocket",
-    queue_id: str = "ma_queue_pocket",
-    mac: str = "aa:bb:cc:dd:ee:01",
-    runtime_data: Any = None,
-    state: str = STATE_PLAYING,
-    extra_attrs: dict[str, Any] | None = None,
-) -> Any:
-    """Register a loaded Music Assistant entry, MAC-matched Device, entity, and live state."""
-    ma_entry = hass.config_entries.async_get_entry(entry_id)
-    if ma_entry is None:
-        ma_entry = add_mock_entry(
-            hass,
-            domain="music_assistant",
-            title="Music Assistant",
-            entry_id=entry_id,
-            data={},
-        )
-        if hasattr(ma_entry, "mock_state"):
-            ma_entry.mock_state(hass, ConfigEntryState.LOADED)
-    if runtime_data is not None:
-        ma_entry.runtime_data = runtime_data
-
-    ma_dev = register_device(
-        hass,
-        config_entry_id=ma_entry.entry_id,
-        entry_domain="music_assistant",
-        connections={(dr.CONNECTION_NETWORK_MAC, mac)},
-        identifiers={("music_assistant", queue_id)},
-        name=f"MA {queue_id}",
-        manufacturer="Latter",
-    )
-    register_entity(
-        hass,
-        ma_entity,
-        platform="music_assistant",
-        device_id=ma_dev.id,
-        config_entry=ma_entry,
-        unique_id=queue_id,
-        original_name=f"MA {queue_id}",
-    )
-    attrs: dict[str, Any] = {
-        "friendly_name": f"MA {queue_id}",
-        "active_queue": queue_id,
-        "media_title": "Would?",
-        "media_artist": "Alice In Chains",
-        "media_album_name": "Dirt",
-        "media_content_id": "library://track/843",
-        "media_content_type": "music",
-        "supported_features": 1 | 2 | 4 | 8 | 16 | 32 | 1024 | 16384 | 262144 | 524288,
-    }
-    if extra_attrs is not None:
-        attrs.update(extra_attrs)
-    hass.states.async_set(ma_entity, state, attrs)
-    return ma_entry
 
 
 def test_media_cache_validation_mask_eviction_and_transcode_transforms() -> None:
@@ -532,7 +473,7 @@ async def test_playback_queue_state_listeners_and_coordinator_commands(
             player_queues=SimpleNamespace(get=_boom_get),
             players=SimpleNamespace(get=lambda _uid: None),
         )
-        ma_entry = _seed_ma_player(
+        ma_entry = seed_ma_player(
             hass,
             runtime_data=SimpleNamespace(mass=mass_boom),
             extra_attrs={
@@ -700,7 +641,7 @@ async def test_playback_queue_state_listeners_and_coordinator_commands(
             config_entry_id="esp_entry_kitchen",
         )
         hass.states.async_set("media_player.kitchen_spk", STATE_IDLE)
-        _seed_ma_player(
+        seed_ma_player(
             hass,
             entry_id="entry_ma_cov",
             ma_entity="media_player.ma_kitchen",
@@ -908,7 +849,7 @@ async def test_state_payload_caps_fallbacks_artwork_and_queue_count(
         assert attrs3["media_type"] == "podcast"
 
         # 4. Volume & mute fall back to MA counterpart attributes when local speaker omits them
-        _seed_ma_player(
+        seed_ma_player(
             hass,
             entry_id="entry_ma_state_payload",
             ma_entity="media_player.ma_pocket",
@@ -1212,7 +1153,7 @@ async def test_linking_hub_peers_pending_sendspin_cache_and_healing(
         domain_data.healing_ma_links = False
 
         # 6. Seed MA player, verify exact suggestion and heal rebind + notify when tracked_ma_counterpart changes
-        _seed_ma_player(
+        seed_ma_player(
             hass,
             entry_id="entry_ma_heal",
             ma_entity="media_player.ma_pocket",
@@ -1262,7 +1203,7 @@ async def test_linking_hub_peers_pending_sendspin_cache_and_healing(
             assert heal_spy.call_count == 0
 
             # Dynamically register a brand-new MA entity -> listener auto-rebinds and heals on transition.
-            _seed_ma_player(
+            seed_ma_player(
                 hass,
                 entry_id="entry_ma_heal",
                 ma_entity="media_player.ma_dynamic",
@@ -1365,7 +1306,7 @@ async def test_playback_podcast_start_item_respects_sort_pref(
     assert coord is not None
     ma_calls: list[dict[str, Any]] = []
     try:
-        _seed_ma_player(
+        seed_ma_player(
             hass,
             entry_id="entry_ma_pod_start",
             ma_entity="media_player.ma_pocket",
@@ -1559,7 +1500,7 @@ async def test_radio_stream_song_vs_station_favorite_lifecycle(
             music=SimpleNamespace(set_item_favorite=_set_fav),
         )
     )
-    ma_entry = _seed_ma_player(
+    ma_entry = seed_ma_player(
         hass,
         entry_id="entry_ma_radio",
         ma_entity="media_player.ma_radio",

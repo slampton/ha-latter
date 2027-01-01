@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
+import time
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 from homeassistant.components import camera as ha_camera
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from PIL import Image
 import pytest
@@ -17,94 +21,36 @@ from custom_components.latter.cameras import (
     ingest_tiers as tiers_mod,
     transcode as transcode_mod,
 )
-from custom_components.latter.cameras.stream_hub import LatterCameraStreamHub
+from custom_components.latter.cameras.stream_hub import _MAX_CONCURRENT_GRID_PRODUCERS, LatterCameraStreamHub
 from custom_components.latter.cameras.transcode import (
     MAX_CONCURRENT_VIDEO_INGESTS,
     CameraFetchError,
     CameraIngest,
     CameraIngestLimitError,
+    CameraSubscriber,
     compose_grid_frame,
     compute_grid_cell_size,
     format_mjpeg_chunk,
-    inspect_jpeg_header,
 )
-from tests.helpers import install_camera_mocks, make_jpeg_bytes
+from custom_components.latter.const import CONF_CAMERA_ENTITIES
+from custom_components.latter.coordinator.intercom_state import IntercomSession
+from custom_components.latter.http.camera_views import _allowed_camera_entities_for_device
+from custom_components.latter.hub_registry import get_global_config
+from custom_components.latter.intercom.call_hub import CallHub
+from custom_components.latter.intercom.session import CallParticipant, CallSession
+from custom_components.latter.media_cache import MediaBudgetManager
+from tests.helpers import (
+    FakeFfmpegStdout,
+    FakeFfmpegSubproc,
+    install_camera_mocks,
+    jpeg_dimensions,
+    make_baseline_420_jpeg,
+    make_jpeg_bytes,
+)
 
 
-def _make_baseline_420_jpeg(width: int, height: int) -> bytes:
-    """Build a valid Baseline 4:2:0 JPEG via Pillow with SOF0 stub fallback."""
-    real_raw = make_jpeg_bytes(width, height, (36, 92, 148))
-    is_b420, rw, rh = inspect_jpeg_header(real_raw)
-    if is_b420 and rw == width and rh == height:
-        return real_raw
-    sof0 = (
-        b"\xff\xc0"
-        + (17).to_bytes(2, "big")
-        + b"\x08"
-        + height.to_bytes(2, "big")
-        + width.to_bytes(2, "big")
-        + b"\x03"
-        + b"\x01\x22\x00"
-        + b"\x02\x11\x01"
-        + b"\x03\x11\x01"
-    )
-    sos = b"\xff\xda\x00\x08\x01\x01\x00\x00?\x00\x00"
-    return b"\xff\xd8" + sof0 + sos + b"\xff\xd9"
-
-
-def _jpeg_size(raw: bytes) -> tuple[int, int]:
-    _is_b420, w, h = inspect_jpeg_header(raw)
-    if w > 0 and h > 0:
-        return w, h
-    with Image.open(io.BytesIO(raw)) as im:
-        return im.size
-
-
-class _FakeStdout:
-    """Async byte stream feeding chunks on demand like an FFmpeg stdout pipe."""
-
-    def __init__(self, chunks: list[bytes], *, stall_after: bool = False) -> None:
-        self._chunks = list(chunks)
-        self._stall_after = stall_after
-        self._closed = False
-        self._gate = asyncio.Event()
-
-    def close(self) -> None:
-        self._closed = True
-        self._gate.set()
-
-    async def read(self, _n: int = 32768) -> bytes:
-        if self._chunks:
-            await asyncio.sleep(0.001)
-            return self._chunks.pop(0)
-        if self._stall_after and not self._closed:
-            await self._gate.wait()
-        return b""
-
-
-class _FakeSubprocess:
-    """Minimal asyncio.subprocess.Process double recording terminate/kill calls."""
-
-    def __init__(self, chunks: list[bytes], *, stall_after: bool = True) -> None:
-        self.stdout = _FakeStdout(chunks, stall_after=stall_after)
-        self.returncode: int | None = None
-        self.terminated = False
-        self.killed = False
-
-    def terminate(self) -> None:
-        self.terminated = True
-        self.returncode = 0
-        self.stdout.close()
-
-    def kill(self) -> None:
-        self.killed = True
-        self.returncode = -9
-        self.stdout.close()
-
-    async def wait(self) -> int:
-        if self.returncode is None:
-            self.returncode = 0
-        return self.returncode
+def _make_stalling_ffmpeg_proc(chunks: list[bytes], *, stall_after: bool = True) -> FakeFfmpegSubproc:
+    return FakeFfmpegSubproc(chunks, stall_after=stall_after)
 
 
 async def test_rtsp_tier_1_ingest_fanout_and_zero_copy(
@@ -119,13 +65,13 @@ async def test_rtsp_tier_1_ingest_fanout_and_zero_copy(
     )
     monkeypatch.setattr(transcode_mod.shutil, "which", lambda _cmd: "/usr/bin/ffmpeg")
 
-    frame_a = _make_baseline_420_jpeg(464, 256)
-    frame_b = _make_baseline_420_jpeg(464, 256)
-    spawned: list[_FakeSubprocess] = []
+    frame_a = make_baseline_420_jpeg(464, 256)
+    frame_b = make_baseline_420_jpeg(464, 256)
+    spawned: list[_make_stalling_ffmpeg_proc] = []
 
-    async def _fake_exec(*cmd: str, **_kwargs: Any) -> _FakeSubprocess:
+    async def _fake_exec(*cmd: str, **_kwargs: Any) -> _make_stalling_ffmpeg_proc:
         _ = cmd
-        proc = _FakeSubprocess(
+        proc = _make_stalling_ffmpeg_proc(
             [format_mjpeg_chunk(frame_a), format_mjpeg_chunk(frame_b)],
             stall_after=True,
         )
@@ -163,7 +109,7 @@ async def test_rtsp_tier_1_ingest_fanout_and_zero_copy(
         s_frame = await anext(gen_secondary)
         assert len(spawned) == 1
         assert transcode_calls == [(240, 240)]
-        sw, sh = _jpeg_size(s_frame)
+        sw, sh = jpeg_dimensions(s_frame)
         assert sw <= 240 and sh <= 240 and sw % 16 == 0 and sh % 16 == 0
 
         await gen_primary.aclose()
@@ -180,7 +126,7 @@ async def test_mjpeg_tier2_fallback_when_no_rtsp(
     hass: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """When `async_get_stream_source` returns None, hub cascades to Tier 2 `camera.async_get_mjpeg_stream`."""
-    raw_frame = _make_baseline_420_jpeg(320, 192)
+    raw_frame = make_baseline_420_jpeg(320, 192)
     mjpeg_payload = format_mjpeg_chunk(raw_frame)
 
     async def _fake_mjpeg_stream(_hass: Any, _request: Any, entity_id: str) -> Any:
@@ -217,7 +163,7 @@ async def test_snapshot_tier3_fallback_when_no_rtsp_or_mjpeg(
         )
         frame = await anext(gen)
         assert frame.startswith(b"\xff\xd8")
-        w, h = _jpeg_size(frame)
+        w, h = jpeg_dimensions(frame)
         assert w % 16 == 0 and h % 16 == 0 and w <= 320 and h <= 240
         assert hub._ingests["camera.cloud_cam"].source_tier == "snapshot"
         await gen.aclose()
@@ -260,7 +206,7 @@ async def test_grid_compositor_with_one_offline_camera(
         assert chunk.startswith(b"--latterframe\r\n")
         assert b"Content-Length: " in chunk
         jpeg_bytes = chunk.split(b"\r\n\r\n", 1)[1][:-2]
-        assert _jpeg_size(jpeg_bytes) == (800, 480)
+        assert jpeg_dimensions(jpeg_bytes) == (800, 480)
         await grid_gen.aclose()
     finally:
         await hub.async_shutdown()
@@ -276,7 +222,7 @@ async def test_grid_compositor_with_one_offline_camera(
         466,
         fit="contain",
     )
-    assert _jpeg_size(direct) == (464, 464)
+    assert jpeg_dimensions(direct) == (464, 464)
 
 
 async def test_instant_snapshot_warm_hit_and_cold_miss(
@@ -304,7 +250,7 @@ async def test_instant_snapshot_warm_hit_and_cold_miss(
         cold_bytes, was_warm = await hub.async_get_snapshot("camera.patio", 466, 466)
         assert was_warm is False
         assert fetch_count == 1
-        assert _jpeg_size(cold_bytes) == (464, 256)
+        assert jpeg_dimensions(cold_bytes) == (464, 256)
 
         # Start a stream so the ingest is warm
         gen = hub.async_iter_stream_frames("camera.patio", 466, 466, fps=10)
@@ -376,8 +322,8 @@ async def test_cold_rtsp_snapshot_primer_and_lru_idle_eviction(
     hass: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Cold RTSP emits an instant parallel snapshot primer, and idle warm ingests evict LRU when full."""
-    live_jpeg = _make_baseline_420_jpeg(464, 256)
-    snap_jpeg = _make_baseline_420_jpeg(464, 256)
+    live_jpeg = make_baseline_420_jpeg(464, 256)
+    snap_jpeg = make_baseline_420_jpeg(464, 256)
     install_camera_mocks(
         monkeypatch,
         images={"camera.slow_rtsp": snap_jpeg, "camera.cam_two": snap_jpeg},
@@ -502,15 +448,15 @@ async def test_offline_stream_fast_fail_grid_429_and_rtsp_fallback(
         images["camera.flaky"] = make_jpeg_bytes(320, 240)
         rtsp_calls = 0
 
-        async def _flaky_exec(*_cmd: str, **_kw: Any) -> _FakeSubprocess:
+        async def _flaky_exec(*_cmd: str, **_kw: Any) -> _make_stalling_ffmpeg_proc:
             nonlocal rtsp_calls
             rtsp_calls += 1
             if rtsp_calls == 1:
-                return _FakeSubprocess(
-                    [format_mjpeg_chunk(_make_baseline_420_jpeg(320, 240))],
+                return _make_stalling_ffmpeg_proc(
+                    [format_mjpeg_chunk(make_baseline_420_jpeg(320, 240))],
                     stall_after=False,
                 )
-            return _FakeSubprocess([], stall_after=False)
+            return _make_stalling_ffmpeg_proc([], stall_after=False)
 
         monkeypatch.setattr(asyncio, "create_subprocess_exec", _flaky_exec)
         orig_sleep = asyncio.sleep
@@ -548,9 +494,9 @@ async def test_grid_shared_producer_and_dirty_frame_skip(
 
     monkeypatch.setattr(grid_hub_mod, "compose_grid_frame", _spy_compose)
 
-    frame_a1 = _make_baseline_420_jpeg(384, 224)
-    frame_a2 = _make_baseline_420_jpeg(384, 224)
-    frame_b1 = _make_baseline_420_jpeg(384, 224)
+    frame_a1 = make_baseline_420_jpeg(384, 224)
+    frame_a2 = make_baseline_420_jpeg(384, 224)
+    frame_b1 = make_baseline_420_jpeg(384, 224)
 
     hub = LatterCameraStreamHub(hass, idle_timeout_s=5.0)
     try:
@@ -592,7 +538,7 @@ async def test_grid_shared_producer_and_dirty_frame_skip(
 
         f1, f2, f3 = await asyncio.gather(anext(gen1), anext(gen2), anext(gen3))
         assert f1 == f2 == f3
-        assert _jpeg_size(f1) == (800, 480)
+        assert jpeg_dimensions(f1) == (800, 480)
         assert len(hub._grid_producers) == 1
         assert compose_calls == 1
 
@@ -643,17 +589,17 @@ async def test_native_snapshot_no_size_hints_and_restart_holdback(
     monkeypatch.setattr(transcode_mod.shutil, "which", lambda _cmd: "/usr/bin/ffmpeg")
 
     # 1) RTSP Tier 1: warm Grid (224x144) -> Single (464x464) holds back stale Grid frame until restarted FFmpeg emits
-    grid_frame = _make_baseline_420_jpeg(224, 128)
-    full_frame = _make_baseline_420_jpeg(464, 256)
+    grid_frame = make_baseline_420_jpeg(224, 128)
+    full_frame = make_baseline_420_jpeg(464, 256)
     spawn_idx = 0
 
-    async def _fake_exec(*cmd: str, **_kwargs: Any) -> _FakeSubprocess:
+    async def _fake_exec(*cmd: str, **_kwargs: Any) -> _make_stalling_ffmpeg_proc:
         nonlocal spawn_idx
         _ = cmd
         spawn_idx += 1
         if spawn_idx == 1:
-            return _FakeSubprocess([format_mjpeg_chunk(grid_frame)], stall_after=True)
-        return _FakeSubprocess([format_mjpeg_chunk(full_frame)], stall_after=True)
+            return _make_stalling_ffmpeg_proc([format_mjpeg_chunk(grid_frame)], stall_after=True)
+        return _make_stalling_ffmpeg_proc([format_mjpeg_chunk(full_frame)], stall_after=True)
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", _fake_exec)
 
@@ -661,17 +607,17 @@ async def test_native_snapshot_no_size_hints_and_restart_holdback(
     try:
         gen_grid = hub.async_iter_stream_frames("camera.porch", 224, 144, fps=5, fit="contain")
         gf = await asyncio.wait_for(anext(gen_grid), timeout=2.0)
-        if _jpeg_size(gf) == (192, 144):
+        if jpeg_dimensions(gf) == (192, 144):
             gf = await asyncio.wait_for(anext(gen_grid), timeout=2.0)
-        assert _jpeg_size(gf) == (224, 128)
+        assert jpeg_dimensions(gf) == (224, 128)
         assert hub._rtsp_output_dims.get(("camera.porch", 224, 144, "contain", 0)) == (224, 128)
 
         # Single attaches while Grid ingest is warm at 224x144 -> must NOT emit 224x128 stale frame
         gen_single = hub.async_iter_stream_frames("camera.porch", 464, 464, fps=10, fit="contain")
         sf = await asyncio.wait_for(anext(gen_single), timeout=2.0)
-        if _jpeg_size(sf) == (464, 352):
+        if jpeg_dimensions(sf) == (464, 352):
             sf = await asyncio.wait_for(anext(gen_single), timeout=2.0)
-        assert _jpeg_size(sf) == (464, 256)
+        assert jpeg_dimensions(sf) == (464, 256)
         assert hub._rtsp_output_dims.get(("camera.porch", 464, 464, "contain", 0)) == (464, 256)
 
         await gen_grid.aclose()
@@ -680,24 +626,24 @@ async def test_native_snapshot_no_size_hints_and_restart_holdback(
         assert len(hub._ingests) == 0
 
         # 2) Cold restart with slow RTSP: primer runs with cached exact_size=(464, 256) despite 4:3 snapshot
-        async def _slow_exec(*_cmd: str, **_kwargs: Any) -> _FakeSubprocess:
-            return _FakeSubprocess([], stall_after=True)
+        async def _slow_exec(*_cmd: str, **_kwargs: Any) -> _make_stalling_ffmpeg_proc:
+            return _make_stalling_ffmpeg_proc([], stall_after=True)
 
         monkeypatch.setattr(asyncio, "create_subprocess_exec", _slow_exec)
         gen_cold = hub.async_iter_stream_frames("camera.porch", 464, 464, fps=10, fit="contain")
         primer_frame = await asyncio.wait_for(anext(gen_cold), timeout=2.0)
-        assert _jpeg_size(primer_frame) == (464, 256)
+        assert jpeg_dimensions(primer_frame) == (464, 256)
         await gen_cold.aclose()
 
         # 3) Tier 3 Snapshot camera: Grid -> Single upgrade clears restart_event without stalling
         monkeypatch.setattr(ha_camera, "async_get_mjpeg_stream", None, raising=False)
         gen_t3_grid = hub.async_iter_stream_frames("camera.snap_only", 224, 144, fps=5, fit="contain")
         t3_gf = await asyncio.wait_for(anext(gen_t3_grid), timeout=2.0)
-        assert _jpeg_size(t3_gf)[0] <= 224
+        assert jpeg_dimensions(t3_gf)[0] <= 224
 
         gen_t3_single = hub.async_iter_stream_frames("camera.snap_only", 464, 464, fps=5, fit="contain")
         t3_sf = await asyncio.wait_for(anext(gen_t3_single), timeout=2.0)
-        assert _jpeg_size(t3_sf) == (464, 352)
+        assert jpeg_dimensions(t3_sf) == (464, 352)
         await gen_t3_grid.aclose()
         await gen_t3_single.aclose()
 
@@ -812,15 +758,15 @@ async def test_grid_primer_warm_single_and_restart_holdback(
         if url.endswith("/driveway"):
             if "scale=336:256:" in cmd[cmd.index("-vf") + 1]:
                 return _GatedProc([format_mjpeg_chunk(rtsp_16x9_grid)], rtsp_gate)
-            return _FakeSubprocess([format_mjpeg_chunk(rtsp_16x9_single)], stall_after=True)
+            return _make_stalling_ffmpeg_proc([format_mjpeg_chunk(rtsp_16x9_single)], stall_after=True)
         if url.endswith("/front_door"):
             if "scale=336:256:" in cmd[cmd.index("-vf") + 1]:
                 return _GatedProc([format_mjpeg_chunk(rtsp_4x3_grid)], rtsp_gate)
-            return _FakeSubprocess([format_mjpeg_chunk(rtsp_4x3_single)], stall_after=True)
+            return _make_stalling_ffmpeg_proc([format_mjpeg_chunk(rtsp_4x3_single)], stall_after=True)
         side_spawns += 1
         if side_spawns == 1:
-            return _FakeSubprocess([format_mjpeg_chunk(rtsp_side_rot90)], stall_after=True)
-        return _FakeSubprocess([format_mjpeg_chunk(rtsp_side_grid)], stall_after=True)
+            return _make_stalling_ffmpeg_proc([format_mjpeg_chunk(rtsp_side_rot90)], stall_after=True)
+        return _make_stalling_ffmpeg_proc([format_mjpeg_chunk(rtsp_side_grid)], stall_after=True)
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", _fake_exec)
 
@@ -879,7 +825,7 @@ async def test_grid_primer_warm_single_and_restart_holdback(
             "camera.side_yard", 720, 720, fps=10, fit="contain", rot=90
         )
         rot_frame = await asyncio.wait_for(anext(gen_rot), timeout=2.0)
-        assert _jpeg_size(rot_frame) == (400, 720)
+        assert jpeg_dimensions(rot_frame) == (400, 720)
         await gen_rot.aclose()
 
         gen_rot_grid = hub.async_iter_grid_frames(
@@ -898,8 +844,8 @@ async def test_warm_grid_to_single_upgrade_instant_primer_and_nonblocking_reap(
 ) -> None:
     """Warm Grid->Single upgrade emits an instant upgraded primer without blocking on slow old-proc exit or IDR wait."""
     snap_16x9 = make_jpeg_bytes(1280, 720)
-    grid_frame = _make_baseline_420_jpeg(240, 240)
-    single_live_frame = _make_baseline_420_jpeg(720, 400)
+    grid_frame = make_baseline_420_jpeg(240, 240)
+    single_live_frame = make_baseline_420_jpeg(720, 400)
     release_single_idr = asyncio.Event()
     slow_term_wait_done = asyncio.Event()
     stream_source_calls = 0
@@ -921,7 +867,7 @@ async def test_warm_grid_to_single_upgrade_instant_primer_and_nonblocking_reap(
 
     class _SlowTermProc:
         def __init__(self) -> None:
-            self.stdout = _FakeStdout([format_mjpeg_chunk(grid_frame)], stall_after=True)
+            self.stdout = FakeFfmpegStdout([format_mjpeg_chunk(grid_frame)], stall_after=True)
             self.returncode: int | None = None
             self.terminated = False
             self.killed = False
@@ -996,7 +942,7 @@ async def test_warm_grid_to_single_upgrade_instant_primer_and_nonblocking_reap(
             "camera.front_door", 240, 240, fps=2, fit="fill"
         )
         gf = await asyncio.wait_for(anext(gen_grid), timeout=1.0)
-        assert _jpeg_size(gf) == (240, 240)
+        assert jpeg_dimensions(gf) == (240, 240)
         assert stream_source_calls == 1
 
         # Upgrade to Single (720x720 contain @ 12 fps) while old FFmpeg takes 1.2s to exit and new RTSP awaits IDR
@@ -1004,7 +950,7 @@ async def test_warm_grid_to_single_upgrade_instant_primer_and_nonblocking_reap(
             "camera.front_door", 720, 720, fps=12, fit="contain"
         )
         primer_frame = await asyncio.wait_for(anext(gen_single), timeout=0.6)
-        assert _jpeg_size(primer_frame) == (720, 400)
+        assert jpeg_dimensions(primer_frame) == (720, 400)
         assert spawned[0].terminated is True
         assert not slow_term_wait_done.is_set()
         assert stream_source_calls == 1
@@ -1019,3 +965,328 @@ async def test_warm_grid_to_single_upgrade_instant_primer_and_nonblocking_reap(
     finally:
         await hub.async_shutdown()
     assert slow_term_wait_done.is_set()
+
+
+@pytest.mark.asyncio
+async def test_alert_camera_ttl_and_stream_exclusion(
+    hass: HomeAssistant,
+) -> None:
+    """Ephemeral alert camera expires on TTL/dismiss and never widens live MJPEG streams."""
+    coord = SimpleNamespace(
+        hass=hass,
+        device_slug="desk_1",
+        get_opt=lambda _k, d=None: d,
+        transport=SimpleNamespace(
+            build_camera_snapshot_url=lambda cam, cache_bust="": f"/snap/{cam}?v={cache_bust}"
+        ),
+        prefs=SimpleNamespace(visible_camera_entities=["camera.visible_front"]),
+        schedule_persist_runtime_state=lambda: None,
+        async_send_device_command=AsyncMock(return_value=True),
+    )
+    ic = IntercomSession(coord)  # type: ignore[arg-type]
+    coord.intercom = ic
+
+    ic.async_dispatch_notification(
+        "Door", "Motion", duration=5, camera_entity="camera.unlisted_porch"
+    )
+    # Snapshot allows unexpired alert camera; live stream strictly excludes it
+    assert "camera.unlisted_porch" in _allowed_camera_entities_for_device(
+        coord, include_alert_camera=True  # type: ignore[arg-type]
+    )
+    assert "camera.unlisted_porch" not in _allowed_camera_entities_for_device(
+        coord, include_alert_camera=False  # type: ignore[arg-type]
+    )
+
+    # Expiry revokes snapshot access immediately
+    ic.alert_camera_expires_mono = time.monotonic() - 1.0
+    assert "camera.unlisted_porch" not in _allowed_camera_entities_for_device(
+        coord, include_alert_camera=True  # type: ignore[arg-type]
+    )
+
+    # Dismissing alert clears ephemeral camera grant
+    ic.async_dispatch_notification(
+        "Door", "Ring", duration=10, camera_entity="camera.unlisted_porch"
+    )
+    assert ic.active_alert_camera_entity == "camera.unlisted_porch"
+    await ic.async_dismiss_alert()
+    assert ic.active_alert_camera_entity == ""
+
+
+@pytest.mark.asyncio
+async def test_targeted_camera_revocation_preserves_device_intercom(
+    hass: HomeAssistant,
+) -> None:
+    """Removing camera.side revokes only camera.side streams/doorbell calls, preserving Device calls."""
+    cam_hub = LatterCameraStreamHub(hass, media_budget=MediaBudgetManager())
+    assert cam_hub._max_concurrent_ingests == 6  # Matches disjoint MediaBudgetManager video cap
+
+    ev_front = cam_hub._register_stream_handle("sub_1", ("camera.front",))
+    ev_side = cam_hub._register_stream_handle("sub_1", ("camera.side",))
+    revoked = cam_hub.revoke_device_streams("sub_1", removed_cameras={"camera.side"})
+    assert revoked == 1
+    assert ev_side.is_set()
+    assert not ev_front.is_set()
+
+    call_hub = CallHub(hass)
+    dev_sess = CallSession(
+        call_id="c_dev",
+        kind="device",
+        state="active",
+        caller_subentry_id="sub_1",
+        target_id="b",
+        target_name="B",
+        participants={
+            "sub_1": CallParticipant("sub_1", "a", "A", duplex="full"),
+            "sub_2": CallParticipant("sub_2", "b", "B", duplex="full"),
+        },
+    )
+    door_sess = CallSession(
+        call_id="c_door",
+        kind="doorbell",
+        state="active",
+        caller_subentry_id="sub_1",
+        target_id="camera.side",
+        target_name="Side Door",
+        camera_entity="camera.side",
+        participants={"sub_1": CallParticipant("sub_1", "a", "A", duplex="full")},
+    )
+    call_hub._sessions["c_dev"] = dev_sess
+    call_hub._sessions["c_door"] = door_sess
+
+    ended = await call_hub.async_revoke_doorbell_calls_for_cameras(
+        {"camera.side"}, subentry_id="sub_1"
+    )
+    assert ended == 1
+    assert "c_door" not in call_hub._sessions
+    assert "c_dev" in call_hub._sessions
+
+
+async def test_grid_producer_cap_reservation_is_atomic(hass: Any) -> None:
+    """Concurrent _subscribe_grid calls cannot exceed _MAX_CONCURRENT_GRID_PRODUCERS."""
+    hub = LatterCameraStreamHub(hass)
+    gate = asyncio.Event()
+
+    async def _slow_slots(
+        cams: list[str], _profile: tuple[int, int, int], _fit: str
+    ) -> tuple[list[Any], None]:
+        await gate.wait()
+        return [None for _ in cams], None
+
+    hub._async_subscribe_grid_slots = _slow_slots  # type: ignore[method-assign]
+    tasks = [
+        asyncio.create_task(
+            hub._subscribe_grid(
+                (f"camera.c{i}",), (f"C{i}",), 320, 240, 5, "contain", 10.0
+            )
+        )
+        for i in range(_MAX_CONCURRENT_GRID_PRODUCERS + 2)
+    ]
+    await asyncio.sleep(0)
+    gate.set()
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+    limit_errors = [r for r in results if isinstance(r, CameraIngestLimitError)]
+    assert len(limit_errors) == 2
+    assert hub._grid_reservations == 0
+    await hub.async_shutdown()
+
+
+@pytest.mark.asyncio
+async def test_stream_hub_grid_cap_and_downscale(
+    hass: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Grid slot rollback, 4-grid producer cap + lock eviction, and downscale restart."""
+    install_camera_mocks(
+        monkeypatch,
+        images={
+            "camera.c1": make_jpeg_bytes(320, 240),
+            "camera.c2": make_jpeg_bytes(320, 240),
+        },
+        streams={},
+    )
+    async def _no_mjpeg(*_a: Any, **_kw: Any) -> None:
+        return None
+
+    monkeypatch.setattr(ha_camera, "async_get_mjpeg_stream", _no_mjpeg)
+
+    hub = LatterCameraStreamHub(hass, max_concurrent_ingests=4, idle_timeout_s=5.0)
+    try:
+        # Rollback already-subscribed slots when a later slot raises BaseException
+        subscribed_calls = 0
+        orig_sub = hub._subscribe
+
+        async def _fail_second_slot(
+            *args: Any, **kwargs: Any
+        ) -> tuple[CameraIngest, CameraSubscriber]:
+            nonlocal subscribed_calls
+            subscribed_calls += 1
+            if subscribed_calls == 2:
+                raise asyncio.CancelledError("slot 2 cancelled")
+            return await orig_sub(*args, **kwargs)
+
+        with monkeypatch.context() as mp:
+            mp.setattr(hub, "_subscribe", _fail_second_slot)
+            with pytest.raises(asyncio.CancelledError):
+                await hub._async_subscribe_grid_slots(
+                    ["camera.c1", "camera.c2"], (240, 144, 5), "contain"
+                )
+        ing_c1 = hub._ingests.get("camera.c1")
+        assert ing_c1 is None or len(ing_c1.subscribers) == 0
+
+        # Downscale restart when a larger subscriber leaves and only a smaller remains
+        ing_s, sub_large = await hub._subscribe("camera.c1", 640, 360, 10, fit="contain")
+        _, sub_small = await hub._subscribe("camera.c1", 320, 192, 5, fit="contain")
+        ing_s.restart_event.clear()
+        hub._unsubscribe(ing_s, sub_large)
+        assert ing_s.restart_event.is_set() is True
+        hub._unsubscribe(ing_s, sub_small)
+        await hub._async_stop_ingest(ing_s)
+
+        # Grid producer cap = 4 + _grid_locks eviction
+        assert _MAX_CONCURRENT_GRID_PRODUCERS == 4
+        try:
+            for idx in range(_MAX_CONCURRENT_GRID_PRODUCERS):
+                fake_key = (f"camera.g{idx}",), 480, 288, 5, 0, ()
+                hub._grid_producers[fake_key] = SimpleNamespace(
+                    key=fake_key, subscribers=set(), idle_task=None, task=None, closed=False
+                )  # type: ignore[assignment]
+            with pytest.raises(CameraIngestLimitError):
+                gen = hub.async_iter_grid_frames(["camera.c1"], 480, 288, fps=5)
+                await gen.__anext__()
+        finally:
+            hub._grid_producers.clear()
+        assert len(hub._grid_locks) == 0
+
+        # F10: single-frame grid snapshot helper produces valid baseline JPEG
+        snap, _ = await hub.async_get_grid_snapshot(
+            ["camera.c1", "camera.c2"], 480, 288, label_overrides={"camera.c1": "Porch"}
+        )
+        with Image.open(io.BytesIO(snap)) as grid_im:
+            assert grid_im.size == (480, 288)
+            assert grid_im.info.get("progressive", 0) == 0
+    finally:
+        await hub.async_shutdown()
+
+
+@pytest.mark.asyncio
+async def test_camera_view_screensaver_contract_and_wire_encoding(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """D-104/D-119: Camera View screensaver prefs, area_context field 44, validation, groups & backup."""
+    from custom_components.latter.backup import DEVICE_CONFIG_EXPORT_KEYS
+    from custom_components.latter.const import (
+        CONF_SCREENSAVER_CAMERA_ENTITY,
+        CONF_SCREENSAVER_CAMERA_GRID_ENTITIES,
+    )
+    from custom_components.latter.groups.device_groups import (
+        GROUP_DISPLAY_DEVICE_KEYS,
+        default_group_baseline_config,
+        resolve_behavior_key_value,
+    )
+    from custom_components.latter.protocol_specs import DEVICE_PREF_SPEC_MAP
+    from custom_components.latter.select import _DISPLAY_TIER_B_SELECTS
+    from custom_components.latter.studio.domains.common import (
+        StudioCommandError,
+        validate_device_camera_lists,
+    )
+    from custom_components.latter.studio.settings_cleaners import (
+        SettingsScopeError,
+        clean_device_settings,
+    )
+
+    assert "camera_view" in DEVICE_PREF_SPEC_MAP["screensaver_style"].options
+    assert DEVICE_PREF_SPEC_MAP["screensaver_camera_layout"].options == ("grid", "single")
+    assert DEVICE_PREF_SPEC_MAP["screensaver_camera_layout"].default == "grid"
+    assert DEVICE_PREF_SPEC_MAP["screensaver_camera_clock"].default is False
+    assert "screensaver_camera_layout" in _DISPLAY_TIER_B_SELECTS
+    assert CONF_SCREENSAVER_CAMERA_ENTITY in DEVICE_CONFIG_EXPORT_KEYS
+    assert CONF_SCREENSAVER_CAMERA_GRID_ENTITIES in DEVICE_CONFIG_EXPORT_KEYS
+    assert CONF_SCREENSAVER_CAMERA_ENTITY in GROUP_DISPLAY_DEVICE_KEYS
+    assert CONF_SCREENSAVER_CAMERA_GRID_ENTITIES in GROUP_DISPLAY_DEVICE_KEYS
+
+    disp_base = default_group_baseline_config(include_display=True)
+    assert disp_base["screensaver_camera_layout"] == "grid"
+    assert disp_base["screensaver_camera_clock"] is False
+    assert disp_base[CONF_SCREENSAVER_CAMERA_ENTITY] == ""
+    assert disp_base[CONF_SCREENSAVER_CAMERA_GRID_ENTITIES] == []
+    assert (
+        resolve_behavior_key_value(
+            {CONF_SCREENSAVER_CAMERA_ENTITY: "camera.front"},
+            CONF_SCREENSAVER_CAMERA_ENTITY,
+        )
+        == "camera.front"
+    )
+    assert resolve_behavior_key_value(
+        {
+            CONF_SCREENSAVER_CAMERA_GRID_ENTITIES: [
+                "camera.a",
+                "camera.b",
+                "camera.c",
+                "camera.d",
+                "camera.e",
+            ]
+        },
+        CONF_SCREENSAVER_CAMERA_GRID_ENTITIES,
+    ) == ["camera.a", "camera.b", "camera.c", "camera.d"]
+
+    cleaned = clean_device_settings(
+        {
+            "screensaver_style": "camera_view",
+            "screensaver_camera_layout": "single",
+            "screensaver_camera_clock": True,
+            CONF_SCREENSAVER_CAMERA_ENTITY: "camera.front",
+            CONF_SCREENSAVER_CAMERA_GRID_ENTITIES: ["camera.front", "camera.back"],
+        }
+    )
+    assert cleaned["screensaver_style"] == "camera_view"
+    assert cleaned["screensaver_camera_layout"] == "single"
+    assert cleaned["screensaver_camera_clock"] is True
+    assert cleaned[CONF_SCREENSAVER_CAMERA_ENTITY] == "camera.front"
+    assert cleaned[CONF_SCREENSAVER_CAMERA_GRID_ENTITIES] == ["camera.front", "camera.back"]
+
+    with pytest.raises(SettingsScopeError):
+        clean_device_settings({CONF_SCREENSAVER_CAMERA_ENTITY: "light.kitchen"})
+
+    global_cfg = {CONF_CAMERA_ENTITIES: ["camera.front", "camera.back"]}
+    validate_device_camera_lists(
+        {
+            CONF_SCREENSAVER_CAMERA_ENTITY: "camera.front",
+            CONF_SCREENSAVER_CAMERA_GRID_ENTITIES: ["camera.back", "camera.front"],
+        },
+        global_cfg,
+    )
+    with pytest.raises(StudioCommandError):
+        validate_device_camera_lists(
+            {CONF_SCREENSAVER_CAMERA_ENTITY: "camera.unknown"},
+            global_cfg,
+        )
+    with pytest.raises(StudioCommandError):
+        validate_device_camera_lists(
+            {CONF_SCREENSAVER_CAMERA_GRID_ENTITIES: ["camera.unknown"]},
+            global_cfg,
+        )
+
+    entry, _sys_obj, coord = await setup_latter_hub(hass)
+    try:
+        sys_cfg = get_global_config(hass)
+        sys_cfg[CONF_CAMERA_ENTITIES] = ["camera.front", "camera.back", "camera.garage"]
+        coord.update_device_config(
+            {
+                **coord.device_data,
+                CONF_SCREENSAVER_CAMERA_ENTITY: "camera.back",
+                CONF_SCREENSAVER_CAMERA_GRID_ENTITIES: ["camera.garage", "camera.front"],
+            }
+        )
+        assert coord.prefs.build_screensaver_cameras() == {
+            "single": "camera.back",
+            "grid": ["camera.garage", "camera.front"],
+        }
+        _cam_st, cam_attrs = coord.domain_cache.get_cameras_catalog_payload()
+        cam_d = json.loads(str(cam_attrs["frames"][0]))["d"]
+        assert len(cam_d) == 8
+        assert "/api/latter/camera_grid/" in cam_d["camera_grid_url"]
+        assert cam_d["screensaver_cameras"] == {
+            "single": "camera.back",
+            "grid": ["camera.garage", "camera.front"],
+        }
+    finally:
+        assert await hass.config_entries.async_unload(entry.entry_id) is True

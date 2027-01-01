@@ -66,6 +66,7 @@ export function flattenWithDirectives(node: unknown): string {
         const templateFn = tpl.values[2] as (item: unknown, idx: number) => unknown;
         return items.map((item, idx) => flattenWithDirectives(templateFn(item, idx))).join("");
       }
+      return flattenWithDirectives(tpl.values);
     }
   }
   return "";
@@ -99,6 +100,23 @@ export interface HeadlessStoreHarness {
   store: StudioStore;
   wsLog: Array<Record<string, unknown>>;
   updateCount: () => number;
+  resetUpdates: () => void;
+}
+
+export function createMockHost(): ReactiveControllerHost & HTMLElement {
+  const controllers = new Set<ReactiveController>();
+  const host: ReactiveControllerHost & { isConnected: boolean } = {
+    isConnected: true,
+    addController(c) {
+      controllers.add(c);
+    },
+    removeController(c) {
+      controllers.delete(c);
+    },
+    requestUpdate() {},
+    updateComplete: Promise.resolve(true),
+  };
+  return host as unknown as ReactiveControllerHost & HTMLElement;
 }
 
 export function createHeadlessStore(initialPayload?: Partial<StudioStatePayload>): HeadlessStoreHarness {
@@ -299,7 +317,6 @@ export function createHeadlessStore(initialPayload?: Partial<StudioStatePayload>
     issues: [],
     ble_proxy_count: 2,
     discovered_ble_devices: [],
-    system_controls: [],
     device_groups: defaultGroups,
     system_config: {
       weather_entity: "weather.harbor",
@@ -371,6 +388,14 @@ export function createHeadlessStore(initialPayload?: Partial<StudioStatePayload>
   };
 
   store.ingestPayload(basePayload, false);
-  return { store, wsLog, updateCount: () => updates };
+  updates = 0;
+  return {
+    store,
+    wsLog,
+    updateCount: () => updates,
+    resetUpdates: () => {
+      updates = 0;
+    },
+  };
 }
 

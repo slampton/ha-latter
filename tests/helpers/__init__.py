@@ -55,6 +55,18 @@ _LAZY_EXPORTS: dict[str, str] = {
     "seed_device_hello_manifest": "tests.helpers.ha_setup",
     "seed_esphome_device": "tests.helpers.ha_setup",
     "set_esphome_available": "tests.helpers.ha_setup",
+    "FakeFfmpegStdout": "tests.helpers.http_and_media",
+    "FakeFfmpegSubproc": "tests.helpers.http_and_media",
+    "MultipartPartMock": "tests.helpers.http_and_media",
+    "MultipartReaderMock": "tests.helpers.http_and_media",
+    "MultipartRequestMock": "tests.helpers.http_and_media",
+    "NestedMultipartMock": "tests.helpers.http_and_media",
+    "jpeg_dimensions": "tests.helpers.http_and_media",
+    "make_baseline_420_jpeg": "tests.helpers.http_and_media",
+    "make_mock_request": "tests.helpers.http_and_media",
+    "make_png_bytes": "tests.helpers.http_and_media",
+    "seed_ma_player": "tests.helpers.http_and_media",
+    "seed_music_assistant": "tests.helpers.http_and_media",
 }
 
 

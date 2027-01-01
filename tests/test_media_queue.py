@@ -3,150 +3,17 @@
 from __future__ import annotations
 
 import json
-from types import SimpleNamespace
 from typing import Any
 
-from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import SupportsResponse
-from homeassistant.helpers import device_registry as dr
 import pytest
 
 from custom_components.latter.const import RPC_MUSIC_BROWSE
 from custom_components.latter.media import browse as ma_browse
 from tests.helpers import (
-    add_mock_entry,
     mock_service,
-    register_device,
-    register_entity,
+    seed_music_assistant,
 )
-
-
-def _seed_music_assistant(
-    hass: Any,
-    *,
-    local_speaker: str = "media_player.pocket_assistant_music",
-    ma_entity: str = "media_player.ma_pocket",
-    queue_id: str = "ma_queue_pocket",
-    mac: str = "aa:bb:cc:dd:ee:01",
-    with_runtime_mass: bool = True,
-    queue_items: list[dict[str, Any]] | None = None,
-    supported_features: int = (
-        1 | 2 | 4 | 8 | 16 | 32 | 1024 | 16384 | 32768 | 262144 | 524288
-    ),
-) -> tuple[Any, SimpleNamespace | None]:
-    """Register a loaded Music Assistant config entry, linked entity, and optional `mass` runtime client."""
-    ma_entry = add_mock_entry(
-        hass,
-        domain="music_assistant",
-        title="Music Assistant",
-        entry_id="entry_ma_test",
-        data={},
-    )
-    if hasattr(ma_entry, "mock_state"):
-        ma_entry.mock_state(hass, ConfigEntryState.LOADED)
-
-    mass_client: SimpleNamespace | None = None
-    if with_runtime_mass:
-        q_list = list(queue_items or [])
-        play_index_calls: list[tuple[str, str]] = []
-        move_item_calls: list[tuple[str, str, int]] = []
-        delete_item_calls: list[tuple[str, Any]] = []
-        fav_set_calls: list[tuple[Any, bool | None]] = []
-
-        async def _play_index(qid: str, index_or_id: str) -> None:
-            play_index_calls.append((qid, index_or_id))
-
-        async def _move_item(qid: str, queue_item_id: str, pos_shift: int = 1) -> None:
-            move_item_calls.append((qid, queue_item_id, pos_shift))
-
-        async def _delete_item(qid: str, item_id_or_index: Any) -> None:
-            delete_item_calls.append((qid, item_id_or_index))
-
-        async def _set_item_favorite(item: Any, favorite: bool | None) -> None:
-            fav_set_calls.append((item, favorite))
-
-        async def _get_item_by_uri(uri: str) -> dict[str, Any]:
-            return {
-                "uri": uri,
-                "item_id": "843",
-                "media_type": "track",
-                "favorite": False,
-                "name": "Would?",
-            }
-
-        queue_state_obj = SimpleNamespace(
-            queue_id=queue_id,
-            items=len(q_list),
-            current_index=1,
-            shuffle_enabled=False,
-            repeat_mode=SimpleNamespace(value="off"),
-            current_item=(
-                q_list[1] if len(q_list) > 1 else (q_list[0] if q_list else None)
-            ),
-        )
-        player_queues = SimpleNamespace(
-            play_index=_play_index,
-            move_item=_move_item,
-            delete_item=_delete_item,
-            get=lambda qid: queue_state_obj if qid == queue_id else None,
-            play_index_calls=play_index_calls,
-            move_item_calls=move_item_calls,
-            delete_item_calls=delete_item_calls,
-            queue_state_obj=queue_state_obj,
-        )
-        music_ctrl = SimpleNamespace(
-            set_item_favorite=_set_item_favorite,
-            get_item_by_uri=_get_item_by_uri,
-            fav_set_calls=fav_set_calls,
-        )
-        mass_client = SimpleNamespace(
-            player_queues=player_queues,
-            music=music_ctrl,
-            players=SimpleNamespace(get=lambda _uid: None),
-        )
-        ma_entry.runtime_data = SimpleNamespace(mass=mass_client)
-
-    ma_dev = register_device(
-        hass,
-        config_entry_id=ma_entry.entry_id,
-        entry_domain="music_assistant",
-        connections={(dr.CONNECTION_NETWORK_MAC, mac)},
-        identifiers={("music_assistant", queue_id)},
-        name="Pocket Assistant MA",
-        manufacturer="Latter",
-    )
-    register_entity(
-        hass,
-        ma_entity,
-        platform="music_assistant",
-        device_id=ma_dev.id,
-        config_entry=ma_entry,
-        unique_id=queue_id,
-        original_name="Pocket Assistant MA",
-    )
-    hass.states.async_set(
-        ma_entity,
-        "playing",
-        {
-            "friendly_name": "Pocket Assistant MA",
-            "mass_player_type": "player",
-            "active_queue": queue_id,
-            "media_title": "Would?",
-            "media_artist": "Alice In Chains",
-            "media_album_name": "Dirt",
-            "media_content_id": "library://track/843",
-            "media_content_type": "music",
-            "media_duration": 208,
-            "media_position": 42,
-            "volume_level": 0.65,
-            "is_volume_muted": False,
-            "shuffle": False,
-            "repeat": "off",
-            "supported_features": supported_features,
-        },
-    )
-    _ = local_speaker
-    return ma_entry, mass_client
 
 
 async def test_active_queue_fetches_player_queue_items_when_get_queue_items_is_int(
@@ -176,7 +43,7 @@ async def test_active_queue_fetches_player_queue_items_when_get_queue_items_is_i
         }
         for idx in range(15)
     ]
-    _ma_entry, mass = _seed_music_assistant(hass, queue_items=fifteen_items)
+    _ma_entry, mass = seed_music_assistant(hass, queue_items=fifteen_items)
     assert mass is not None
 
     # Realistic HA 2026.12 get_queue payload: "items" is int count, "queue_items" is the paged slice
@@ -275,7 +142,7 @@ async def test_active_queue_graceful_fallback_and_offset_pagination(
     entry, sys_obj, coord = await setup_latter_hub(hass)
     assert coord is not None
 
-    _ma_entry, _ = _seed_music_assistant(hass, with_runtime_mass=False)
+    _ma_entry, _ = seed_music_assistant(hass, with_runtime_mass=False)
     cur_item = {
         "queue_item_id": "qid_cur",
         "media_item": {

@@ -5,9 +5,11 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { renderPinnedGridEditor } from "../../src/components/dialogs/pinned-grid-editor.js";
+import {
+  renderPinnedGridEditor,
+  shouldRequestGridDragUpdate,
+} from "../../src/components/dialogs/pinned-grid-editor.js";
 import { renderShortcutDialog } from "../../src/components/dialogs/shortcut-modal.js";
-import type { ReactiveController, ReactiveControllerHost } from "../../src/lib/lit.js";
 import { STUDIO_REV } from "../../src/protocol-schema.js";
 import {
   computePinnedTotalPages,
@@ -15,8 +17,8 @@ import {
   normalizeShortcutArray,
   shortcutBadgeClass,
 } from "../../src/state/shortcuts-ops.js";
-import { StudioStore } from "../../src/state/store.js";
-import type { HomeAssistant, ShortcutItem, StudioStatePayload } from "../../src/types.js";
+import type { ShortcutItem } from "../../src/types.js";
+import { createHeadlessStore } from "./test-harness.js";
 import {
   canPlaceTile,
   contrastForegroundForHex,
@@ -57,80 +59,11 @@ function makeTile(
 }
 
 function createPinnedStoreHarness() {
-  const controllers = new Set<ReactiveController>();
-  const host: ReactiveControllerHost = {
-    addController(c) {
-      controllers.add(c);
-    },
-    removeController(c) {
-      controllers.delete(c);
-    },
-    requestUpdate() {},
-    updateComplete: Promise.resolve(true),
-  };
-
-  const wsLog: Array<Record<string, unknown>> = [];
-  const store = new StudioStore(host as ReactiveControllerHost & HTMLElement);
-  const hass: HomeAssistant = {
-    locale: { language: "en", time_format: "am_pm" },
-    config: { unit_system: { length: "mi" } },
-    callWS: async <T = unknown>(msg: Record<string, unknown>): Promise<T> => {
-      wsLog.push(msg);
-      return undefined as T;
-    },
-  };
-  store.setHass(hass);
-
-  const basePayload: StudioStatePayload = {
-    type: "state",
-    subentry_id: "sub_desk",
-    title: "Desk Assistant",
-    version: "0.9.0",
-    studio_rev: STUDIO_REV,
+  const { store, wsLog } = createHeadlessStore({
     system_config_rev: 1,
     device_config_rev: 1,
-    internal_logs: [],
-    issues: [],
     ble_proxy_count: 0,
-    discovered_ble_devices: [],
-    esphome: {},
-    system_devices: [
-      {
-        subentry_id: "sub_desk",
-        device_slug: "desk_assistant",
-        title: "Desk Assistant",
-        model_label: 'Desk Assistant 4.0"',
-        area_id: "harbor_studio",
-        has_assigned_area: true,
-        area_label: "Harbor Studio",
-        status_code: "online",
-        status_label: "Online",
-        is_online: true,
-        kind: "device",
-        has_battery: false,
-        has_imu: false,
-        is_roaming: false,
-        device_group: "wall_panels",
-        device_remote_group: "area_auto",
-        device_group_name: "Wall & Desk Panels",
-        assigned_person: "",
-        active_area_name: "Harbor Studio",
-        is_latter_native: true,
-        battery_level: null,
-        is_charging: false,
-        is_usb_connected: true,
-        wifi_rssi: -50,
-        ip_address: "192.168.10.20",
-        has_ble: true,
-        ble_tracked: false,
-        ble_survey_rows: [],
-        ble_packets_seen: 0,
-        is_current: true,
-      },
-    ],
-    system_controls: [],
     device_groups: [],
-    system_config: {} as StudioStatePayload["system_config"],
     catalog: {
       shortcut_entities: [
         {
@@ -167,12 +100,13 @@ function createPinnedStoreHarness() {
       pinned_page_titles: {},
     },
     device_prefs: [],
-    quick_actions: [],
-    live: {},
+  });
+  store.hass!.callWS = async <T = unknown>(msg: Record<string, unknown>): Promise<T> => {
+    wsLog.push(msg);
+    return undefined as T;
   };
-
-  store.ingestPayload(basePayload, true);
   store.applyRoute({ prefix: "/latter", path: "devices/sub_desk/interface" });
+  wsLog.length = 0;
   return { store, wsLog };
 }
 
@@ -921,5 +855,29 @@ describe("Studio Pinned Grid Controller Operations (shortcuts-ops.ts)", () => {
     assert.equal(store.toastIsError, true);
     assert.equal(store.toastMessage, store.t("sync.conflict_reloaded"));
     store.hass!.callWS = origCallWs;
+  });
+
+  it("gates pinned grid drag re-renders strictly on activation or target/validity transitions", () => {
+    const prev = { targetCol: 1, targetRow: 0, valid: true };
+    assert.equal(
+      shouldRequestGridDragUpdate(prev, { targetCol: 1, targetRow: 0, valid: true }, false),
+      false,
+    );
+    assert.equal(
+      shouldRequestGridDragUpdate(prev, { targetCol: 1, targetRow: 0, valid: true }, true),
+      true,
+    );
+    assert.equal(
+      shouldRequestGridDragUpdate(prev, { targetCol: 2, targetRow: 0, valid: true }, false),
+      true,
+    );
+    assert.equal(
+      shouldRequestGridDragUpdate(prev, { targetCol: 1, targetRow: 1, valid: true }, false),
+      true,
+    );
+    assert.equal(
+      shouldRequestGridDragUpdate(prev, { targetCol: 1, targetRow: 0, valid: false }, false),
+      true,
+    );
   });
 });
