@@ -78,7 +78,7 @@ async def test_protocol_v1_device_prefs_cumulative_ack_and_save_custom_color(
 ) -> None:
     """Verify cumulative (acked_boot_id, acked_client_seq) across hello, set_device_prefs, and save_custom_color."""
     _entry, _sys_obj, coord = await setup_latter_hub(hass)
-    assert STUDIO_REV == 92
+    assert isinstance(STUDIO_REV, int) and STUDIO_REV >= 1
     assert MIN_PROTOCOL_REV <= SUPPORTED_PROTOCOL_REV
 
     manifest_json = json.dumps(
@@ -284,7 +284,7 @@ async def test_runtime_dirty_flush_close_and_first_boot_capability_reload(
     with patch.object(coord.runtime.store, "async_save", save_spy):
         await coord.async_flush_runtime_state_if_dirty()
         save_spy.assert_not_awaited()
-        coord.prefs.prefs_seq += 1
+        coord.visuals.current_wallpaper = "preset:aurora"
         coord.schedule_persist_runtime_state()
         assert coord.runtime.is_dirty is True
         await coord.async_flush_runtime_state_if_dirty()

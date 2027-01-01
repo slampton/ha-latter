@@ -69,7 +69,7 @@ from custom_components.latter.services.rpc_slots import (
 )
 from custom_components.latter.studio.domains.intercom import _cmd_test_doorbell_speaker
 from custom_components.latter.wallpapers.models import MAX_LIBRARY_PHOTOS
-from custom_components.latter.wallpapers.store import save_uploaded_photo_bytes
+from custom_components.latter.wallpapers.store import save_uploaded_photo_file
 from tests.helpers.ha_setup import add_mock_entry, ensure_area, mock_service
 
 
@@ -583,7 +583,7 @@ async def test_doorbell_listen_rollback_remotes_power_and_calendar_iso(
 
     # 7. Wallpaper library cap constant enforced
     assert MAX_LIBRARY_PHOTOS == 500
-    assert callable(save_uploaded_photo_bytes)
+    assert callable(save_uploaded_photo_file)
 
     # 8. Unload removes orphan stores on entry removal and keeps services on reload
     assert await hass.config_entries.async_unload(entry.entry_id) is True

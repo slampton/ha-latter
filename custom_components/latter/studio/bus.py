@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from typing import Any, Final
 
 from homeassistant.core import HomeAssistant
@@ -14,7 +14,10 @@ from ..const import CONF_SITE_ID, DEFAULT_SITE_ID
 from ..coordinator import LatterCoordinator, match_coordinator_target
 from ..groups.device_groups import get_device_groups_readonly
 from ..hub_registry import (
+    async_persist_global_config_snapshot,
     get_domain_data,
+    get_global_config,
+    get_system_config_lock,
     get_system_config_rev,
     iter_coordinators,
     peek_global_config,
@@ -329,13 +332,12 @@ class CommandBus:
             )
         return policy, handler
 
-    def _validate_and_check_rev(
+    def _validate_and_parse_rev(
         self,
         policy: CommandPolicy,
         raw_payload: Mapping[str, Any] | None,
         actor: ActorContext,
-        target: LatterCoordinator | None,
-    ) -> dict[str, Any]:
+    ) -> tuple[dict[str, Any], int | None]:
         body = dict(raw_payload or {})
         if (schema := self._schemas.get(policy.name)) is not None:
             try:
@@ -348,6 +350,7 @@ class CommandBus:
             if body.get("expected_config_rev") is not None
             else actor.expected_rev
         )
+        rev_int: int | None = None
         if policy.requires_rev and effective_rev is not None:
             if isinstance(effective_rev, bool):
                 raise StudioCommandError(
@@ -360,18 +363,109 @@ class CommandBus:
                     "invalid_format", f"Invalid expected_config_rev: {err}"
                 ) from None
             body["expected_config_rev"] = rev_int
-            if policy.scope == "system":
-                if rev_int != get_system_config_rev(self._hass):
+        return body, rev_int
+
+    def _resolve_transaction_coordinator(
+        self,
+        policy: CommandPolicy,
+        body: Mapping[str, Any],
+        target: LatterCoordinator | None,
+    ) -> LatterCoordinator | None:
+        if policy.scope == "device":
+            return target
+        if policy.name == "set_security_pin":
+            pin_sub_id = str(body.get("subentry_id") or "").strip()
+            if pin_sub_id:
+                pin_coord = resolve_target_coordinator(self._hass, pin_sub_id)
+                if pin_coord is None:
+                    raise StudioCommandError(
+                        "not_found",
+                        f"No Latter Device with subentry_id '{pin_sub_id}'",
+                    )
+                if pin_coord.is_ble_tag:
+                    raise StudioCommandError(
+                        "not_supported",
+                        "BLE tags do not support a security PIN",
+                    )
+                return pin_coord
+        return None
+
+    async def _async_invoke_transactional(
+        self,
+        policy: CommandPolicy,
+        handler: CommandHandler,
+        target: LatterCoordinator | None,
+        rev_coord: LatterCoordinator | None,
+        body: dict[str, Any],
+        expected_rev: int | None,
+        extra: dict[str, Any],
+        eff_actor: ActorContext,
+    ) -> None:
+        _ = expected_rev
+        handler_coord = target if policy.scope == "device" else None
+        if not policy.requires_rev:
+            await handler(
+                self._hass,
+                handler_coord,
+                body,
+                peek_global_config(self._hass),
+                extra,
+                eff_actor,
+            )
+            extra.pop("_rev_mutated", None)
+            return
+
+        if rev_coord is not None:
+            if expected_rev is not None:
+                async with rev_coord.config_lock:
+                    if expected_rev != rev_coord.prefs.device_config_rev:
+                        raise StudioCommandError(
+                            "conflict",
+                            "Settings changed in another session; refreshed latest state.",
+                        )
+            prev_dev_rev = rev_coord.prefs.device_config_rev
+            await handler(
+                self._hass,
+                handler_coord,
+                body,
+                dict(get_global_config(self._hass)),
+                extra,
+                eff_actor,
+            )
+            if (
+                extra.pop("_rev_mutated", False)
+                and rev_coord.prefs.device_config_rev <= prev_dev_rev
+            ):
+                async with rev_coord.config_lock:
+                    if rev_coord.prefs.device_config_rev <= prev_dev_rev:
+                        rev_coord.prefs.bump_device_config_rev_locked()
+            return
+
+        if expected_rev is not None:
+            async with get_system_config_lock(self._hass):
+                if expected_rev != get_system_config_rev(self._hass):
                     raise StudioCommandError(
                         "conflict",
                         "Settings changed in another session; refreshed latest state.",
                     )
-            elif target is not None and rev_int != target.prefs.device_config_rev:
-                raise StudioCommandError(
-                    "conflict",
-                    "Settings changed in another session; refreshed latest state.",
-                )
-        return body
+        prev_sys_rev = get_system_config_rev(self._hass)
+        await handler(
+            self._hass,
+            None,
+            body,
+            get_global_config(self._hass),
+            extra,
+            eff_actor,
+        )
+        if (
+            extra.pop("_rev_mutated", False)
+            and get_system_config_rev(self._hass) <= prev_sys_rev
+        ):
+            async with get_system_config_lock(self._hass):
+                if get_system_config_rev(self._hass) <= prev_sys_rev:
+                    await async_persist_global_config_snapshot(
+                        self._hass, bump_rev=True
+                    )
 
     async def async_execute(
         self,
@@ -432,23 +526,36 @@ class CommandBus:
                 "not_found", f"No Latter Device with subentry_id '{subentry_id}'"
             )
 
-        body = self._validate_and_check_rev(policy, payload, eff_actor, target)
-        extra: dict[str, Any] = {}
-        global_cfg = peek_global_config(self._hass)
+        body, expected_rev = self._validate_and_parse_rev(
+            policy, payload, eff_actor
+        )
+        rev_coord = self._resolve_transaction_coordinator(policy, body, target)
+        post_commit: list[Callable[[], Awaitable[None]]] = []
+        extra: dict[str, Any] = {"_post_commit": post_commit}
         try:
-            await handler(
-                self._hass,
-                target if policy.scope == "device" else None,
+            await self._async_invoke_transactional(
+                policy,
+                handler,
+                target,
+                rev_coord,
                 body,
-                global_cfg,
+                expected_rev,
                 extra,
                 eff_actor,
             )
+            extra.pop("_post_commit", None)
+            for post_fn in post_commit:
+                await post_fn()
         except TargetNotAllowed as err:
+            extra.pop("_post_commit", None)
             _record_security_denial(self._hass, eff_actor, cmd, audit_target, str(err))
             raise StudioCommandError("not_allowed", str(err)) from err
         except SettingsScopeError as err:
+            extra.pop("_post_commit", None)
             raise StudioCommandError("invalid_format", str(err)) from err
+        finally:
+            extra.pop("_post_commit", None)
+            extra.pop("_rev_mutated", None)
 
         if policy.audit:
             get_audit_store(self._hass, _audit_site_for_actor(eff_actor)).record(
@@ -467,8 +574,11 @@ class CommandBus:
             if self._on_mutation is not None:
                 self._on_mutation(self._hass)
             extra.setdefault("system_config_rev", get_system_config_rev(self._hass))
-            if target is not None:
-                extra.setdefault("device_config_rev", target.prefs.device_config_rev)
+            eff_dev_coord = target if target is not None else rev_coord
+            if eff_dev_coord is not None:
+                extra.setdefault(
+                    "device_config_rev", eff_dev_coord.prefs.device_config_rev
+                )
         return extra
 
 

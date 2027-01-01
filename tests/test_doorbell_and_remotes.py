@@ -29,11 +29,11 @@ from custom_components.latter.coordinator.runtime import (
     build_persisted_snapshot,
 )
 from custom_components.latter.doorbell import (
-    _async_boost_door_speaker_if_quiet,
     _is_valid_ring_transition,
     async_schedule_door_speaker_restore,
     async_speak_to_doorbell_speaker,
     bind_coordinator_doorbell_listener,
+    get_door_speaker_volume_lease,
     resolve_doorbell_ring_entities,
     resolve_doorbell_targets,
 )
@@ -265,7 +265,7 @@ async def test_doorbell_targets_ring_discovery_and_transition_validation(
 
 
 async def test_doorbell_speaker_helpers_and_volume_boost(hass: Any) -> None:
-    """Cover door speaker quiet-volume boost edge cases."""
+    """Cover door speaker quiet-volume boost and refcounted lease edge cases."""
     vol_calls: list[dict[str, Any]] = []
     mock_service(
         hass,
@@ -273,27 +273,39 @@ async def test_doorbell_speaker_helpers_and_volume_boost(hass: Any) -> None:
         "volume_set",
         lambda call: vol_calls.append(dict(call.data)),
     )
+    lease_mgr = get_door_speaker_volume_lease(hass)
 
     # Missing state -> no boost
-    assert await _async_boost_door_speaker_if_quiet(hass, "media_player.missing_door") is None
+    tok_missing, orig_missing = await lease_mgr.async_acquire("media_player.missing_door")
+    assert orig_missing is None
+    await lease_mgr.async_release("media_player.missing_door", tok_missing)
+
     # Missing / bool / non-numeric / NaN / already loud volume_level -> no boost
     for raw_vol in (None, True, "bad_float", float("nan"), 0.50):
         attrs = {} if raw_vol is None else {"volume_level": raw_vol}
         hass.states.async_set("media_player.door_spk", "idle", attrs)
-        assert await _async_boost_door_speaker_if_quiet(hass, "media_player.door_spk") is None
+        tok, orig = await lease_mgr.async_acquire("media_player.door_spk")
+        assert orig is None
+        await lease_mgr.async_release("media_player.door_spk", tok)
     assert vol_calls == []
 
-    # Quiet speaker (< 0.25) -> boosted to 0.80 and returns prior volume
+    # Quiet speaker (< 0.25) -> boosted to 0.80 once across overlapping leases and restored on final release
     hass.states.async_set("media_player.door_spk", "idle", {"volume_level": 0.10})
-    assert await _async_boost_door_speaker_if_quiet(hass, "media_player.door_spk") == pytest.approx(0.10)
+    tok1, orig1 = await lease_mgr.async_acquire("media_player.door_spk")
+    assert orig1 == pytest.approx(0.10)
     assert vol_calls == [{"entity_id": "media_player.door_spk", "volume_level": 0.80}]
+    await lease_mgr.async_release("media_player.door_spk", tok1)
+    await hass.async_block_till_done()
+    assert vol_calls[-1] == {"entity_id": "media_player.door_spk", "volume_level": pytest.approx(0.10)}
 
     # Boost service error is caught cleanly and returns None
     def _fail_vol(_call: Any) -> None:
         raise HomeAssistantError("Door speaker offline")
 
     mock_service(hass, "media_player", "volume_set", _fail_vol)
-    assert await _async_boost_door_speaker_if_quiet(hass, "media_player.door_spk") is None
+    tok_err, orig_err = await lease_mgr.async_acquire("media_player.door_spk")
+    assert orig_err is None
+    await lease_mgr.async_release("media_player.door_spk", tok_err)
 
 
 async def test_doorbell_intercom_talk_reply_restore_and_task_fallbacks(

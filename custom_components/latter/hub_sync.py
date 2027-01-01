@@ -7,8 +7,11 @@ from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 import logging
 import time
-from typing import Any
+from typing import Any, Literal
 
+from homeassistant.components.weather.const import (
+    DATA_COMPONENT as WEATHER_DATA_COMPONENT,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EVENT_CORE_CONFIG_UPDATE
 from homeassistant.core import (
@@ -19,6 +22,7 @@ from homeassistant.core import (
 )
 from homeassistant.helpers.event import (
     async_track_state_change_event,
+    async_track_time_change,
     async_track_time_interval,
 )
 from homeassistant.util import dt as dt_util
@@ -30,7 +34,6 @@ from .const import (
     CONF_IGNORED_DISCOVERED_DEVICES,
     CONF_WEATHER_ENTITY,
     DOMAIN,
-    FORECAST_REFRESH_INTERVAL_MINUTES,
 )
 from .feeds import (
     CalendarTransientError,
@@ -66,10 +69,11 @@ _SKY_IMMEDIATE_PUSH_KEYS: tuple[str, ...] = (
 _HOURS_PER_DAY = 24
 _DEFAULT_BEDTIME_START_HOUR = 22
 _DEFAULT_BEDTIME_END_HOUR = 7
-_BEDTIME_CHECK_INTERVAL_SECONDS = 60
 _DEFAULT_CALENDAR_DAYS = 30
 _COALESCE_WINDOW_SECONDS = 0.5
 _WEATHER_FORECAST_THROTTLE_S = 900.0
+_WEATHER_FORECAST_DAILY_BIT = 1
+_WEATHER_FORECAST_TWICE_DAILY_BIT = 4
 
 
 def _safe_hour(val: Any, default: int) -> int:
@@ -99,13 +103,15 @@ class _HubFeedRuntime:
 
     def __init__(self) -> None:
         self.unsub_weather_state: Callable[[], None] | None = None
+        self.unsub_weather_forecast: Callable[[], None] | None = None
+        self.unsub_calendar_state: Callable[[], None] | None = None
         self.unsub_sky_state: Callable[[], None] | None = None
-        self.unsub_forecast_timer: Callable[[], None] | None = None
         self.unsub_calendar_timer: Callable[[], None] | None = None
         self.unsub_bedtime_timer: Callable[[], None] | None = None
         self.unsub_core_config: Callable[[], None] | None = None
         self.bedtime_sched_trackers: dict[str, tuple[bool, int, int, bool]] = {}
         self.tracked_weather_entity: str | None = None
+        self.tracked_calendar_entities: tuple[str, ...] = ()
         self.weather_last_entity: str | None = None
         self.weather_last_fetch_mono: float = 0.0
         self.weather_last_forecast_mono: float = 0.0
@@ -213,21 +219,76 @@ def _handle_sky_state_change(sys_obj: LatterSystemHub) -> None:
     )
 
 
+def _resolve_weather_forecast_type(
+    hass: HomeAssistant, weather_ent: str
+) -> Literal["daily", "twice_daily"]:
+    st = hass.states.get(weather_ent)
+    raw_sf = st.attributes.get("supported_features") if st is not None else None
+    if isinstance(raw_sf, int) and not isinstance(raw_sf, bool):
+        if raw_sf & _WEATHER_FORECAST_DAILY_BIT:
+            return "daily"
+        if raw_sf & _WEATHER_FORECAST_TWICE_DAILY_BIT:
+            return "twice_daily"
+    return "daily"
+
+
+@callback
+def _try_bind_weather_forecast_sub(
+    sys_obj: LatterSystemHub, rt: _HubFeedRuntime, weather_ent: str
+) -> None:
+    if rt.unsub_weather_forecast is not None or not weather_ent:
+        return
+    comp = sys_obj.hass.data.get(WEATHER_DATA_COMPONENT)
+    get_entity = getattr(comp, "get_entity", None)
+    entity = get_entity(weather_ent) if callable(get_entity) else None
+    sub_fn = getattr(entity, "async_subscribe_forecast", None)
+    if not callable(sub_fn):
+        return
+    fc_type = _resolve_weather_forecast_type(sys_obj.hass, weather_ent)
+
+    @callback
+    def _on_forecast_push(_forecasts: Any) -> None:
+        _spawn_hub_task(
+            sys_obj,
+            async_refresh_hub_weather(sys_obj, coalesce=True),
+            "latter_system_weather_forecast_push",
+        )
+
+    try:
+        unsub = sub_fn(fc_type, _on_forecast_push)
+        if callable(unsub):
+            rt.unsub_weather_forecast = unsub
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug(
+            "Weather forecast subscription unavailable for %s: %s",
+            weather_ent,
+            err,
+        )
+
+
 @callback
 def _rebind_weather_listener(sys_obj: LatterSystemHub, rt: _HubFeedRuntime) -> None:
     weather_ent = sys_obj.weather_entity
     if weather_ent == rt.tracked_weather_entity and (
         not weather_ent or rt.unsub_weather_state is not None
     ):
+        if weather_ent and rt.unsub_weather_forecast is None:
+            _try_bind_weather_forecast_sub(sys_obj, rt, weather_ent)
         return
     if rt.unsub_weather_state is not None:
         rt.unsub_weather_state()
         rt.unsub_weather_state = None
+    if rt.unsub_weather_forecast is not None:
+        rt.unsub_weather_forecast()
+        rt.unsub_weather_forecast = None
     rt.tracked_weather_entity = weather_ent
     if weather_ent:
+        _try_bind_weather_forecast_sub(sys_obj, rt, weather_ent)
 
         @callback
         def _on_weather_state_change(_event: Event[EventStateChangedData]) -> None:
+            if rt.unsub_weather_forecast is None:
+                _try_bind_weather_forecast_sub(sys_obj, rt, weather_ent)
             _spawn_hub_task(
                 sys_obj,
                 async_refresh_hub_weather(sys_obj, state_tick_only=True),
@@ -240,8 +301,34 @@ def _rebind_weather_listener(sys_obj: LatterSystemHub, rt: _HubFeedRuntime) -> N
 
 
 @callback
+def _rebind_calendar_listener(sys_obj: LatterSystemHub, rt: _HubFeedRuntime) -> None:
+    cal_ents = tuple(sys_obj.calendar_entities)
+    if cal_ents == rt.tracked_calendar_entities and (
+        not cal_ents or rt.unsub_calendar_state is not None
+    ):
+        return
+    if rt.unsub_calendar_state is not None:
+        rt.unsub_calendar_state()
+        rt.unsub_calendar_state = None
+    rt.tracked_calendar_entities = cal_ents
+    if cal_ents:
+
+        @callback
+        def _on_calendar_state_change(_event: Event[EventStateChangedData]) -> None:
+            _spawn_hub_task(
+                sys_obj,
+                async_refresh_hub_calendar(sys_obj, coalesce=True),
+                "latter_system_calendar_state_refresh",
+            )
+
+        rt.unsub_calendar_state = async_track_state_change_event(
+            sys_obj.hass, list(cal_ents), _on_calendar_state_change
+        )
+
+
+@callback
 def bind_hub_feed_listeners(sys_obj: LatterSystemHub) -> None:
-    """Bind or rebind System-level weather, sun/moon, and periodic feed listeners."""
+    """Bind or rebind System-level weather, calendar, sun/moon, and hourly bedtime listeners."""
     rt = _get_feed_runtime(sys_obj)
 
     if rt.unsub_core_config is None:
@@ -254,6 +341,7 @@ def bind_hub_feed_listeners(sys_obj: LatterSystemHub) -> None:
             EVENT_CORE_CONFIG_UPDATE, _on_core_config_updated
         )
     _rebind_weather_listener(sys_obj, rt)
+    _rebind_calendar_listener(sys_obj, rt)
     if rt.unsub_sky_state is None:
 
         @callback
@@ -262,16 +350,6 @@ def bind_hub_feed_listeners(sys_obj: LatterSystemHub) -> None:
 
         rt.unsub_sky_state = async_track_state_change_event(
             sys_obj.hass, list(_SKY_TRACKED_ENTITIES), _on_sky_state_change
-        )
-    if rt.unsub_forecast_timer is None:
-
-        async def _periodic_weather(_now: datetime) -> None:
-            await async_refresh_hub_weather(sys_obj)
-
-        rt.unsub_forecast_timer = async_track_time_interval(
-            sys_obj.hass,
-            _periodic_weather,
-            timedelta(minutes=FORECAST_REFRESH_INTERVAL_MINUTES),
         )
     if rt.unsub_calendar_timer is None:
 
@@ -288,10 +366,11 @@ def bind_hub_feed_listeners(sys_obj: LatterSystemHub) -> None:
         async def _periodic_bedtime(now: datetime) -> None:
             await async_evaluate_hub_bedtime_schedules(sys_obj, now=now)
 
-        rt.unsub_bedtime_timer = async_track_time_interval(
+        rt.unsub_bedtime_timer = async_track_time_change(
             sys_obj.hass,
             _periodic_bedtime,
-            timedelta(seconds=_BEDTIME_CHECK_INTERVAL_SECONDS),
+            minute=0,
+            second=0,
         )
     _seed_bedtime_schedule_trackers(sys_obj, rt)
 
@@ -306,8 +385,9 @@ def async_cleanup_hub_feeds(sys_obj: LatterSystemHub) -> None:
     rt.background_tasks.clear()
     for unsub in (
         rt.unsub_weather_state,
+        rt.unsub_weather_forecast,
+        rt.unsub_calendar_state,
         rt.unsub_sky_state,
-        rt.unsub_forecast_timer,
         rt.unsub_calendar_timer,
         rt.unsub_bedtime_timer,
         rt.unsub_core_config,
@@ -315,13 +395,15 @@ def async_cleanup_hub_feeds(sys_obj: LatterSystemHub) -> None:
         if unsub is not None:
             unsub()
     rt.unsub_weather_state = None
+    rt.unsub_weather_forecast = None
+    rt.unsub_calendar_state = None
     rt.unsub_sky_state = None
-    rt.unsub_forecast_timer = None
     rt.unsub_calendar_timer = None
     rt.unsub_bedtime_timer = None
     rt.unsub_core_config = None
     rt.bedtime_sched_trackers.clear()
     rt.tracked_weather_entity = None
+    rt.tracked_calendar_entities = ()
     sys_obj.weather_loaded = False
     sys_obj.calendar_loaded = False
 

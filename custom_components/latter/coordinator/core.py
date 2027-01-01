@@ -79,7 +79,6 @@ from ..repairs_keys import (
 )
 from .ble_presence import CoordinatorPresence
 from .device_sync import (
-    heal_renamed_local_speaker,
     init_startup_speaker_and_area,
     on_ha_device_area_updated,
     on_ha_entity_renamed,
@@ -88,7 +87,10 @@ from .device_sync import (
     sync_ha_device_name,
 )
 from .domain_cache import DomainCacheStore
-from .hello_manifest import sync_outdated_firmware_issue
+from .hello_manifest import (
+    SUBENTRY_VERSION_META_KEYS,
+    sync_outdated_firmware_issue,
+)
 from .hello_prefs import CoordinatorPrefs
 from .intercom_state import IntercomSession
 from .media_state import CoordinatorMedia
@@ -196,8 +198,12 @@ class LatterCoordinator:
 
     @property
     def device_data(self) -> dict[str, Any]:
-        """Return a shallow copy of the live subentry option dictionary."""
-        return dict(self.live_subentry().data)
+        """Return a shallow copy of the live subentry option dictionary (excluding version metadata)."""
+        return {
+            k: v
+            for k, v in self.live_subentry().data.items()
+            if k not in SUBENTRY_VERSION_META_KEYS
+        }
 
     def get_opt(self, key: str, default: Any = None) -> Any:
         """Read a System-scoped (`GLOBAL_CONFIG_KEYS`) or Device-scoped option value."""
@@ -640,11 +646,13 @@ class LatterCoordinator:
         self._notify_debouncer.async_cancel()
 
     @callback
-    def schedule_persist_runtime_state(self) -> None:
+    def schedule_persist_runtime_state(self, *, urgent: bool = False) -> None:
         """Schedule a change-gated `.storage/latter.runtime.<subentry_id>` write."""
         if self._cleaned_up:
             return
-        self.runtime.schedule_save(lambda: build_persisted_snapshot(self))
+        self.runtime.schedule_save(
+            lambda: build_persisted_snapshot(self), urgent=urgent
+        )
 
     @callback
     def create_background_task(
@@ -977,10 +985,6 @@ class LatterCoordinator:
     @callback
     def async_sync_ha_device_name(self) -> bool:
         return sync_ha_device_name(self)
-
-    @callback
-    def async_heal_renamed_local_speaker(self) -> bool:
-        return heal_renamed_local_speaker(self)
 
     @callback
     def async_on_ha_entity_renamed(

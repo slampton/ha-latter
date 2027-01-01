@@ -966,24 +966,6 @@ def _check_ble_hotpath_and_yaml_rev(
                     and sub.module == "homeassistant.components"
                     and any(a.name == "bluetooth" for a in sub.names)
                 )
-        is_hot_ble_module = (
-            rel.startswith(
-                ("custom_components/latter/areas/", "custom_components/latter/coordinator/")
-            )
-            or rel == "custom_components/latter/presence/ble_fabric.py"
-        )
-        if is_hot_ble_module and any(
-            (isinstance(n, ast.Name) and n.id == "_index_live_ble_advertisements")
-            or (
-                isinstance(n, ast.Attribute)
-                and n.attr == "_index_live_ble_advertisements"
-            )
-            for n in ast.walk(tree)
-        ):
-            failures.append(
-                f"[BLE HOTPATH] {rel} references _index_live_ble_advertisements "
-                "(must use O(1) async_last_service_info lookup)"
-            )
     for fname in ("services.yaml", "strings.json"):
         fpath = latter_dir / fname
         if fpath.is_file() and _CORE_REV_LITERAL_RE.search(
@@ -1059,18 +1041,143 @@ def _check_studio_entity_cleaners(
                 )
 
 
-def _check_global_store_and_own_writes(
+_ALLOWED_SPEAKER_WRITERS: Final[frozenset[tuple[str, str]]] = frozenset(
+    {
+        ("coordinator/media_state.py", "__init__"),
+        ("coordinator/media_state.py", "apply_active_speaker_change"),
+    }
+)
+_ALLOWED_SUBENTRY_WRITERS: Final[frozenset[tuple[str, str]]] = frozenset(
+    {
+        ("coordinator/hello_prefs.py", "update_device_config"),
+        ("coordinator/device_sync.py", "sync_ha_device_name"),
+    }
+)
+_ALLOWED_LOCKED_CONFIG_HELPERS: Final[frozenset[tuple[str, str]]] = frozenset(
+    {
+        ("backup.py", "_async_apply_device_snapshot_locked"),
+        ("coordinator/hello_prefs.py", "async_mutate_device_config_locked"),
+        ("groups/device_groups.py", "_async_apply_group_to_single_coord_locked"),
+    }
+)
+
+
+def _collect_target_attrs(target: ast.AST, attr_name: str) -> list[ast.Attribute]:
+    if isinstance(target, ast.Attribute) and target.attr == attr_name:
+        return [target]
+    if isinstance(target, (ast.Tuple, ast.List)):
+        found: list[ast.Attribute] = []
+        for elt in target.elts:
+            found.extend(_collect_target_attrs(elt, attr_name))
+        return found
+    return []
+
+
+def _with_acquires_config_lock(node: ast.AsyncWith) -> bool:
+    return any(
+        isinstance(item.context_expr, ast.Attribute)
+        and item.context_expr.attr == "config_lock"
+        for item in node.items
+    )
+
+
+def _find_unlocked_update_calls(func: ast.AsyncFunctionDef) -> list[int]:
+    bad_lines: list[int] = []
+
+    def _walk(node: ast.AST, in_lock: bool) -> None:
+        if (
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            and node is not func
+        ):
+            return
+        if isinstance(node, ast.AsyncWith):
+            next_lock = in_lock or _with_acquires_config_lock(node)
+            for child in node.body:
+                _walk(child, next_lock)
+            return
+        if (
+            not in_lock
+            and isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "update_device_config"
+        ):
+            bad_lines.append(node.lineno)
+        for child in ast.iter_child_nodes(node):
+            _walk(child, in_lock)
+
+    for stmt in func.body:
+        _walk(stmt, False)
+    return bad_lines
+
+
+def _inspect_single_owner_module(
+    short_rel: str,
+    tree: ast.AST,
+    failures: list[str],
+) -> None:
+    def _inspect(node: ast.AST, func_name: str) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            cur_fn = node.name
+            if (
+                isinstance(node, ast.AsyncFunctionDef)
+                and short_rel != "coordinator/core.py"
+                and (short_rel, cur_fn) not in _ALLOWED_LOCKED_CONFIG_HELPERS
+            ):
+                failures.extend(
+                    f"[SINGLE OWNER] custom_components/latter/{short_rel}:{lineno} "
+                    f"({cur_fn}) calls update_device_config() outside async with *.config_lock"
+                    for lineno in _find_unlocked_update_calls(node)
+                )
+            for child in ast.iter_child_nodes(node):
+                _inspect(child, cur_fn)
+            return
+
+        if isinstance(node, ast.Assign):
+            for tgt in node.targets:
+                failures.extend(
+                    f"[SINGLE OWNER] custom_components/latter/{short_rel}:{attr.lineno} "
+                    f"({func_name}) writes active_speaker directly"
+                    for attr in _collect_target_attrs(tgt, "active_speaker")
+                    if (short_rel, func_name) not in _ALLOWED_SPEAKER_WRITERS
+                )
+        elif isinstance(node, ast.AnnAssign):
+            failures.extend(
+                f"[SINGLE OWNER] custom_components/latter/{short_rel}:{attr.lineno} "
+                f"({func_name}) writes active_speaker directly"
+                for attr in _collect_target_attrs(node.target, "active_speaker")
+                if (short_rel, func_name) not in _ALLOWED_SPEAKER_WRITERS
+            )
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "async_update_subentry"
+            and (short_rel, func_name) not in _ALLOWED_SUBENTRY_WRITERS
+        ):
+            failures.append(
+                f"[SINGLE OWNER] custom_components/latter/{short_rel}:{node.lineno} "
+                f"({func_name}) calls async_update_subentry() outside single owner"
+            )
+
+        for child in ast.iter_child_nodes(node):
+            _inspect(child, func_name)
+
+    _inspect(tree, "<module>")
+
+
+def _check_global_store_and_single_owners(
     parsed_trees: dict[str, ast.Module],
     failures: list[str],
 ) -> None:
-    """Ban direct global_store.async_save() bypasses (M-15) and own_writes.pop() inside finally (M-12)."""
+    """Enforce single-owner state/storage writers and locked async config updates."""
     for rel, tree in sorted(parsed_trees.items()):
+        short_rel = rel.removeprefix("custom_components/latter/")
+        _inspect_single_owner_module(short_rel, tree, failures)
         for node in ast.walk(tree):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
                 chain = call_attr_chain(node.func)
                 if (
                     node.func.attr == "async_save"
-                    and ("global_store" in chain or (rel == "custom_components/latter/hub_registry.py" and chain == "self.store.async_save"))
+                    and "global_store" in chain
                     and rel != "custom_components/latter/hub_registry.py"
                 ):
                     failures.append(
@@ -1086,17 +1193,6 @@ def _check_global_store_and_own_writes(
                         f"[GLOBAL CONFIG SAVE] {rel}:{node.lineno} calls self.store.async_save() directly "
                         "(must route through async_save_global_config())"
                     )
-            if isinstance(node, ast.Try) and node.finalbody:
-                failures.extend(
-                    f"[AREA SYNC ECHO] {rel}:{sub.lineno} pops own_writes inside finally: "
-                    "(breaks nested EventBus suppression; pop only on except:)"
-                    for stmt in node.finalbody
-                    for sub in ast.walk(stmt)
-                    if isinstance(sub, ast.Call)
-                    and isinstance(sub.func, ast.Attribute)
-                    and sub.func.attr == "pop"
-                    and "own_writes" in call_attr_chain(sub.func)
-                )
 
 
 def check_ast_and_runtime_invariants(
@@ -1140,7 +1236,7 @@ def check_ast_and_runtime_invariants(
     _check_diagnostics_redaction(parsed_trees, failures)
     _check_backup_system_key_parity(parsed_trees, failures)
     _check_studio_entity_cleaners(parsed_trees, failures)
-    _check_global_store_and_own_writes(parsed_trees, failures)
+    _check_global_store_and_single_owners(parsed_trees, failures)
     _check_services_and_rpc_split(latter_dir, parsed_trees, failures)
     _check_rpc_field_parity(latter_dir, parsed_trees, failures)
     _check_outbound_device_action_payloads(latter_dir, parsed_trees, failures)

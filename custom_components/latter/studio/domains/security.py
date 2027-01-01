@@ -41,11 +41,11 @@ def _reset_pin_lockout(
     """Clear per-Device PIN brute-force lockout state after an admin PIN update or clear."""
     if coord is not None:
         coord.prefs.pin_lockout.reset(coord.subentry_id)
-        coord.schedule_persist_runtime_state()
+        coord.schedule_persist_runtime_state(urgent=True)
         return
     for c in iter_coordinators(hass):
         c.prefs.pin_lockout.reset()
-        c.schedule_persist_runtime_state()
+        c.schedule_persist_runtime_state(urgent=True)
 
 
 async def _cmd_rotate_signing_key(
@@ -71,8 +71,6 @@ async def _cmd_rotate_signing_key(
 async def _cmd_set_device_security_pin(
     hass: HomeAssistant, target_sub_id: str, body: dict[str, Any]
 ) -> None:
-    async with get_system_config_lock(hass):
-        check_expected_system_rev_locked(hass, body)
     target_coord = find_by_subentry_id(iter_coordinators(hass), target_sub_id)
     if target_coord is None:
         raise StudioCommandError(
@@ -82,19 +80,31 @@ async def _cmd_set_device_security_pin(
         raise StudioCommandError(
             "not_supported", "BLE tags do not support a security PIN"
         )
+    expected_rev = body.get("expected_config_rev")
     is_clear = bool(body.get("clear"))
-    if is_clear:
-        pin_hash = ""
-        log_msg = f"Cleared security PIN for '{target_coord.device_slug}'"
-    else:
-        raw_pin = str(body.get("pin") or "").strip()
-        try:
-            pin_hash = await hass.async_add_executor_job(hash_security_pin, raw_pin)
-        except ValueError as err:
-            raise StudioCommandError("invalid_format", str(err)) from err
-        log_msg = f"Updated security PIN for '{target_coord.device_slug}'"
 
     async with target_coord.config_lock:
+        if (
+            expected_rev is not None
+            and int(expected_rev) != target_coord.prefs.device_config_rev
+        ):
+            raise StudioCommandError(
+                "conflict",
+                "Settings changed in another session; refreshed latest state.",
+            )
+        if is_clear:
+            pin_hash = ""
+            log_msg = f"Cleared security PIN for '{target_coord.device_slug}'"
+        else:
+            raw_pin = str(body.get("pin") or "").strip()
+            try:
+                pin_hash = await hass.async_add_executor_job(
+                    hash_security_pin, raw_pin
+                )
+            except ValueError as err:
+                raise StudioCommandError("invalid_format", str(err)) from err
+            log_msg = f"Updated security PIN for '{target_coord.device_slug}'"
+
         cur_data = target_coord.device_data
         if (
             is_clear
@@ -139,12 +149,14 @@ async def _cmd_set_system_security_pin(
         return
 
     raw_pin = str(body.get("pin") or "").strip()
-    try:
-        pin_hash = await hass.async_add_executor_job(hash_security_pin, raw_pin)
-    except ValueError as err:
-        raise StudioCommandError("invalid_format", str(err)) from err
     async with get_system_config_lock(hass):
         check_expected_system_rev_locked(hass, body)
+        try:
+            pin_hash = await hass.async_add_executor_job(
+                hash_security_pin, raw_pin
+            )
+        except ValueError as err:
+            raise StudioCommandError("invalid_format", str(err)) from err
         _, changed_keys = await async_save_global_config(
             hass, {CONF_SECURITY_PIN_HASH: pin_hash}
         )

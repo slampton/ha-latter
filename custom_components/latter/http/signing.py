@@ -37,6 +37,7 @@ _PRIVACY_RESOURCE_PREFIXES: Final[tuple[str, ...]] = (
     "camera:",
     "camera_allow:",
     "camera_stream:",
+    "camera_grid:",
     "intercom_ws:",
     "intercom_tx:",
 )
@@ -276,18 +277,26 @@ class UrlSigner:
         height: int,
         shape: str,
         cache_bust: str = "",
+        *,
+        rotate_deg: int = 0,
+        fit_mode: str = "contain",
     ) -> str:
         """Build the local LAN HTTP Baseline-JPEG camera snapshot URL for ESP32 `online_image`."""
         cam_ent = (camera_entity_id or "").strip()
         if not cam_ent:
             return ""
+        rot_val = int(rotate_deg)
+        fit_val = "fill" if str(fit_mode or "").strip().lower() == "fill" else "contain"
         base_url = self.get_lan_base_url()
-        sig = self.sign_payload_resource(f"camera:{cam_ent}|{width}|{height}|{shape}")
+        sig = self.sign_payload_resource(
+            f"camera:{cam_ent}|{width}|{height}|{shape}|{rot_val}|{fit_val}"
+        )
         v_tag = cache_bust or sig[:8]
         return (
             f"{base_url}/api/latter/camera/{quote(device_slug, safe='._-')}"
             f"?entity_id={quote(cam_ent, safe='._-')}&w={width}&h={height}"
-            f"&shape={quote(shape, safe='._-')}&sig={sig}&v={quote(v_tag, safe='._-')}"
+            f"&shape={quote(shape, safe='._-')}&rot={rot_val}&fit={fit_val}"
+            f"&sig={sig}&v={quote(v_tag, safe='._-')}"
         )
 
     def build_camera_allowlist_snapshot_url(
@@ -325,7 +334,7 @@ class UrlSigner:
         max_h: int,
         max_fps: int,
     ) -> str:
-        """Build the 48h signed base URL for live MJPEG single and 2x2 grid camera streaming."""
+        """Build the 48h signed base URL for live MJPEG single camera streaming."""
         cams = [str(c).strip() for c in allowed_cameras if str(c).strip()]
         if not cams or int(max_w) <= 0 or int(max_h) <= 0:
             return ""
@@ -335,6 +344,25 @@ class UrlSigner:
             f"camera_stream:{allow_hash}|{int(max_w)}|{int(max_h)}|{int(max_fps)}"
         )
         return f"{base_url}/api/latter/camera_stream/{quote(device_slug, safe='._-')}?sig={sig}"
+
+    def build_camera_grid_url(
+        self,
+        device_slug: str,
+        allowed_cameras: Iterable[str],
+        max_w: int,
+        max_h: int,
+        grid_fps: int,
+    ) -> str:
+        """Build the 48h signed base URL for live MJPEG 2x2 grid camera streaming (`camera_grid:`)."""
+        cams = [str(c).strip() for c in allowed_cameras if str(c).strip()]
+        if not cams or int(max_w) <= 0 or int(max_h) <= 0 or int(grid_fps) <= 0:
+            return ""
+        base_url = self.get_lan_base_url()
+        allow_hash = camera_allowlist_hash(cams)
+        sig = self.sign_payload_resource(
+            f"camera_grid:{allow_hash}|{int(max_w)}|{int(max_h)}|{int(grid_fps)}"
+        )
+        return f"{base_url}/api/latter/camera_grid/{quote(device_slug, safe='._-')}?sig={sig}"
 
     def build_intercom_ws_url(
         self,

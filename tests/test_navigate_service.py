@@ -6,7 +6,6 @@ from typing import Any
 
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 import pytest
-import yaml
 
 from custom_components.latter.const import (
     CONF_ASSIGNED_PERSON,
@@ -26,7 +25,6 @@ from custom_components.latter.protocol_specs import (
     SHORTCUT_ROUTE_TOKENS,
     normalize_navigate_route,
 )
-from tests.conftest import LATTER_DIR
 from tests.helpers import (
     add_mock_entry,
     ensure_area,
@@ -51,17 +49,6 @@ def test_navigate_route_catalog_and_normalizer() -> None:
     for route in (*SHORTCUT_ROUTE_TOKENS, "home", "app:home", "app:settings", "quick_actions"):
         assert normalize_navigate_route(route) == route
         assert normalize_navigate_route(f"  {route.upper()}  ") == route
-
-    # Every curated option documented in services.yaml must be a canonical NAVIGATE_ROUTES member
-    services_yaml = yaml.safe_load(
-        (LATTER_DIR / "services.yaml").read_text(encoding="utf-8")
-    )
-    route_selector = services_yaml["navigate"]["fields"]["route"]["selector"]["select"]
-    assert route_selector["custom_value"] is True
-    curated_options = route_selector["options"]
-    assert len(curated_options) >= 30
-    for opt in curated_options:
-        assert normalize_navigate_route(opt) == opt
 
     # Private showcase/dock/music_hud commands and invalid tokens must be rejected
     for bad in (

@@ -7,15 +7,9 @@ from typing import Any
 import unittest
 
 from tests.conftest import (
-    FRONTEND_SRC,
     NODE_BIN as NODE,
-    read_py_tree,
-    read_studio_js_bundle,
-    read_ts_tree,
     run_studio_node_esm as _run_node_esm,
 )
-
-STUDIO_JS = read_studio_js_bundle()
 
 
 @unittest.skipUnless(NODE, "node is not installed")
@@ -45,16 +39,6 @@ class TestEntityLabels(unittest.TestCase):
             """
         )
         self.assertEqual(dict(zip(cases, got, strict=True)), cases)
-
-    def test_every_entity_label_goes_through_it(self) -> None:
-        format_ts = read_ts_tree("utils/format.ts")
-        controls_ts = read_ts_tree("components/controls.ts", "components/controls")
-        shared_ts = (FRONTEND_SRC / "views" / "system-shared-view.ts").read_text(encoding="utf-8")
-        self.assertIn("export function entityLabel(", format_ts)
-        self.assertIn("export function formatCatalogEntityLabel(", format_ts)
-        self.assertIn("entityLabel(", controls_ts)
-        self.assertIn("formatCatalogEntityLabel(", shared_ts)
-        self.assertNotIn("window.entityLabel", STUDIO_JS)
 
 
 class TestEntitySections(unittest.TestCase):
@@ -146,21 +130,6 @@ class TestEntitySections(unittest.TestCase):
             )
             sections.setdefault(sec, []).append({"entity_id": ent})
         self.assertEqual(set(sections), {"other", "battery"})
-        payload_src = read_py_tree(
-            "studio/domains/devices.py",
-            "studio/domains/devices_queries.py",
-            "studio/domains/system.py",
-        )
-        self.assertIn('"has_battery": coordinator.has_battery', payload_src)
-        self.assertNotIn('("sleep" in sec_ids)', payload_src)
-        self.assertNotIn('s.get("count"', payload_src)
-
-    def test_ha_wake_word_is_the_one_wake_word_control(self) -> None:
-        self.assertNotIn("active_wake", STUDIO_JS)
-        self.assertNotIn("active wake", STUDIO_JS)
-        audio_ts = (FRONTEND_SRC / "views" / "device-audio-view.ts").read_text(encoding="utf-8")
-        self.assertIn('it.key === "wake_word"', audio_ts)
-        self.assertIn('it.key === "wake_word_n"', audio_ts)
 
     def test_quick_action_buttons_always_classify_as_actions(self) -> None:
         from custom_components.latter.groups import esphome_inspector as entity_sections

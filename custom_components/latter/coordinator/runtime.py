@@ -11,7 +11,6 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 
 from ..const import STORAGE_KEY_PREFIX, STORAGE_VERSION
-from ..hub_registry import peek_domain_data
 from ..identity import is_valid_hardware_manifest, normalize_hardware_manifest
 from ..protocol_codec import REMOTE_MAX_RECORDS
 from ..protocol_specs import STUDIO_LIMITS
@@ -22,10 +21,8 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 RUNTIME_SAVE_DELAY_SECONDS: Final[float] = 45.0
+SECURITY_RUNTIME_SAVE_DELAY_SECONDS: Final[float] = 1.5
 _MAX_REMOTE_SLOTS: Final[int] = REMOTE_MAX_RECORDS
-_MAX_HALF_STEP_ENTITIES: Final[int] = int(
-    STUDIO_LIMITS["half_step_volume_entities_max"]
-)
 _PERSISTED_MATCHED_ADDRESSES: Final[int] = int(
     STUDIO_LIMITS["persisted_matched_ble_addresses_max"]
 )
@@ -43,6 +40,7 @@ class LatterDeviceRuntime:
         )
         self._last_persisted_snapshot: dict[str, Any] | None = None
         self._dirty: bool = False
+        self._urgent_pending: bool = False
         self._closed: bool = False
         self.hello_manifest: dict[str, Any] = {}
         self.last_boot_id: str = ""
@@ -63,26 +61,38 @@ class LatterDeviceRuntime:
         return {}
 
     @callback
-    def schedule_save(self, snapshot_builder: Callable[[], dict[str, Any]]) -> None:
-        """Persist runtime state to HA Store only when semantic values change."""
+    def schedule_save(
+        self,
+        snapshot_builder: Callable[[], dict[str, Any]],
+        *,
+        urgent: bool = False,
+    ) -> None:
+        """Persist runtime state to HA Store only when semantic values change (<=2s when urgent)."""
         if self._closed:
             return
         snap = snapshot_builder()
-        if snap == self._last_persisted_snapshot:
+        escalating = urgent and self._dirty and not self._urgent_pending
+        if snap == self._last_persisted_snapshot and not escalating:
             return
         self._last_persisted_snapshot = dict(snap)
         self._dirty = True
+        if urgent:
+            self._urgent_pending = True
+        delay = (
+            SECURITY_RUNTIME_SAVE_DELAY_SECONDS
+            if self._urgent_pending
+            else RUNTIME_SAVE_DELAY_SECONDS
+        )
 
         @callback
         def _build_for_store() -> dict[str, Any]:
             latest = snapshot_builder()
             self._last_persisted_snapshot = dict(latest)
             self._dirty = False
+            self._urgent_pending = False
             return latest
 
-        self.store.async_delay_save(
-            _build_for_store, delay=RUNTIME_SAVE_DELAY_SECONDS
-        )
+        self.store.async_delay_save(_build_for_store, delay=delay)
 
     async def async_flush(self, snapshot: dict[str, Any]) -> None:
         """Immediately persist a runtime snapshot to disk and cancel any delayed save."""
@@ -90,6 +100,7 @@ class LatterDeviceRuntime:
             return
         self._last_persisted_snapshot = dict(snapshot)
         self._dirty = False
+        self._urgent_pending = False
         await self.store.async_save(snapshot)
 
     async def async_flush_if_dirty(self, snapshot: dict[str, Any]) -> None:
@@ -102,6 +113,7 @@ class LatterDeviceRuntime:
         """Stop future saves and cancel any pending delayed/final-write store callbacks."""
         self._closed = True
         self._dirty = False
+        self._urgent_pending = False
         for attr in (
             "_async_cleanup_delay_listener",
             "_async_cleanup_final_write_listener",
@@ -120,6 +132,7 @@ class LatterDeviceRuntime:
         """Record the baseline snapshot after initial load."""
         self._last_persisted_snapshot = dict(snapshot)
         self._dirty = False
+        self._urgent_pending = False
 
     def apply_device_hello(
         self, boot_id: str, manifest_raw: str
@@ -144,12 +157,6 @@ class LatterDeviceRuntime:
 
 def build_persisted_snapshot(coord: LatterCoordinator) -> dict[str, Any]:
     """Serialize `coord`'s semantic runtime state for `.storage/latter.runtime.<subentry_id>`."""
-    domain_data = peek_domain_data(coord.hass)
-    half_step_ents = (
-        sorted(domain_data.half_step_volume_entities)[:_MAX_HALF_STEP_ENTITIES]
-        if domain_data is not None and domain_data.half_step_volume_entities
-        else []
-    )
     media = coord.media
     prefs = coord.prefs
     presence = coord.presence
@@ -181,10 +188,6 @@ def build_persisted_snapshot(coord: LatterCoordinator) -> dict[str, Any]:
         "matched_ble_addresses": list(
             presence.matched_ble_addresses[:_PERSISTED_MATCHED_ADDRESSES]
         ),
-        "half_step_volume_entities": half_step_ents,
-        "prefs_seq": prefs.prefs_seq,
-        "prefs_key_seq": dict(prefs.prefs_key_seq),
-        "device_config_rev": prefs.device_config_rev,
         "pin_lockout": prefs.pin_lockout.export_state(),
     }
 
@@ -269,29 +272,4 @@ def apply_stored_runtime(
                 for item in raw_matched[:_PERSISTED_MATCHED_ADDRESSES]
                 if (norm := str(item or "").strip().upper())
             ]
-    raw_half_step = stored.get("half_step_volume_entities")
-    if (
-        isinstance(raw_half_step, list)
-        and (domain_data := peek_domain_data(coord.hass)) is not None
-    ):
-        for ent in raw_half_step[:_MAX_HALF_STEP_ENTITIES]:
-            clean_ent = str(ent or "").strip()
-            if (
-                clean_ent
-                and "." in clean_ent
-                and len(domain_data.half_step_volume_entities)
-                < _MAX_HALF_STEP_ENTITIES
-            ):
-                domain_data.half_step_volume_entities.add(clean_ent)
-    coord.prefs.prefs_seq = max(0, int(stored.get("prefs_seq") or 0))
-    coord.prefs.device_config_rev = max(
-        1, int(stored.get("device_config_rev") or 1)
-    )
-    raw_key_seq = stored.get("prefs_key_seq")
-    if isinstance(raw_key_seq, dict):
-        coord.prefs.prefs_key_seq = {
-            str(k): max(0, int(v))
-            for k, v in raw_key_seq.items()
-            if isinstance(v, (int, float))
-        }
     coord.prefs.pin_lockout.load_state(stored.get("pin_lockout"))

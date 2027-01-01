@@ -18,6 +18,7 @@ from custom_components.latter.const import (
     CONF_DEVICE_SLUG,
     CONF_DO_NOT_DISTURB,
     CONF_ESPHOME_DEVICE_ID,
+    CONF_LOCK_ENTITIES,
     CONF_NATIVE_BLE_TRACKING,
     CONF_SECURITY_PIN_HASH,
     CONF_SECURITY_PIN_POLICY,
@@ -160,9 +161,9 @@ async def test_pin_session_key_crypto_bounds_and_exponential_lockout(
     mock_service(
         hass, "lock", "unlock", lambda call: unlocked_calls.append(dict(call.data))
     )
-    get_global_config(hass)[CONF_SECURITY_PIN_HASH] = hash_security_pin(
-        "135790123456"
-    )
+    global_cfg = get_global_config(hass)
+    global_cfg[CONF_SECURITY_PIN_HASH] = hash_security_pin("135790123456")
+    global_cfg[CONF_LOCK_ENTITIES] = ["lock.front_door"]
     coord.update_device_config(
         {**coord.device_data, CONF_SECURITY_PIN_POLICY: "require_pin"}
     )

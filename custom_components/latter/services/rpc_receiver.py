@@ -34,7 +34,7 @@ RECONNECT_DEFER_SECONDS: Final[float] = 0.5
 _HEADER_PARTS_COUNT: Final[int] = 2
 _MAX_BOOT_ID_HEX_LEN: Final[int] = 16
 _HEX_CHARS: Final[frozenset[str]] = frozenset("0123456789abcdefABCDEF")
-_ALLOWED_RPC_EVENT_KEYS: Final[frozenset[str]] = frozenset(
+_REQUIRED_RPC_EVENT_KEYS: Final[frozenset[str]] = frozenset(
     {"device_id", LATTER_RPC_PAYLOAD_KEY}
 )
 
@@ -82,7 +82,6 @@ def decode_rpc_envelope(raw_json: str) -> tuple[str, dict[str, object]] | None:
     svc = str(parsed.get("s") or "").strip()
     if not svc or not svc.isascii():
         return None
-    svc = svc.removeprefix("latter.")
     data = parsed.get("d")
     if data is None:
         return svc, {}
@@ -166,7 +165,7 @@ def _handle_rpc_bus_event(hass: HomeAssistant, event: Event[Any]) -> None:
         ensure_rpc_event_excluded_from_recorder(hass)
     data = getattr(event, "data", None)
     if not isinstance(data, Mapping) or not (
-        set(data.keys()) <= _ALLOWED_RPC_EVENT_KEYS
+        set(data.keys()) >= _REQUIRED_RPC_EVENT_KEYS
     ):
         return
     dev_id = str(data.get("device_id") or "").strip()
@@ -225,11 +224,6 @@ class LatterRpcReceiver:
         self._unsub_runtime_avail: Callable[[], None] | None = None
         self._unsub_reconnect_timer: Callable[[], None] | None = None
         coordinator.transport.attach_rpc_receiver(self)
-
-    @property
-    def bound_esphome_device_id(self) -> str | None:
-        """Return the currently bound ESPHome `device_id`, or None."""
-        return self._bound_esphome_device_id
 
     @property
     def is_reconnect_deferred(self) -> bool:

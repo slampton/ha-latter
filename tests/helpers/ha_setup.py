@@ -37,8 +37,7 @@ from tests.helpers.paths import (
     LATTER_DIR,
     NODE_BIN,
     REPO_ROOT,
-    read_py_tree,
-    read_ts_tree,
+    TEST_CORE_REV,
     run_studio_node_esm,
 )
 from tests.helpers.service_mocks import (
@@ -49,7 +48,6 @@ from tests.helpers.service_mocks import (
     register_common_target_services,
 )
 
-TEST_CORE_REV = 2026122803
 TEST_NOISE_PSK = bytes(range(1, 33))
 TEST_NOISE_PSK_B64 = base64.b64encode(TEST_NOISE_PSK).decode("ascii")
 
@@ -63,10 +61,9 @@ def __getattr_unused__() -> tuple[Any, ...]:
         LATTER_DIR,
         NODE_BIN,
         REPO_ROOT,
+        TEST_CORE_REV,
         RecordedServiceCall,
         get_service_calls,
-        read_py_tree,
-        read_ts_tree,
         run_studio_node_esm,
     )
 

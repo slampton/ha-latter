@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from collections import OrderedDict
 from collections.abc import Iterable, Sequence
 import json
 import logging
@@ -59,13 +58,6 @@ _LRC_META_TAG_RE: Final = re.compile(
 )
 _LRC_EMPTY_MARKER_RE: Final = re.compile(r"^[\s♪♫♬♩·•…\-\u2013\u2014~*._|/\\]+$")
 _UNSAFE_CTRL_RE: Final = re.compile(r"[\x00-\x1f\x7f\u2028\u2029]+")
-
-
-def get_lyrics_bio_cache(
-    hass: HomeAssistant, *, site_id: str = DEFAULT_SITE_ID
-) -> OrderedDict[str, dict[str, Any]]:
-    """Return the Site-scoped 64-entry LRU lyrics and artist/album metadata cache."""
-    return get_site_runtime(hass, site_id).lyrics_bio_cache
 
 
 def clear_lyrics_cache(

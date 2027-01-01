@@ -20,37 +20,17 @@ from ..hub_registry import (
 from ..media_cache import ImageCacheStore, MediaBudgetManager
 from ..protocol_specs import STUDIO_LIMITS
 from ..site_runtime import get_site_runtime
+from .capabilities import clear_camera_capabilities_cache
 from .grid_hub import (
     _MAX_CONCURRENT_GRID_COMPOSES,
     _MAX_CONCURRENT_GRID_PRODUCERS as _MAX_CONCURRENT_GRID_PRODUCERS,
+    CameraGridComposer,
     _GridProducer,
     _GridProducerKey,
-    async_get_grid_snapshot as _grid_get_snapshot,
-    async_iter_grid_frames as _grid_iter_frames,
-    async_stop_grid_producer as _grid_stop_producer,
-    async_subscribe_grid as _grid_subscribe,
-    async_subscribe_grid_slots as _grid_subscribe_slots,
-    async_try_subscribe_grid_slot as _grid_try_subscribe_slot,
-    async_unsubscribe_grid as _grid_unsubscribe,
-    async_wait_next_grid_frame as _grid_wait_next_frame,
-    resolve_grid_labels as _grid_resolve_labels,
 )
-from .ingest_tiers import (
-    async_consume_mjpeg_return_value as _tier_consume_mjpeg_return_value,
-    async_format_for_subscriber as _tier_format_for_subscriber,
-    async_poll_single_snapshot as _tier_poll_single_snapshot,
-    async_prime_snapshot as _tier_prime_snapshot,
-    async_publish_upstream_jpeg as _tier_publish_upstream_jpeg,
-    async_read_rtsp_stdout_loop as _tier_read_rtsp_stdout_loop,
-    async_run_ingest as _tier_run_ingest,
-    async_run_mjpeg_tier as _tier_run_mjpeg_tier,
-    async_run_rtsp_tier as _tier_run_rtsp_tier,
-    async_run_snapshot_tier as _tier_run_snapshot_tier,
-    async_step_mjpeg_queue as _tier_step_mjpeg_queue,
-    async_try_rtsp_ingest_step as _tier_try_rtsp_ingest_step,
-)
+from .ingest_tiers import CameraIngestRunner
 from .transcode import (
-    GRID_STALE_FRAME_SECONDS,
+    DEFAULT_CAMERA_ROI,
     MAX_CONCURRENT_VIDEO_INGESTS,
     SNAPSHOT_CACHE_MAX_AGE_SECONDS,
     STREAM_WAIT_TIMEOUT_SECONDS,
@@ -58,9 +38,9 @@ from .transcode import (
     CameraFetchError,
     CameraIngest as _CameraIngest,
     CameraIngestLimitError as CameraIngestLimitError,
+    CameraRoi,
     CameraSubscriber as _CameraSubscriber,
     CameraTranscodeError,
-    MjpegStreamParser,
     align16,
     async_resolve_ffmpeg_binary,
     async_terminate_ffmpeg_process,
@@ -68,6 +48,7 @@ from .transcode import (
     inspect_jpeg_header,
     normalize_fit_mode,
     normalize_fps,
+    normalize_roi,
     normalize_rotation,
     transcode_camera_frame,
 )
@@ -88,7 +69,7 @@ _MAX_CACHED_RTSP_DIMS: Final[int] = 128
 _STREAM_SOURCE_CACHE_TTL_S: Final[float] = 30.0
 
 
-class LatterCameraStreamHub:
+class LatterCameraStreamHub(CameraIngestRunner, CameraGridComposer):
     """Shared camera video hub owning 1-ingest-per-camera fan-out, 2x2 grid compositing, and warm snapshots."""
 
     def __init__(
@@ -294,14 +275,17 @@ class LatterCameraStreamHub:
     async def _subscribe(
         self, entity_id: str, width: int, height: int, fps: int,
         *, fit: str = "contain", rot: int = 0, circular_mask: bool = False,
+        roi: CameraRoi = DEFAULT_CAMERA_ROI,
     ) -> tuple[_CameraIngest, _CameraSubscriber]:
         """Attach a subscriber to the shared `_CameraIngest` for `entity_id`, serialized per camera."""
         cam_lock = self._subscribe_locks.setdefault(entity_id, asyncio.Lock())
         async with cam_lock:
             norm_fit = normalize_fit_mode(fit)
+            norm_roi = normalize_roi(roi)
             sub = _CameraSubscriber(
                 align16(width), align16(height), normalize_fps(fps),
                 norm_fit, normalize_rotation(rot), bool(circular_mask and norm_fit == "fill"),
+                roi=norm_roi,
             )
             ingest = self._ingests.get(entity_id)
             if ingest is None or ingest.closed:
@@ -315,9 +299,11 @@ class LatterCameraStreamHub:
                     raise CameraIngestLimitError(
                         f"Maximum concurrent video ingests ({self._max_concurrent_ingests}) reached"
                     )
+                ing_w, ing_h = sub.ingest_dims
+                ing_fit = "contain" if norm_roi != DEFAULT_CAMERA_ROI else sub.fit
                 ingest = _CameraIngest(
-                    entity_id=entity_id, stream_w=sub.width, stream_h=sub.height,
-                    stream_fps=sub.fps, stream_fit=sub.fit, stream_rot=sub.rot, sem_acquired=True,
+                    entity_id=entity_id, stream_w=ing_w, stream_h=ing_h,
+                    stream_fps=sub.fps, stream_fit=ing_fit, stream_rot=sub.rot, sem_acquired=True,
                 )
                 ingest.subscribers.add(sub)
                 self._ingests[entity_id] = ingest
@@ -482,85 +468,15 @@ class LatterCameraStreamHub:
     def _ingest_frame_satisfies_subscriber(
         ingest: _CameraIngest, sub: _CameraSubscriber
     ) -> bool:
-        """Return True when `ingest`'s current frame meets `sub`'s requested dims/framing/rotation."""
+        """Return True when `ingest`'s current frame meets `sub`'s requested dims/ROI-tier/framing/rotation."""
         if ingest.restart_event.is_set():
             return False
-        if ingest.stream_w < sub.width or ingest.stream_h < sub.height:
+        want_w, want_h = sub.ingest_dims
+        if ingest.stream_w < want_w or ingest.stream_h < want_h:
             return False
-        if sub.fit == "contain" and ingest.stream_fit == "fill":
+        if (sub.fit == "contain" or sub.roi != DEFAULT_CAMERA_ROI) and ingest.stream_fit == "fill":
             return False
         return ingest.stream_rot in (sub.rot, 0)
-
-    async def _async_prime_snapshot(
-        self,
-        ingest: _CameraIngest,
-        profile: tuple[int, int, str, int],
-        live_seq_at_start: int | None = None,
-    ) -> None:
-        await _tier_prime_snapshot(self, ingest, profile, live_seq_at_start)
-
-    async def _async_try_rtsp_ingest_step(
-        self, ingest: _CameraIngest, rtsp_empty_attempts: int
-    ) -> tuple[bool, int]:
-        return await _tier_try_rtsp_ingest_step(self, ingest, rtsp_empty_attempts)
-
-    async def _async_run_ingest(self, ingest: _CameraIngest) -> None:
-        await _tier_run_ingest(self, ingest)
-
-    async def _async_read_rtsp_stdout_loop(
-        self,
-        ingest: _CameraIngest,
-        stdout: asyncio.StreamReader,
-        parser: MjpegStreamParser,
-        frame_profile: tuple[int, int, str, int],
-    ) -> bool:
-        return await _tier_read_rtsp_stdout_loop(
-            self, ingest, stdout, parser, frame_profile
-        )
-
-    async def _async_run_rtsp_tier(
-        self,
-        ingest: _CameraIngest,
-        ffmpeg_bin: str,
-        stream_url: str,
-        full_profile: tuple[int, int, int, str, int],
-    ) -> bool:
-        return await _tier_run_rtsp_tier(
-            self, ingest, ffmpeg_bin, stream_url, full_profile
-        )
-
-    async def _async_publish_upstream_jpeg(self, ingest: _CameraIngest, raw_frame: bytes) -> None:
-        await _tier_publish_upstream_jpeg(self, ingest, raw_frame)
-
-    async def _async_consume_mjpeg_return_value(
-        self, ingest: _CameraIngest, parser: MjpegStreamParser, result: Any
-    ) -> bool:
-        return await _tier_consume_mjpeg_return_value(self, ingest, parser, result)
-
-    async def _async_step_mjpeg_queue(
-        self,
-        ingest: _CameraIngest,
-        queue: asyncio.Queue[bytes | None],
-        producer: asyncio.Task[Any],
-        parser: MjpegStreamParser,
-    ) -> tuple[bool, bool]:
-        return await _tier_step_mjpeg_queue(self, ingest, queue, producer, parser)
-
-    async def _async_run_mjpeg_tier(self, ingest: _CameraIngest) -> bool:
-        return await _tier_run_mjpeg_tier(self, ingest)
-
-    async def _async_poll_single_snapshot(
-        self, ingest: _CameraIngest, profile: tuple[int, int, str, int]
-    ) -> bool:
-        return await _tier_poll_single_snapshot(self, ingest, profile)
-
-    async def _async_run_snapshot_tier(self, ingest: _CameraIngest) -> None:
-        await _tier_run_snapshot_tier(self, ingest)
-
-    async def _async_format_for_subscriber(
-        self, ingest: _CameraIngest, sub: _CameraSubscriber, frame: bytes
-    ) -> bytes:
-        return await _tier_format_for_subscriber(self, ingest, sub, frame)
 
     async def async_get_snapshot(
         self,
@@ -571,13 +487,19 @@ class LatterCameraStreamHub:
         fit: str = "contain",
         rot: int = 0,
         circular_mask: bool = False,
+        roi: CameraRoi = DEFAULT_CAMERA_ROI,
         max_age_s: float = SNAPSHOT_CACHE_MAX_AGE_SECONDS,
     ) -> tuple[bytes, bool]:
         """Return `(jpeg_bytes, from_warm_ingest)` immediately if warm, else fetch & transcode."""
         target_w, target_h = align16(width), align16(height)
         fit_mode = normalize_fit_mode(fit)
         rot_deg = normalize_rotation(rot)
+        norm_roi = normalize_roi(roi)
         use_mask = bool(circular_mask and fit_mode == "fill")
+        sub = _CameraSubscriber(
+            target_w, target_h, 1, fit_mode, rot_deg, use_mask, roi=norm_roi
+        )
+        want_w, want_h = sub.ingest_dims
 
         ingest = self._ingests.get(entity_id)
         if (
@@ -585,12 +507,14 @@ class LatterCameraStreamHub:
             and ingest.latest_frame is not None
             and (time.monotonic() - ingest.latest_frame_ts) <= max_age_s
             and not ingest.restart_event.is_set()
-            and ingest.stream_w >= target_w
-            and ingest.stream_h >= target_h
-            and not (fit_mode == "contain" and ingest.stream_fit == "fill")
+            and ingest.stream_w >= want_w
+            and ingest.stream_h >= want_h
+            and not (
+                (fit_mode == "contain" or norm_roi != DEFAULT_CAMERA_ROI)
+                and ingest.stream_fit == "fill"
+            )
             and ingest.stream_rot in (rot_deg, 0)
         ):
-            sub = _CameraSubscriber(target_w, target_h, 1, fit_mode, rot_deg, use_mask)
             try:
                 return await self._async_format_for_subscriber(ingest, sub, ingest.latest_frame), True
             except Exception as err:
@@ -616,6 +540,7 @@ class LatterCameraStreamHub:
                     rot=rot_deg,
                     circular_mask=use_mask,
                     fast_live=True,
+                    roi=norm_roi,
                     budget=self._media_budget,
                     image_cache=self._image_cache,
                 )
@@ -691,6 +616,7 @@ class LatterCameraStreamHub:
         fit: str = "contain",
         rot: int = 0,
         circular_mask: bool = False,
+        roi: CameraRoi = DEFAULT_CAMERA_ROI,
         wait_timeout_s: float = STREAM_WAIT_TIMEOUT_SECONDS,
         device_id: str = "",
     ) -> AsyncIterator[bytes]:
@@ -698,7 +624,14 @@ class LatterCameraStreamHub:
         revoke_ev = self._register_stream_handle(device_id, (entity_id,))
         try:
             ingest, sub = await self._subscribe(
-                entity_id, width, height, fps, fit=fit, rot=rot, circular_mask=circular_mask
+                entity_id,
+                width,
+                height,
+                fps,
+                fit=fit,
+                rot=rot,
+                circular_mask=circular_mask,
+                roi=roi,
             )
         except BaseException:
             self._unregister_stream_handle(device_id, revoke_ev)
@@ -754,6 +687,7 @@ class LatterCameraStreamHub:
         fit: str = "contain",
         rot: int = 0,
         circular_mask: bool = False,
+        roi: CameraRoi = DEFAULT_CAMERA_ROI,
         device_id: str = "",
     ) -> AsyncGenerator[bytes]:
         """Yield multipart MJPEG chunks with exact `Content-Length` headers for HTTP streaming."""
@@ -765,96 +699,10 @@ class LatterCameraStreamHub:
             fit=fit,
             rot=rot,
             circular_mask=circular_mask,
+            roi=roi,
             device_id=device_id,
         ):
             yield format_mjpeg_chunk(frame)
-
-    def _resolve_grid_labels(self, cams: list[str], overrides: Mapping[str, str]) -> list[str]:
-        return _grid_resolve_labels(self, cams, overrides)
-
-    async def _async_try_subscribe_grid_slot(
-        self, cam: str, quad_dims: tuple[int, int, int], fit_mode: str
-    ) -> tuple[tuple[_CameraIngest, _CameraSubscriber] | None, CameraIngestLimitError | None]:
-        return await _grid_try_subscribe_slot(self, cam, quad_dims, fit_mode)
-
-    async def _async_subscribe_grid_slots(
-        self, cams: list[str], quad_dims: tuple[int, int, int], fit_mode: str
-    ) -> tuple[list[tuple[_CameraIngest, _CameraSubscriber] | None], CameraIngestLimitError | None]:
-        return await _grid_subscribe_slots(self, cams, quad_dims, fit_mode)
-
-    async def _subscribe_grid(
-        self,
-        cams: tuple[str, ...],
-        labels: tuple[str, ...],
-        out_w: int,
-        out_h: int,
-        target_fps: int,
-        fit_mode: str,
-        stale_after_s: float,
-    ) -> tuple[_GridProducer, object]:
-        return await _grid_subscribe(
-            self, cams, labels, out_w, out_h, target_fps, fit_mode, stale_after_s
-        )
-
-    async def _async_stop_grid_producer(self, producer: _GridProducer) -> None:
-        await _grid_stop_producer(self, producer)
-
-    async def _async_unsubscribe_grid(
-        self, producer: _GridProducer, token: object
-    ) -> None:
-        await _grid_unsubscribe(self, producer, token)
-
-    async def async_get_grid_snapshot(
-        self,
-        entity_ids: list[str],
-        width: int,
-        height: int,
-        *,
-        fit: str = "contain",
-        label_overrides: Mapping[str, str] | None = None,
-    ) -> tuple[bytes, bool]:
-        """Fetch up to 4 camera snapshots concurrently and compose one 2x2 Baseline 4:2:0 JPEG."""
-        return await _grid_get_snapshot(
-            self, entity_ids, width, height, fit=fit, label_overrides=label_overrides
-        )
-
-    @staticmethod
-    async def _async_wait_next_grid_frame(
-        producer: _GridProducer,
-        wait_timeout_s: float,
-        revoke_ev: asyncio.Event | None = None,
-        rev_task: asyncio.Task[bool] | None = None,
-    ) -> bytes | None:
-        return await _grid_wait_next_frame(
-            producer, wait_timeout_s, revoke_ev=revoke_ev, rev_task=rev_task
-        )
-
-    def async_iter_grid_frames(
-        self,
-        entity_ids: list[str],
-        width: int,
-        height: int,
-        *,
-        fps: int = 5,
-        fit: str = "contain",
-        stale_after_s: float = GRID_STALE_FRAME_SECONDS,
-        label_overrides: Mapping[str, str] | None = None,
-        wait_timeout_s: float = STREAM_WAIT_TIMEOUT_SECONDS,
-        device_id: str = "",
-    ) -> AsyncGenerator[bytes]:
-        """Subscribe to a shared 2x2 grid producer and yield composited Baseline JPEG frames."""
-        return _grid_iter_frames(
-            self,
-            entity_ids,
-            width,
-            height,
-            fps=fps,
-            fit=fit,
-            stale_after_s=stale_after_s,
-            label_overrides=label_overrides,
-            wait_timeout_s=wait_timeout_s,
-            device_id=device_id,
-        )
 
     async def async_iter_grid_mjpeg_chunks(
         self,
@@ -903,6 +751,7 @@ def get_camera_stream_hub(
 
 async def async_shutdown_camera_stream_hub(hass: HomeAssistant) -> None:
     """Shut down and remove the singleton `LatterCameraStreamHub` on integration unload."""
+    clear_camera_capabilities_cache(hass)
     domain_data = peek_domain_data(hass)
     if domain_data is None:
         return

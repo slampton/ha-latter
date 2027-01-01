@@ -110,14 +110,15 @@ async def test_rpc_event_dispatch_dedup_and_target_pinning(
     await hass.async_block_till_done()
     assert coord_a.presence.active_area_id == "living_room"
 
-    # 3. Atomic RPC frame with `latter.` prefix executes area_action
+    # 3. Atomic RPC frame executes area_action in active Area
+    coord_a.presence.active_area_id = "kitchen"
     calls = get_service_calls(hass)
     fire_latter_rpc(
         hass,
         str(coord_a.esphome_device_id),
         "a1b2",
         2,
-        "latter.area_action",
+        "area_action",
         {"action": "turn_on", "entity_id": "light.kitchen_ceiling"},
     )
     await hass.async_block_till_done()

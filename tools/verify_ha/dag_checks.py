@@ -66,6 +66,7 @@ DOMAIN_TIER_EXACT: Final[frozenset[str]] = frozenset(
 DOMAIN_TIER_PREFIXES: Final[tuple[str, ...]] = (
     "areas/",
     "presence/",
+    "intercom/",
     "cameras/",
     "wallpapers/",
     "media/",
@@ -74,6 +75,8 @@ DOMAIN_TIER_PREFIXES: Final[tuple[str, ...]] = (
 
 ORCHESTRATION_TIER_EXACT: Final[frozenset[str]] = frozenset(
     {
+        "entity.py",
+        "system_hub.py",
         "hub_sync.py",
         "repairs.py",
         "diagnostics.py",

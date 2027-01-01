@@ -595,17 +595,6 @@ def compute_actor_permissions(
     return sorted(granted)
 
 
-def command_scope(cmd: str) -> Scope:
-    """Return the scope (`system` or `device`) for any registered System, Device, or Lifecycle command."""
-    if (policy := COMMAND_POLICIES.get(cmd)) is not None:
-        return policy.scope
-    if cmd in DEVICE_COMMANDS:
-        return "device"
-    if cmd in SYSTEM_COMMANDS:
-        return "system"
-    raise UnknownStudioCommand(cmd)
-
-
 def find_by_subentry_id[T: _HasSubentryId](
     items: Iterable[T], subentry_id: str | None
 ) -> T | None:

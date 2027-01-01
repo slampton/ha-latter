@@ -259,11 +259,12 @@ async def test_device_removal_guards_and_update_listener(
     await hass.async_block_till_done()
     assert entry.entry_id in reloaded_entries
 
-    # Removing a subentry triggers reload and deletes its Repair issues
+    # Removing a subentry detaches incrementally without reloading the System hub and deletes its Repair issues
     reloaded_entries.clear()
     hass.config_entries.async_remove_subentry(entry, "sub_pocket")
     await hass.async_block_till_done()
-    assert entry.entry_id in reloaded_entries
+    assert entry.entry_id not in reloaded_entries
+    assert "sub_pocket" not in entry.runtime_data.coordinators
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 
@@ -406,7 +407,10 @@ async def test_esphome_device_and_entity_rename_sync_and_heal(
     # Default speaker, active_speaker, last_speaker & bound RPC receiver all stayed intact across rename
     assert coord.get_opt(CONF_DEFAULT_SPEAKER) == "media_player.living_room_assistant_music"
     assert coord.media.active_speaker == "media_player.living_room_assistant_music"
-    assert coord.transport.rpc_receiver.bound_esphome_device_id == esp_dev_id
+    assert (
+        get_domain_data(hass).rpc_receivers_by_esphome_id.get(esp_dev_id)
+        is coord.transport.rpc_receiver
+    )
     _m_state, m_attrs = build_active_media_payload(coord)
     assert m_attrs["speaker_name"] == "Living Room Assistant"
     assert not any(

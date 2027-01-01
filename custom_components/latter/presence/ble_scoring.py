@@ -10,7 +10,12 @@ from typing import Any, Final, Protocol
 from homeassistant.core import HomeAssistant
 
 from ..hub_registry import peek_domain_data
-from ..identity import get_bound_esphome_device
+from ..identity import (
+    ESPRESSIF_BT_FROM_DEV_OFFSETS,
+    device_mac_candidates,
+    get_bound_esphome_device,
+)
+from ..protocol_codec import parse_float
 from .ble_math import (
     CROSS_FLOOR_ATTENUATION_DB,
     KALMAN_MEASUREMENT_VAR,
@@ -27,7 +32,6 @@ from .ble_math import (
     continuous_distance_m,
     distance_m_to_norm_dbm,
 )
-from .ble_registry import mac_to_int
 
 _MEDIAN_WINDOW_LEN: Final = 3
 _INITIAL_KALMAN_VAR: Final = 6.0
@@ -36,11 +40,13 @@ _CLOCK_SKEW_RESET_S: Final = -1.0
 _SPIKE_THRESHOLD_DB: Final = 6.0
 _MAX_SPIKE_Q_VAR: Final = 36.0
 _MIN_CONT_DIST_M: Final = 0.05
+_APPROACH_VELOCITY_MULTIPLIER: Final = 2.5
+_LOS_BREAK_BYPASS_DBM: Final = -68.0
+_LOS_BREAK_CONSECUTIVE_PKTS: Final = 2
 _MIN_PAIR_SCANNERS: Final = 2
 _SIG_MISSING_MIN_MU_DBM: Final = -78.0
 _SIG_UNEXPECTED_MIN_DBM: Final = -75.0
 _SCORE_ROUND_DIGITS: Final = 6
-_ESP_MAC_OFFSETS: Final[tuple[int, ...]] = (-1, 0, 1, 2)
 
 
 class BleFabricPort(Protocol):
@@ -73,42 +79,43 @@ class BleFabricPort(Protocol):
         """Push live survey telemetry for `tracker` to active Studio subscribers."""
 
 
+_DEFAULT_BLE_FABRIC_FACTORY: Callable[[HomeAssistant], BleFabricPort] | None = None
+
+
+def register_ble_fabric_factory(
+    factory: Callable[[HomeAssistant], BleFabricPort],
+) -> None:
+    """Register the `LatterBleFabric` constructor without a `ble_scoring -> ble_fabric` cycle."""
+    global _DEFAULT_BLE_FABRIC_FACTORY
+    _DEFAULT_BLE_FABRIC_FACTORY = factory
+
+
 def get_active_ble_fabric(
     hass: HomeAssistant, *, create: bool = False
 ) -> BleFabricPort | None:
-    """Return the active `LatterBleFabric` (creating it via wired `ble_fabric_factory` when `create=True`)."""
+    """Return the active `LatterBleFabric` (creating it via registered factory when `create=True`)."""
     domain_data = peek_domain_data(hass)
-    if domain_data is None:
-        return None
-    if domain_data.ble_fabric is not None:
+    if domain_data is not None and domain_data.ble_fabric is not None:
         fabric_existing: BleFabricPort = domain_data.ble_fabric
         return fabric_existing
-    if create and domain_data.ble_fabric_factory is not None:
-        created: BleFabricPort = domain_data.ble_fabric_factory(hass)
-        return created
+    if create and _DEFAULT_BLE_FABRIC_FACTORY is not None:
+        return _DEFAULT_BLE_FABRIC_FACTORY(hass)
     return None
 
 
 def discover_target_device_macs(
     hass: HomeAssistant, esphome_device_id: str | None
 ) -> set[int]:
-    """Find known Wi-Fi/BLE MAC address integers (`-1..+2` across Espressif's 4-MAC block)."""
+    """Find directed Wi-Fi/BLE MAC address integers (`STA + (0, 1, 2)`) for a bound ESPHome device."""
     dev = get_bound_esphome_device(hass, esphome_device_id)
     if dev is None:
         return set()
 
-    mac_ints: set[int] = set()
-    for _conn_type, conn_val in dev.connections:
-        m_int = mac_to_int(str(conn_val))
-        if m_int is not None:
-            for offset in _ESP_MAC_OFFSETS:
-                mac_ints.add(m_int + offset)
-    for _domain, ident_val in dev.identifiers:
-        m_int = mac_to_int(str(ident_val))
-        if m_int is not None:
-            for offset in _ESP_MAC_OFFSETS:
-                mac_ints.add(m_int + offset)
-    return mac_ints
+    return {
+        m_int + offset
+        for _mac_str, m_int in device_mac_candidates(dev)
+        for offset in ESPRESSIF_BT_FROM_DEV_OFFSETS
+    }
 
 
 def _median_of_recent_samples(samples: deque[tuple[float, float]]) -> float:
@@ -125,7 +132,7 @@ def _median_of_recent_samples(samples: deque[tuple[float, float]]) -> float:
     return a if a > b else b
 
 
-def _apply_symmetric_velocity_gate(
+def _apply_asymmetric_velocity_gate(
     *,
     prev_x_dbm: float,
     pre_dbm: float,
@@ -133,7 +140,9 @@ def _apply_symmetric_velocity_gate(
     ref_shift: float,
     attenuation: float,
     max_step_m: float,
+    los_break_bypass: bool = False,
 ) -> float:
+    """Clamp receding multipath fades at `1.0x` velocity while allowing `2.5x` approach + LOS-break bypass."""
     prev_norm = prev_x_dbm + offset_db - ref_shift
     cand_norm = pre_dbm + offset_db - ref_shift
     prev_dist = continuous_distance_m(prev_norm, attenuation)
@@ -144,7 +153,12 @@ def _apply_symmetric_velocity_gate(
             return distance_m_to_norm_dbm(max_allowed_dist, attenuation) - offset_db + ref_shift
         return pre_dbm
     if pre_dbm > prev_x_dbm:
-        min_allowed_dist = max(_MIN_CONT_DIST_M, prev_dist - max_step_m)
+        if los_break_bypass:
+            return pre_dbm
+        min_allowed_dist = max(
+            _MIN_CONT_DIST_M,
+            prev_dist - (_APPROACH_VELOCITY_MULTIPLIER * max_step_m),
+        )
         if cand_dist < min_allowed_dist:
             return distance_m_to_norm_dbm(min_allowed_dist, attenuation) - offset_db + ref_shift
         return pre_dbm
@@ -200,13 +214,19 @@ def update_scanner_kalman_state(
         st.recent_raw.append((obs_time, raw_f))
 
         pre_dbm = _median_of_recent_samples(st.recent_raw)
-        gated_dbm = _apply_symmetric_velocity_gate(
+        los_break = (
+            len(st.recent_raw) >= _LOS_BREAK_CONSECUTIVE_PKTS
+            and st.recent_raw[-1][1] > _LOS_BREAK_BYPASS_DBM
+            and st.recent_raw[-2][1] > _LOS_BREAK_BYPASS_DBM
+        )
+        gated_dbm = _apply_asymmetric_velocity_gate(
             prev_x_dbm=st.x_dbm,
             pre_dbm=pre_dbm,
             offset_db=offset_db,
             ref_shift=ref_shift,
             attenuation=attenuation,
             max_step_m=max_velocity_mps * dt,
+            los_break_bypass=los_break,
         )
 
         q_var = 2.5 * dt
@@ -373,10 +393,4 @@ def score_signature_area(
 
 
 def _clamp_float_param(val: object, low: float, high: float, default: float) -> float:
-    if isinstance(val, bool) or not isinstance(val, (int, float, str)):
-        return default
-    try:
-        parsed = float(val)
-    except (TypeError, ValueError):
-        return default
-    return max(low, min(high, parsed)) if math.isfinite(parsed) else default
+    return max(low, min(high, parse_float(val, default)))

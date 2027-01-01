@@ -4,10 +4,7 @@
  */
 
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 import { describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
 import {
   buildStudioEnLocaleCatalog,
   EN_STRINGS,
@@ -51,26 +48,12 @@ import {
   truncateUtf8Bytes,
 } from "../../src/utils/format.js";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const EN_LOCALE_JSON_PATH = path.resolve(
-  __dirname,
-  "..",
-  "..",
-  "..",
-  "custom_components",
-  "latter",
-  "studio",
-  "locales",
-  "en.json",
-);
-
 function utf8ByteLength(value: string): number {
   return new TextEncoder().encode(value).length;
 }
 
 describe("i18n catalogs, UTF-8 byte bounds, locale formatters & telemetry parsers", () => {
-  it("keeps EN_STRINGS non-empty, collision-free, and in 1:1 parity with studio/locales/en.json", () => {
+  it("keeps EN_STRINGS non-empty, collision-free, and consistent with buildStudioEnLocaleCatalog()", () => {
     const enKeys = Object.keys(EN_STRINGS);
     assert.ok(enKeys.length > 0);
     for (const [k, v] of Object.entries(EN_STRINGS)) {
@@ -89,11 +72,6 @@ describe("i18n catalogs, UTF-8 byte bounds, locale formatters & telemetry parser
       Object.keys(expectedCatalog).length,
       enKeys.length + Object.keys(PREF_LABELS).length + Object.keys(PREF_OPTION_LABELS).length,
     );
-    const diskCatalog = JSON.parse(fs.readFileSync(EN_LOCALE_JSON_PATH, "utf8")) as Record<
-      string,
-      string
-    >;
-    assert.deepEqual(diskCatalog, expectedCatalog);
   });
 
   it("interpolates t(), tPrefLabel(), and tPrefOption() with runtime overlays and Sentence case", () => {

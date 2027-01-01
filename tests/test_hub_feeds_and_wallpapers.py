@@ -84,7 +84,11 @@ from custom_components.latter.wallpapers import (
     pools as wp_pools,
     store as wp_store,
 )
-from tests.helpers.ble_and_ws import ensure_bluetooth_manager, make_jpeg_bytes
+from tests.helpers.ble_and_ws import (
+    ensure_bluetooth_manager,
+    make_jpeg_bytes,
+    save_test_photo_bytes,
+)
 from tests.helpers.ha_setup import (
     add_mock_entry,
     ensure_area,
@@ -225,7 +229,7 @@ async def test_hub_sync_helpers_rotation_listeners_and_fallbacks(
     with monkeypatch.context() as mp:
         mp.setattr(hub_sync, "async_track_time_interval", _capture_interval)
         hub_sync.bind_hub_feed_listeners(sys_obj)
-    assert len(captured_timers) == 3
+    assert len(captured_timers) == 1
     now_dt = dt_util.utcnow()
     for cb in captured_timers:
         await cb(now_dt)
@@ -495,10 +499,10 @@ async def test_wallpapers_store_models_and_pools_edge_cases(
     orig_snap = runtime.snapshot
     orig_root = runtime.loaded_root
     try:
-        # wallpapers/models.py (lines 207, 210-211, 279, 429)
+        # wallpapers/models.py
         crop_defaults = wp_models.normalize_crop(None, True, "not-a-float")
         assert crop_defaults == wp_models.PhotoCrop(0.5, 0.5, 1.0)
-        assert wp_models._clamp_crop_float(object(), 0.25, 0.0, 1.0) == 0.25
+        assert wp_models.normalize_crop(object(), 0.25, 1.0) == wp_models.PhotoCrop(0.5, 0.25, 1.0)
         with pytest.raises(ValueError, match="invalid dimensions"):
             wp_models.compute_crop_box(0, 100, 200, 200)
         exact_preset = wp_models.render_builtin_preset_image("preset:forest_mountains", 720, 720)
@@ -586,13 +590,15 @@ async def test_wallpapers_store_models_and_pools_edge_cases(
         (root / wp_models.INDEX_FILENAME).unlink(missing_ok=True)
         wp_store._load_photo_library_sync(runtime, root)
 
-        # encode_original_jpeg 0x0 image error (line 310)
+        # encode_original_jpeg_file 0x0 image error
+        zero_dim_jpg = tmp_path / "zero_dim.jpg"
+        zero_dim_jpg.write_bytes(make_jpeg_bytes(40, 40))
         with monkeypatch.context() as mp:
             mp.setattr(
                 wp_store, "exif_transpose_if_needed", lambda _im: Image.new("RGB", (0, 0))
             )
             with pytest.raises(ValueError, match="Invalid image dimensions"):
-                wp_store.encode_original_jpeg(make_jpeg_bytes(40, 40))
+                wp_store.encode_original_jpeg_file(zero_dim_jpg)
 
         # mint_unique_photo_id collision loop (lines 332-333)
         tokens = iter(["deadbeef", "cafebabe1234"])
@@ -617,20 +623,20 @@ async def test_wallpapers_store_models_and_pools_edge_cases(
         with pytest.raises(ValueError, match="Collection name is required"):
             wp_store.rename_collection(hass, col1["id"], "   ")
 
-        # save_uploaded_photo_bytes validation errors (lines 719, 721, 739)
+        # save_uploaded_photo_file validation errors
         with pytest.raises(ValueError, match="Empty photo upload"):
-            wp_store.save_uploaded_photo_bytes(hass, "a.jpg", b"")
+            save_test_photo_bytes(hass, "a.jpg", b"")
         with pytest.raises(ValueError, match="15 MB"):
-            wp_store.save_uploaded_photo_bytes(
+            save_test_photo_bytes(
                 hass, "huge.jpg", b"x" * (wp_models.MAX_WALLPAPER_UPLOAD_BYTES + 1)
             )
         with pytest.raises(ValueError, match="Unknown collection"):
-            wp_store.save_uploaded_photo_bytes(
+            save_test_photo_bytes(
                 hass, "ok.jpg", make_jpeg_bytes(80, 60), collection_id="col_missing"
             )
 
-        # Upload a real photo and exercise metadata & bulk edge cases (491, 493, 527, 548, 602-603, 628, 645, 658)
-        uploaded = wp_store.save_uploaded_photo_bytes(
+        # Upload a real photo and exercise metadata & bulk edge cases
+        uploaded = save_test_photo_bytes(
             hass, "harbor.jpg", make_jpeg_bytes(160, 120), collection_id=col1["id"]
         )
         pid = uploaded["id"]
@@ -696,11 +702,11 @@ async def test_wallpapers_store_models_and_pools_edge_cases(
         with pytest.raises(ValueError, match=f"At most {wp_models.MAX_COLLECTIONS}"):
             wp_store.create_collection(hass, "One Too Many")
 
-        # wallpapers/pools.py edge cases (lines 149, 166, 195, 233)
+        # wallpapers/pools.py edge cases
         runtime.snapshot = wp_models.PhotoLibrarySnapshot(
             photo_order=("photo:missing_9999",)
         )
-        catalog = wp_pools.list_wallpaper_catalog(hass, "pocket")
+        catalog = wp_pools.browse_photo_library(hass, "pocket")["items"]
         assert all(item["id"] != "photo:missing_9999" for item in catalog)
         assert wp_pools.resolve_photo_pool("collection", "", "", [], include_dynamic=True, hass=hass) == []
         assert wp_pools.resolve_photo_pool("collection", "", "col_unknown", [], include_dynamic=True, hass=hass) == []
@@ -826,44 +832,44 @@ async def test_wallpapers_media_import_edge_cases(
         assert val_big is None
         assert err_big == "File exceeds 15 MB limit"
 
-        orig_read_bytes = Path.read_bytes
+        orig_stat = Path.stat
 
-        def _fail_read_bytes(self: Path) -> bytes:
+        def _fail_stat(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
             if self.name == "read_fail.jpg":
                 raise OSError("disk read failed")
-            return orig_read_bytes(self)
+            return orig_stat(self, follow_symlinks=follow_symlinks)
 
         with monkeypatch.context() as mp:
-            mp.setattr(Path, "read_bytes", _fail_read_bytes)
+            mp.setattr(Path, "stat", _fail_stat)
             val_err, err_io = wp_import._validate_media_import_source(media_dirs, "local", "read_fail.jpg")
         assert val_err is None
         assert err_io == "disk read failed"
 
-        # import_media_photos_sync edge cases: unknown root (334), empty paths (337), all-failed prepare (213-214, 366)
+        # async_import_media_photos edge cases: unknown root, empty paths, all-failed prepare
         with pytest.raises(ValueError, match="Unknown media folder root"):
-            wp_import.import_media_photos_sync(hass, media_dirs, "bogus", ["valid.jpg"])
-        assert wp_import.import_media_photos_sync(hass, media_dirs, "local", []) == {
+            await wp_import.async_import_media_photos(hass, media_dirs, "bogus", ["valid.jpg"])
+        assert await wp_import.async_import_media_photos(hass, media_dirs, "local", []) == {
             "imported": 0,
             "skipped": 0,
             "tagged_duplicates": 0,
             "failed": [],
             "photos": [],
         }
-        corrupt_res = wp_import.import_media_photos_sync(hass, media_dirs, "local", ["corrupt.jpg"])
+        corrupt_res = await wp_import.async_import_media_photos(hass, media_dirs, "local", ["corrupt.jpg"])
         assert corrupt_res["imported"] == 0
         assert len(corrupt_res["failed"]) == 1
         assert corrupt_res["failed"][0]["error"].startswith("Invalid image:")
 
-        # Import valid.jpg into col_a, then re-import with deduplicate=True into col_b -> appends col_b (lines 248-261)
+        # Import valid.jpg into col_a, then re-import with deduplicate=True into col_b -> appends col_b
         col_a = wp_store.create_collection(hass, "Season A")
         col_b = wp_store.create_collection(hass, "Season B")
-        first_imp = wp_import.import_media_photos_sync(
+        first_imp = await wp_import.async_import_media_photos(
             hass, media_dirs, "local", ["valid.jpg"], collection_id=col_a["id"], deduplicate=True
         )
         assert first_imp["imported"] == 1
         imported_pid = first_imp["photos"][0]["id"]
 
-        second_imp = wp_import.import_media_photos_sync(
+        second_imp = await wp_import.async_import_media_photos(
             hass, media_dirs, "local", ["valid.jpg"], collection_id=col_b["id"], deduplicate=True
         )
         assert second_imp["imported"] == 0
@@ -995,9 +1001,9 @@ async def test_device_groups_and_config_defaults_edge_cases(
     assert ble_norm is not None
     assert ble_norm[CONF_BLE_CATEGORY] == DEFAULT_BLE_CATEGORY
 
-    # Pure helper edge cases in device_groups.py (306, 313-314, 322-324, 357-358, 391, 403-404, 420, 431, 433, 482)
-    assert device_groups._coerce_bool_field("yes") is True
-    assert device_groups._coerce_bool_field("off") is False
+    # Pure helper edge cases in device_groups.py & protocol_codec.py
+    assert protocol_codec_mod.parse_bool("yes") is True
+    assert protocol_codec_mod.parse_bool("off") is False
 
     def _raising_norm(_raw: object) -> str:
         raise ValueError("bad csv")
@@ -1714,3 +1720,92 @@ async def test_backup_sensor_and_binary_sensor_edge_cases(
 
     await flush_debouncers(hass)
     assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+async def test_weather_forecast_subscription_and_calendar_state_listener(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify event-driven WeatherEntity.async_subscribe_forecast and calendar state listener."""
+    from homeassistant.components.weather.const import (
+        DATA_COMPONENT as WEATHER_DATA_COMPONENT,
+    )
+
+    from custom_components.latter.const import (
+        CONF_CALENDAR_ENTITIES,
+        CONF_CAMERA_ENTITIES,
+        CONF_WEATHER_ENTITY,
+    )
+    from custom_components.latter.hub_sync import async_broadcast_global_config, async_save_global_config
+    from custom_components.latter.studio.commands import async_execute_studio_command
+
+    forecast_cbs: list[tuple[str, Any]] = []
+    unsub_called = 0
+
+    def _sub_forecast(fc_type: str, cb: Any) -> Any:
+        forecast_cbs.append((fc_type, cb))
+
+        def _unsub() -> None:
+            nonlocal unsub_called
+            unsub_called += 1
+
+        return _unsub
+
+    fake_weather_ent = SimpleNamespace(async_subscribe_forecast=_sub_forecast)
+    hass.data[WEATHER_DATA_COMPONENT] = SimpleNamespace(
+        get_entity=lambda eid: fake_weather_ent if eid == "weather.harbor" else None
+    )
+    hass.states.async_set(
+        "weather.harbor",
+        "sunny",
+        {"temperature": 72, "supported_features": 4},
+    )
+    hass.states.async_set("calendar.family", "off", {"friendly_name": "Family"})
+    hass.states.async_set("camera.porch", "idle", {"friendly_name": "Porch"})
+
+    entry, sys_obj, coord = await setup_latter_hub(hass)
+    _, changed = await async_save_global_config(
+        hass,
+        {
+            CONF_WEATHER_ENTITY: "weather.harbor",
+            CONF_CALENDAR_ENTITIES: ["calendar.family"],
+            CONF_CAMERA_ENTITIES: ["camera.porch"],
+        },
+    )
+    await async_broadcast_global_config(hass, changed)
+    sys_obj.bind_feed_listeners()
+    assert len(forecast_cbs) == 1
+    assert forecast_cbs[0][0] == "twice_daily"
+    forecast_cbs[0][1]([])
+    hass.states.async_set("calendar.family", "on", {"friendly_name": "Family"})
+    await hass.async_block_till_done()
+    assert "/api/latter/camera_grid/" in coord.transport.build_camera_grid_url()
+    await async_execute_studio_command(
+        hass,
+        "send_announcement",
+        {
+            "mode": "notify",
+            "target_device": coord.device_slug,
+            "title": "Porch",
+            "message": "Front porch alert",
+            "camera_entity": "camera.porch",
+        },
+        scope="system",
+    )
+    from custom_components.latter.studio.domains.common import StudioCommandError
+
+    with pytest.raises(StudioCommandError) as exc_info:
+        await async_execute_studio_command(
+            hass,
+            "send_announcement",
+            {
+                "mode": "notify",
+                "target_device": coord.device_slug,
+                "title": "Porch",
+                "message": "Front porch alert",
+                "camera_entity": "camera.other",
+            },
+            scope="system",
+        )
+    assert exc_info.value.code == "not_allowed"
+    assert await hass.config_entries.async_unload(entry.entry_id) is True
+    assert unsub_called >= 1

@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import base64
 from collections import OrderedDict
-import json
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -333,20 +332,11 @@ async def test_h11_dynamic_icon_lru_evicts_and_repushes() -> None:
     first_calls = hass.services.async_call.await_count
 
     # Simulate 65 subsequent dynamic icons entering the 64-slot cache
-    fake_frame = json.dumps(
-        {
-            "v": 1,
-            "e": 11,
-            "r": 99,
-            "d": {
-                "icons": {
-                    f"{0x20000000 + i:08x}": base64.b64encode(b"x" * 16).decode("ascii")
-                    for i in range(65)
-                }
-            },
-        }
-    )
-    CoordinatorTransport._record_pushed_icon_frame(transport, fake_frame)
+    fake_icons = {
+        f"{0x20000000 + i:08x}": base64.b64encode(b"x" * 16).decode("ascii")
+        for i in range(65)
+    }
+    CoordinatorTransport._record_pushed_icon_map(transport, fake_icons)
     assert len(transport.pushed_icon_hashes) <= 64
     assert h_abacus not in transport.pushed_icon_hashes
 
@@ -356,6 +346,25 @@ async def test_h11_dynamic_icon_lru_evicts_and_repushes() -> None:
     )
     assert hass.services.async_call.await_count > first_calls
     assert h_abacus in transport.pushed_icon_hashes
+
+    # Ephemeral browse icons stay tracked separately and clear persistent tracking on 64-slot combined overflow
+    transport.pushed_icon_hashes.clear()
+    assert await CoordinatorTransport.async_push_non_core_icons(
+        transport, ["mdi:abacus"], svc="desk_latter_push_v1"
+    )
+    assert await CoordinatorTransport.async_push_non_core_icons(
+        transport, ["mdi:account-cowboy-hat"], svc="desk_latter_push_v1", ephemeral=True
+    )
+    h_cowboy = mdi_icon_hash("mdi:account-cowboy-hat")
+    assert h_cowboy not in transport.pushed_icon_hashes
+    assert h_cowboy in transport._ephemeral_icon_bytes
+    overflow_eph = {
+        f"{0x30000000 + i:08x}": base64.b64encode(b"y" * 16).decode("ascii")
+        for i in range(65)
+    }
+    CoordinatorTransport._record_pushed_icon_map(transport, overflow_eph, ephemeral=True)
+    assert len(transport.pushed_icon_hashes) == 0
+    assert len(transport._ephemeral_icon_bytes) == 0
 
 
 def test_h17_and_h19_backend_survey_and_site_scope(hass: HomeAssistant) -> None:
@@ -562,7 +571,7 @@ async def test_m14_targeted_camera_revocation_preserves_device_intercom(
 ) -> None:
     """M-14: Removing camera.side revokes only camera.side streams/doorbell calls, preserving Device calls."""
     cam_hub = LatterCameraStreamHub(hass, media_budget=MediaBudgetManager())
-    assert cam_hub._max_concurrent_ingests == 4  # L-9 matches MediaBudgetManager cap
+    assert cam_hub._max_concurrent_ingests == 6  # Matches disjoint MediaBudgetManager video cap
 
     ev_front = cam_hub._register_stream_handle("sub_1", ("camera.front",))
     ev_side = cam_hub._register_stream_handle("sub_1", ("camera.side",))

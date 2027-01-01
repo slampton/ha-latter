@@ -4,16 +4,21 @@ from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 import contextlib
 import io
+import os
+from pathlib import Path
+import re
+import secrets
 import threading
-import time
 from typing import Any, Final, Literal
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageOps
 
 MAX_ART_CACHE_ENTRIES: Final = 24
+MAX_WALLPAPER_CACHE_ENTRIES: Final = 32
+MAX_WALLPAPER_DISK_RENDERS: Final = 256
 MAX_THUMB_CACHE_ENTRIES: Final = 128
 THUMB_CACHE_MAX_DIM: Final = 240
 MAX_UPSTREAM_IMAGE_BYTES: Final = 8 * 1024 * 1024
@@ -22,22 +27,26 @@ MAX_IMAGE_PIXELS: Final = 25_000_000
 MAX_MULTIPART_PARTS: Final = 16
 MAX_MULTIPART_TEXT_BYTES: Final = 1024
 
-DEFAULT_MAX_VIDEO_SLOTS: Final = 4
+DEFAULT_MAX_VIDEO_SLOTS: Final = 6
 DEFAULT_MAX_AUDIO_SLOTS: Final = 4
 DEFAULT_MAX_GRID_SLOTS: Final = 2
 DEFAULT_MAX_IMAGE_SLOTS: Final = 2
-DEFAULT_MAX_TOTAL_ASYNC_SLOTS: Final = 6
 DEFAULT_MAX_PILLOW_THREADS: Final = 2
 
 _MAX_MASK_CACHE_ENTRIES: Final = 16
 _EXIF_ORIENTATION_TAG: Final = 0x0112
+_PHOTO_SLUG_RE: Final = re.compile(r"^[a-z0-9_]{4,48}$")
+_CROP_TAG_RE: Final = re.compile(r"^[a-z0-9]{0,16}$")
+_DISK_RENDER_RE: Final = re.compile(
+    r"^([a-z0-9_]{4,48})__([a-z0-9]{0,16})__(\d{2,4})x(\d{2,4})_([01])_(\d{4})\.jpg$"
+)
 
 type ImageCacheKey = tuple[str, int, int, bool, float]
 type MediaBudgetKind = Literal["video", "audio", "grid", "image"]
 
 
 class MediaBudgetManager:
-    """Unified Pi 4 / HA Green concurrency budget across video, audio, grid, and Pillow transcodes."""
+    """Disjoint Pi 4 / HA Green concurrency budgets across video, audio, grid, and Pillow transcodes."""
 
     def __init__(
         self,
@@ -49,23 +58,23 @@ class MediaBudgetManager:
         max_total_async: int | None = None,
         max_pillow_threads: int = DEFAULT_MAX_PILLOW_THREADS,
     ) -> None:
-        """Initialize per-class and global concurrency budgets."""
+        """Initialize disjoint per-resource semaphores so stream leases never starve transcodes."""
         self._caps: dict[MediaBudgetKind, int] = {
             "video": max(1, int(max_video)),
             "audio": max(1, int(max_audio)),
             "grid": max(1, int(max_grid)),
             "image": max(1, int(max_image)),
         }
-        ceiling_floor = max(self._caps.values())
-        self._max_total_async = max(
-            ceiling_floor,
-            int(max_total_async) if max_total_async is not None else DEFAULT_MAX_TOTAL_ASYNC_SLOTS,
+        sum_caps = sum(self._caps.values())
+        self._max_total_async = (
+            max(max(self._caps.values()), int(max_total_async))
+            if max_total_async is not None
+            else sum_caps
         )
         self._max_pillow_threads = max(1, int(max_pillow_threads))
         self._kind_sems: dict[MediaBudgetKind, asyncio.Semaphore] = {
             k: asyncio.Semaphore(v) for k, v in self._caps.items()
         }
-        self._global_sem = asyncio.Semaphore(self._max_total_async)
         self._pillow_sem = threading.BoundedSemaphore(self._max_pillow_threads)
         self._active: dict[MediaBudgetKind, int] = {
             "video": 0,
@@ -78,12 +87,12 @@ class MediaBudgetManager:
 
     @property
     def max_total_async(self) -> int:
-        """Return the global concurrent async transcode ceiling."""
+        """Return the aggregate async slot capacity across disjoint resource classes."""
         return self._max_total_async
 
     @property
     def max_pillow_threads(self) -> int:
-        """Return the global concurrent Pillow executor thread ceiling."""
+        """Return the concurrent Pillow executor thread ceiling."""
         return self._max_pillow_threads
 
     def capacity_for(self, kind: MediaBudgetKind) -> int:
@@ -91,46 +100,29 @@ class MediaBudgetManager:
         return self._caps[kind]
 
     def is_exhausted(self, kind: MediaBudgetKind) -> bool:
-        """Return True when either `kind`'s per-class cap or the global async ceiling is full."""
-        return self._kind_sems[kind].locked() or self._global_sem.locked()
+        """Return True when `kind`'s dedicated resource semaphore is saturated."""
+        return self._kind_sems[kind].locked()
 
     async def async_acquire(
         self, kind: MediaBudgetKind, *, timeout_s: float | None = None
     ) -> bool:
-        """Acquire one per-kind and one global async media slot (returning False on timeout)."""
+        """Acquire one disjoint slot for `kind` (returning False on timeout)."""
         kind_sem = self._kind_sems[kind]
-        deadline = (time.monotonic() + float(timeout_s)) if timeout_s is not None else None
         try:
-            if deadline is None:
+            if timeout_s is None:
                 await kind_sem.acquire()
             else:
-                await asyncio.wait_for(
-                    kind_sem.acquire(), timeout=max(0.0, deadline - time.monotonic())
-                )
+                await asyncio.wait_for(kind_sem.acquire(), timeout=max(0.0, float(timeout_s)))
         except TimeoutError:
             return False
-
-        try:
-            if deadline is None:
-                await self._global_sem.acquire()
-            else:
-                remaining = max(0.0, deadline - time.monotonic())
-                await asyncio.wait_for(self._global_sem.acquire(), timeout=remaining)
-        except TimeoutError:
-            kind_sem.release()
-            return False
-        except BaseException:
-            kind_sem.release()
-            raise
 
         self._active[kind] += 1
         return True
 
     def release(self, kind: MediaBudgetKind) -> None:
-        """Release one previously acquired per-kind + global async media slot."""
+        """Release one previously acquired disjoint media slot of `kind`."""
         if self._active[kind] > 0:
             self._active[kind] -= 1
-        self._global_sem.release()
         self._kind_sems[kind].release()
 
     @contextlib.asynccontextmanager
@@ -216,32 +208,171 @@ def validate_pil_image_dimensions(img: Image.Image) -> None:
         )
 
 
+def _encode_disk_render_filename(key: ImageCacheKey) -> str | None:
+    """Encode a full-size `wp:photo:...` cache key into a safe reversible filename."""
+    tag, width, height, is_circle, darken = key
+    if not tag.startswith("wp:photo:"):
+        return None
+    rest = tag[len("wp:photo:") :]
+    slug, _sep, crop_tag = rest.partition(":")
+    if not _PHOTO_SLUG_RE.match(slug) or not _CROP_TAG_RE.match(crop_tag):
+        return None
+    dk_milli = max(0, min(9999, round(float(darken) * 1000.0)))
+    return (
+        f"{slug}__{crop_tag}__{int(width)}x{int(height)}_"
+        f"{1 if is_circle else 0}_{dk_milli:04d}.jpg"
+    )
+
+
+def _decode_disk_render_filename(filename: str) -> ImageCacheKey | None:
+    """Decode a `<renders_dir>/<name>.jpg` filename back into its `ImageCacheKey`."""
+    m = _DISK_RENDER_RE.match(filename)
+    if m is None:
+        return None
+    slug, crop_tag, w_s, h_s, circ_s, dk_s = m.groups()
+    tag = f"wp:photo:{slug}:{crop_tag}" if crop_tag else f"wp:photo:{slug}"
+    return (tag, int(w_s), int(h_s), circ_s == "1", int(dk_s) / 1000.0)
+
+
+def _run_off_event_loop(fn: Callable[[], None]) -> None:
+    """Execute `fn` in the default executor if on an event loop, else synchronously."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        fn()
+    else:
+        loop.run_in_executor(None, fn)
+
+
+def _prune_disk_renders_locked(renders_dir: Path, max_files: int) -> list[tuple[int, Path]]:
+    """Sweep stale `.tmp` files, prune `.jpg` renders past `max_files`, and return `(mtime_ns, path)`."""
+    if not renders_dir.is_dir():
+        return []
+    entries: list[tuple[int, Path]] = []
+    for entry in renders_dir.iterdir():
+        if not entry.is_file():
+            continue
+        if entry.name.startswith(".") and entry.name.endswith(".tmp"):
+            with contextlib.suppress(OSError):
+                entry.unlink(missing_ok=True)
+            continue
+        if entry.suffix.lower() == ".jpg":
+            with contextlib.suppress(OSError):
+                entries.append((entry.stat().st_mtime_ns, entry))
+    entries.sort(key=lambda item: item[0])
+    overflow = len(entries) - max(0, int(max_files))
+    if overflow > 0:
+        for _mtime, stale_path in entries[:overflow]:
+            with contextlib.suppress(OSError):
+                stale_path.unlink(missing_ok=True)
+        entries = entries[overflow:]
+    return entries
+
+
 class ImageCacheStore:
-    """Thread-safe, Site-scoped LRU caches for artwork, thumbnails, and circular masks."""
+    """Thread-safe, Site-scoped LRU caches splitting volatile album art from disk-backed wallpapers."""
 
     def __init__(self) -> None:
-        """Initialize empty Site-scoped LRU image caches."""
+        """Initialize disjoint Site-scoped LRU image caches + optional wallpaper disk render dir."""
         self.lock = threading.Lock()
+        self._disk_io_lock = threading.Lock()
+        self._disk_renders_dir: Path | None = None
         self.artwork: OrderedDict[ImageCacheKey, bytes] = OrderedDict()
+        self.wallpapers: OrderedDict[ImageCacheKey, bytes] = OrderedDict()
         self.thumbs: OrderedDict[ImageCacheKey, bytes] = OrderedDict()
         self.circular_masks: OrderedDict[tuple[int, int], tuple[Image.Image, Image.Image]] = (
             OrderedDict()
         )
 
+    def bind_disk_renders_dir(
+        self,
+        renders_dir: Path,
+        *,
+        max_disk_files: int = MAX_WALLPAPER_DISK_RENDERS,
+    ) -> None:
+        """Bind `<wallpaper_root>/renders/`, prune stale renders, and pre-warm recent RAM entries (executor)."""
+        with self._disk_io_lock:
+            self._disk_renders_dir = renders_dir
+            entries = _prune_disk_renders_locked(renders_dir, max_disk_files)
+            warm_candidates = entries[-MAX_WALLPAPER_CACHE_ENTRIES:]
+            warmed: list[tuple[ImageCacheKey, bytes]] = []
+            for _mtime, path in warm_candidates:
+                decoded_key = _decode_disk_render_filename(path.name)
+                if decoded_key is None:
+                    continue
+                with contextlib.suppress(OSError):
+                    data = path.read_bytes()
+                    if data:
+                        warmed.append((decoded_key, data))
+        if warmed:
+            with self.lock:
+                for key, data in warmed:
+                    self.wallpapers.setdefault(key, data)
+                while len(self.wallpapers) > MAX_WALLPAPER_CACHE_ENTRIES:
+                    self.wallpapers.popitem(last=False)
+
+    def read_disk_render_sync(self, key: ImageCacheKey) -> bytes | None:
+        """Read a persisted wallpaper render from `<wallpaper_root>/renders/` (executor)."""
+        renders_dir = self._disk_renders_dir
+        fname = _encode_disk_render_filename(key) if renders_dir is not None else None
+        if renders_dir is None or fname is None:
+            return None
+        target = renders_dir / fname
+        with self._disk_io_lock, contextlib.suppress(OSError):
+            if target.is_file():
+                data = target.read_bytes()
+                if data:
+                    with contextlib.suppress(OSError):
+                        os.utime(target, None)
+                    with self.lock:
+                        self.wallpapers[key] = data
+                        self.wallpapers.move_to_end(key)
+                        while len(self.wallpapers) > MAX_WALLPAPER_CACHE_ENTRIES:
+                            self.wallpapers.popitem(last=False)
+                    return data
+        return None
+
+    def _persist_disk_render_sync(self, renders_dir: Path, fname: str, value: bytes) -> None:
+        with self._disk_io_lock, contextlib.suppress(OSError):
+            renders_dir.mkdir(parents=True, exist_ok=True)
+            tmp_path = renders_dir / f".render_{secrets.token_hex(6)}.tmp"
+            try:
+                tmp_path.write_bytes(value)
+                os.replace(tmp_path, renders_dir / fname)
+            finally:
+                tmp_path.unlink(missing_ok=True)
+            _prune_disk_renders_locked(renders_dir, MAX_WALLPAPER_DISK_RENDERS)
+
+    def _evict_disk_renders_sync(self, renders_dir: Path, source_id: str) -> None:
+        if not source_id.startswith("photo:"):
+            return
+        slug = source_id[len("photo:") :]
+        if not _PHOTO_SLUG_RE.match(slug):
+            return
+        prefix = f"{slug}__"
+        with self._disk_io_lock, contextlib.suppress(OSError):
+            if not renders_dir.is_dir():
+                return
+            for entry in renders_dir.iterdir():
+                if entry.is_file() and entry.name.startswith(prefix):
+                    with contextlib.suppress(OSError):
+                        entry.unlink(missing_ok=True)
+
     def clear(self) -> None:
-        """Clear all artwork, thumbnail, and circular-mask caches under `self.lock`."""
+        """Clear all artwork, wallpaper, thumbnail, and circular-mask RAM caches under `self.lock`."""
         with self.lock:
             self.artwork.clear()
+            self.wallpapers.clear()
             self.thumbs.clear()
             self.circular_masks.clear()
 
     def cache_for_dims(
         self, width: int, height: int
     ) -> tuple[OrderedDict[ImageCacheKey, bytes], int]:
-        """Select the 128-entry thumbnail cache (`<= 240 px`) or 24-entry full-size art cache."""
+        """Select the 128-entry thumbnail cache (`<= 240 px`) or 32-entry dedicated wallpaper cache."""
         if max(int(width), int(height)) <= THUMB_CACHE_MAX_DIM:
             return self.thumbs, MAX_THUMB_CACHE_ENTRIES
-        return self.artwork, MAX_ART_CACHE_ENTRIES
+        return self.wallpapers, MAX_WALLPAPER_CACHE_ENTRIES
 
     def get(
         self,
@@ -262,23 +393,34 @@ class ImageCacheStore:
         value: bytes,
         limit: int,
     ) -> None:
-        """Thread-safely insert `value` under `key` in `bucket`, evicting oldest items past `limit`."""
+        """Thread-safely insert `value` in `bucket`, persisting full-size photo wallpapers asynchronously."""
+        is_wallpapers_bucket = bucket is self.wallpapers
+        renders_dir = self._disk_renders_dir
         with self.lock:
             bucket[key] = value
             bucket.move_to_end(key)
             while len(bucket) > limit:
                 bucket.popitem(last=False)
+        if is_wallpapers_bucket and renders_dir is not None:
+            fname = _encode_disk_render_filename(key)
+            if fname is not None:
+                _run_off_event_loop(
+                    lambda: self._persist_disk_render_sync(renders_dir, fname, value)
+                )
 
     def evict_wallpaper(self, source_id: str) -> None:
-        """Thread-safely evict all cached full-size and thumbnail entries for a deleted or recropped photo."""
+        """Thread-safely evict all cached RAM and disk renders for a deleted or recropped photo."""
         prefix = f"wp:{source_id}"
+        renders_dir = self._disk_renders_dir
         with self.lock:
-            for cache in (self.artwork, self.thumbs):
+            for cache in (self.wallpapers, self.artwork, self.thumbs):
                 stale_keys = [
                     k for k in cache if k[0] == prefix or k[0].startswith(f"{prefix}:")
                 ]
                 for k in stale_keys:
                     cache.pop(k, None)
+        if renders_dir is not None and source_id.startswith("photo:"):
+            _run_off_event_loop(lambda: self._evict_disk_renders_sync(renders_dir, source_id))
 
     def get_circular_mask_surfaces(
         self, width: int, height: int

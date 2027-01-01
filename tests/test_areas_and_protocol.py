@@ -26,7 +26,6 @@ from custom_components.latter.areas import actions as area_actions
 from custom_components.latter.areas.catalogs import (
     get_area_entities,
     get_areas_summary,
-    get_home_wide_entities,
     get_single_entity_slot,
 )
 from custom_components.latter.areas.curation import (
@@ -1518,13 +1517,6 @@ async def test_areas_registry_curation_catalogs_and_sync_edges(hass: Any) -> Non
         "speaker": "",
         "remote": "media_player.study_tv",
     }
-
-    # get_home_wide_entities TOCTOU guard
-    with patch(
-        "custom_components.latter.areas.catalogs.get_home_alarms_summary",
-        return_value=[{"entity_id": "alarm_control_panel.vanished"}],
-    ):
-        assert get_home_wide_entities(hass, ["alarm_control_panel.vanished"]) == []
 
     areas_sum = get_areas_summary(hass)
     assert any(item["id"] == "garage" for item in areas_sum)

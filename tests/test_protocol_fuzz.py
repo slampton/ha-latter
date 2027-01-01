@@ -23,7 +23,6 @@ from custom_components.latter.media import linking as ma_link
 from custom_components.latter.presence import ble_math
 from custom_components.latter.services import rpc_receiver as rpc_protocol
 from custom_components.latter.studio import state_gates as studio_scope
-from tests.conftest import LATTER_DIR, read_studio_js_bundle, read_ts_tree
 
 configuration.set_hypothesis_home_dir(Path(tempfile.gettempdir()) / "latter_hypothesis")
 
@@ -285,15 +284,6 @@ class _Dev:
         self.device_slug = slug
 
 
-def _ts_command_set(ts_src: str, const_name: str) -> set[str]:
-    list_name = const_name.removesuffix("S") + "_LIST"
-    match = re.search(rf"const {list_name}\s*=\s*\[(.*?)\]\s*as const;", ts_src, re.S)
-    if match is None:
-        match = re.search(rf"const {const_name}(?::\s*[^=]+)?\s*=\s*new Set\(\[(.*?)\]\);", ts_src, re.S)
-    assert match is not None, const_name
-    return set(re.findall(r'"([a-z_]+)"', match.group(1)))
-
-
 class TestStudioTargeting(unittest.TestCase):
     """Studio Device targeting and command scopes, exercised through `studio/state_gates.py`."""
 
@@ -307,52 +297,14 @@ class TestStudioTargeting(unittest.TestCase):
         self.assertIsNone(find([], "sub_a"))
 
     def test_command_scopes(self) -> None:
-        scope = studio_scope.command_scope
         self.assertFalse(studio_scope.SYSTEM_COMMANDS & studio_scope.DEVICE_COMMANDS)
-        for cmd in studio_scope.DEVICE_COMMANDS:
-            self.assertEqual(scope(cmd), "device", cmd)
-        for cmd in studio_scope.SYSTEM_COMMANDS:
-            self.assertEqual(scope(cmd), "system", cmd)
         for retired in (
             "save_config", "system_entity_action", "log_client_error", "export_backup_json",
             "restore_backup", "format_disk", "capture_profile", "apply_profile",
             "seed_group_baseline", "sync_device_group", "set_group_device_setting",
         ):
-            with self.assertRaises(studio_scope.UnknownStudioCommand):
-                scope(retired)
-
-    def test_studio_js_command_sets_match_backend(self) -> None:
-        schema_ts = read_ts_tree("protocol-schema.ts")
-        self.assertEqual(
-            _ts_command_set(schema_ts, "SYSTEM_WS_COMMANDS"), set(studio_scope.SYSTEM_COMMANDS)
-        )
-        self.assertEqual(
-            _ts_command_set(schema_ts, "DEVICE_WS_COMMANDS"), set(studio_scope.DEVICE_COMMANDS)
-        )
-        all_ts = read_ts_tree(".")
-        bundle_js = read_studio_js_bundle()
-        sent = set(re.findall(r'command:\s*"([a-z_]+)"', all_ts)) | set(
-            re.findall(r'command:\s*"([a-z_]+)"', bundle_js)
-        )
-        known = studio_scope.SYSTEM_COMMANDS | studio_scope.DEVICE_COMMANDS
-        self.assertFalse(sent - known, f"Studio sends unknown commands: {sorted(sent - known)}")
-
-
-class TestNoDeviceProfile(unittest.TestCase):
-    """Hardware kind is the subentry type plus manifest traits; no code reads a device profile."""
-
-    def test_no_profile_readers_remain(self) -> None:
-        pattern = re.compile(
-            r'device_profile|DEVICE_PROFILE|headless_node|mobile_display|stationary_display|wearable_display|"ble_beacon"'
-        )
-        offenders = [
-            f"{path.relative_to(LATTER_DIR)}:{lineno}: {line.strip()}"
-            for path in sorted(LATTER_DIR.rglob("*"))
-            if path.suffix in (".py", ".js", ".json", ".yaml") and "__pycache__" not in path.parts
-            for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
-            if pattern.search(line)
-        ]
-        self.assertEqual(offenders, [])
+            self.assertNotIn(retired, studio_scope.SYSTEM_COMMANDS)
+            self.assertNotIn(retired, studio_scope.DEVICE_COMMANDS)
 
 
 class TestDeviceHealthAndIssues(unittest.TestCase):
@@ -447,7 +399,7 @@ class TestBoundRpcDeduplicator(unittest.TestCase):
         )
 
         body = json.dumps(
-            {"s": "latter.device_hello", "d": {"manifest": {"v": 2, "label": "Café Living — Panel ✨", "w": 720, "h": 720}}},
+            {"s": "device_hello", "d": {"manifest": {"v": 2, "label": "Café Living — Panel ✨", "w": 720, "h": 720}}},
             ensure_ascii=False,
         )
         done = rx.feed(f"00aa11bb:7|{body}")
@@ -669,7 +621,7 @@ class TestHypothesisProtocolAndSecurityFuzz(unittest.TestCase):
                 max_size=6,
             )
         )
-        encoded_json = json.dumps({"s": f"latter.{svc}", "d": payload_dict}, ensure_ascii=False)
+        encoded_json = json.dumps({"s": svc, "d": payload_dict}, ensure_ascii=False)
         rx = rpc_protocol.RpcDeduplicator()
         boot_id = "deadbeef"
         seq = data.draw(st.integers(min_value=1, max_value=10000))

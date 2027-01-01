@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 import colorsys
-import math
 from typing import Any, Final
 
 from homeassistant.components.alarm_control_panel.const import (
@@ -28,7 +27,7 @@ from ..const import DOMAIN
 from ..hub_registry import get_area_state_index, resolve_entity_display_name
 from ..media.linking import is_music_assistant_player
 from ..media.ma_backend import is_ma_non_speaker_entity
-from ..protocol_codec import ha_value
+from ..protocol_codec import ha_value, parse_opt_float
 from ..protocol_specs import PROTOCOL_LIMITS
 from .registry import latter_bound_esphome_device_ids, resolve_entity_area_id
 
@@ -98,13 +97,7 @@ _WINDOW_COVER_KEYWORDS: Final[tuple[str, ...]] = (
 
 
 def _safe_finite_float(val: object) -> float | None:
-    if val is None or isinstance(val, bool) or not isinstance(val, (int, float, str)):
-        return None
-    try:
-        parsed = float(val)
-    except (TypeError, ValueError):
-        return None
-    return parsed if math.isfinite(parsed) else None
+    return parse_opt_float(val)
 
 
 def is_curated_area_entity(

@@ -14,9 +14,8 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory, UnitOfLength
-from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import (
-    area_registry as ar,
     entity_registry as er,
     floor_registry as fr,
 )
@@ -26,6 +25,13 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .areas.registry import resolve_person_area_and_distance
 from .const import DOMAIN, PRESENCE_UNRECORDED_ATTRS, normalize_device_slug
 from .coordinator import LatterCoordinator
+from .entity import (
+    LatterAreaEntityManager,
+    LatterAreaPresenceEntity,
+    LatterEntity,
+    freeze_snapshot_value,
+    register_subentry_platform_entities,
+)
 from .hub_registry import (
     LatterSystemHub,
     get_domain_data,
@@ -57,134 +63,57 @@ class _EntrySensorTracking:
     registered_persons: set[str]
     registered_subentry_floors: set[str]
     registered_person_floors: set[str]
-    created_area_occupants: set[str]
+    created_area_occupants: set[str] = field(default_factory=set)
     entry_area_ids: set[str] = field(default_factory=set)
     entry_persons: set[str] = field(default_factory=set)
     entry_subentry_floors: set[str] = field(default_factory=set)
     entry_person_floors: set[str] = field(default_factory=set)
-    area_entities_by_id: dict[str, LatterAreaOccupantsSensor] = field(
-        default_factory=dict
-    )
     person_entities_by_person: dict[str, list[_BaseLatterPersonSensor]] = field(
         default_factory=dict
     )
+    person_watch_unsubs: dict[str, Callable[[], None]] = field(default_factory=dict)
     floor_entities: list[SensorEntity] = field(default_factory=list)
     last_person_assignments: dict[str, str] = field(default_factory=dict)
     last_floors_enabled: bool | None = None
 
     @callback
     def cleanup(self) -> None:
-        self.created_area_occupants.difference_update(self.entry_area_ids)
+        for unsub in list(self.person_watch_unsubs.values()):
+            unsub()
+        self.person_watch_unsubs.clear()
         self.registered_persons.difference_update(self.entry_persons)
         self.registered_subentry_floors.difference_update(self.entry_subentry_floors)
         self.registered_person_floors.difference_update(self.entry_person_floors)
-        self.area_entities_by_id.clear()
+        self.created_area_occupants.difference_update(self.entry_area_ids)
+        self.entry_area_ids.clear()
+        self.entry_persons.clear()
+        self.entry_subentry_floors.clear()
+        self.entry_person_floors.clear()
         self.person_entities_by_person.clear()
         self.floor_entities.clear()
         self.last_person_assignments.clear()
         self.last_floors_enabled = None
 
 
-def _setup_device_sensors(
-    coordinators: list[LatterCoordinator],
-    tracking: _EntrySensorTracking,
-    *,
-    floors_initially_enabled: bool,
-    async_add_entities: AddConfigEntryEntitiesCallback,
-) -> None:
-    for coordinator in coordinators:
-        dev_entities: list[SensorEntity] = [
-            LatterCurrentAreaSensor(coordinator),
-            LatterBleDistanceSensor(coordinator),
-        ]
-        if not coordinator.is_ble_tag:
-            dev_entities.append(LatterTimerEndsSensor(coordinator))
-        if (
-            floors_initially_enabled
-            and coordinator.subentry_id not in tracking.registered_subentry_floors
-        ):
-            tracking.registered_subentry_floors.add(coordinator.subentry_id)
-            tracking.entry_subentry_floors.add(coordinator.subentry_id)
-            floor_ent = LatterCurrentFloorSensor(coordinator)
-            tracking.floor_entities.append(floor_ent)
-            dev_entities.append(floor_ent)
-        async_add_entities(dev_entities, config_subentry_id=coordinator.subentry_id)
-
-
+@callback
 def _create_initial_area_occupant_sensors(
     hass: HomeAssistant, tracking: _EntrySensorTracking
 ) -> list[SensorEntity]:
-    area_reg = ar.async_get(hass)
-    ble_areas = (
-        get_ble_proxy_area_ids(hass)
-        | get_ble_signature_area_ids(hass)
-        | get_sensor_presence_area_ids(hass)
+    manager = LatterAreaEntityManager(
+        hass=hass,
+        entry=None,
+        created_areas=tracking.created_area_occupants,
+        async_add_entities=None,
+        entity_factory=LatterAreaOccupantsSensor,
+        remove_task_prefix="latter_remove_area_occupants",
+        active_areas_resolver=lambda h: (
+            get_ble_proxy_area_ids(h)
+            | get_ble_signature_area_ids(h)
+            | get_sensor_presence_area_ids(h)
+        ),
+        entry_area_ids=tracking.entry_area_ids,
     )
-    candidate_areas = ble_areas or {a.id for a in area_reg.async_list_areas()}
-    system_entities: list[SensorEntity] = []
-    for area_id in sorted(candidate_areas):
-        if area_id in tracking.created_area_occupants:
-            continue
-        area_entry = area_reg.async_get_area(area_id)
-        if area_entry is None:
-            continue
-        tracking.created_area_occupants.add(area_id)
-        tracking.entry_area_ids.add(area_id)
-        ent = LatterAreaOccupantsSensor(hass, area_entry.id, area_entry.name)
-        tracking.area_entities_by_id[area_id] = ent
-        system_entities.append(ent)
-    return system_entities
-
-
-@callback
-def _handle_area_occupants_registry_change(
-    hass: HomeAssistant,
-    entry: ConfigEntry[LatterSystemHub],
-    tracking: _EntrySensorTracking,
-    async_add_entities: AddConfigEntryEntitiesCallback,
-    event: Event[Any],
-) -> None:
-    area_id = str(event.data.get("area_id") or "").strip()
-    if not area_id:
-        return
-    action = event.data.get("action")
-    if action == "create":
-        if area_id in tracking.created_area_occupants:
-            return
-        active_areas = (
-            get_ble_proxy_area_ids(hass)
-            | get_ble_signature_area_ids(hass)
-            | get_sensor_presence_area_ids(hass)
-        )
-        if active_areas and area_id not in active_areas:
-            return
-        area_entry = ar.async_get(hass).async_get_area(area_id)
-        if area_entry is None:
-            return
-        tracking.created_area_occupants.add(area_id)
-        tracking.entry_area_ids.add(area_id)
-        ent = LatterAreaOccupantsSensor(hass, area_entry.id, area_entry.name)
-        tracking.area_entities_by_id[area_id] = ent
-        async_add_entities([ent])
-    elif action == "update":
-        existing_ent = tracking.area_entities_by_id.get(area_id)
-        area_entry = ar.async_get(hass).async_get_area(area_id)
-        if existing_ent is not None and area_entry is not None:
-            existing_ent.update_area_metadata(area_entry.name)
-    elif action == "remove":
-        tracking.created_area_occupants.discard(area_id)
-        tracking.entry_area_ids.discard(area_id)
-        removed_ent = tracking.area_entities_by_id.pop(area_id, None)
-        if removed_ent is not None:
-            reg = er.async_get(hass)
-            if reg.async_get(removed_ent.entity_id) is not None:
-                reg.async_remove(removed_ent.entity_id)
-            if removed_ent.hass is not None:
-                entry.async_create_background_task(
-                    hass,
-                    removed_ent.async_remove(),
-                    f"latter_remove_area_occupants_{area_id}",
-                )
+    return list(manager.create_initial_entities())
 
 
 @callback
@@ -273,152 +202,176 @@ def _ensure_person_sensors(
             ent.sync_coordinator_listeners(coordinators)
 
 
+@callback
+def _detach_subentry_sensors(
+    hass: HomeAssistant,
+    entry: ConfigEntry[LatterSystemHub],
+    sys_obj: LatterSystemHub,
+    tracking: _EntrySensorTracking,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+    removed_sub_id: str,
+) -> None:
+    unsub = tracking.person_watch_unsubs.pop(removed_sub_id, None)
+    if unsub is not None:
+        unsub()
+    tracking.registered_subentry_floors.discard(removed_sub_id)
+    tracking.entry_subentry_floors.discard(removed_sub_id)
+    tracking.floor_entities = [
+        ent
+        for ent in tracking.floor_entities
+        if not (
+            isinstance(ent, LatterCurrentFloorSensor)
+            and ent.coordinator.subentry_id == removed_sub_id
+        )
+    ]
+    remaining = [
+        coord
+        for sid, coord in sys_obj.coordinators.items()
+        if sid != removed_sub_id
+    ]
+    _ensure_person_sensors(hass, entry, remaining, tracking, async_add_entities)
+
+
+@callback
+def _refresh_floor_sensors(
+    hass: HomeAssistant,
+    sys_obj: LatterSystemHub,
+    tracking: _EntrySensorTracking,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+    ensure_person_cb: Callable[[], None],
+) -> None:
+    if has_configured_floors(hass):
+        for coord in list(sys_obj.coordinators.values()):
+            if coord.subentry_id not in tracking.registered_subentry_floors:
+                tracking.registered_subentry_floors.add(coord.subentry_id)
+                tracking.entry_subentry_floors.add(coord.subentry_id)
+                floor_ent = LatterCurrentFloorSensor(coord)
+                tracking.floor_entities.append(floor_ent)
+                sys_obj.subentry_entities.setdefault(
+                    coord.subentry_id, []
+                ).append(floor_ent)
+                async_add_entities(
+                    [floor_ent], config_subentry_id=coord.subentry_id
+                )
+        ensure_person_cb()
+    for f_ent in tracking.floor_entities:
+        if isinstance(f_ent, _BaseLatterPersonSensor):
+            f_ent.invalidate_person_cache()
+        if getattr(f_ent, "_added_to_hass", False) and f_ent.enabled:
+            f_ent.async_write_ha_state()
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry[LatterSystemHub],
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up Latter sensors for all device subentries and System-level Area/Person entities."""
-    coordinators = list(entry.runtime_data.coordinators.values())
     domain_data = get_domain_data(hass)
+    sys_obj = entry.runtime_data
     tracking = _EntrySensorTracking(
         registered_persons=domain_data.registered_person_sensors,
         registered_subentry_floors=domain_data.registered_subentry_floors,
         registered_person_floors=domain_data.registered_person_floors,
         created_area_occupants=domain_data.created_area_occupants_ids,
     )
-
-    _setup_device_sensors(
-        coordinators,
-        tracking,
-        floors_initially_enabled=has_configured_floors(hass),
-        async_add_entities=async_add_entities,
-    )
-
-    system_entities = _create_initial_area_occupant_sensors(hass, tracking)
-    if system_entities:
-        async_add_entities(system_entities)
+    setup_ready = False
 
     @callback
     def _async_ensure_person_sensors() -> None:
-        _ensure_person_sensors(hass, entry, coordinators, tracking, async_add_entities)
+        _ensure_person_sensors(
+            hass,
+            entry,
+            list(sys_obj.coordinators.values()),
+            tracking,
+            async_add_entities,
+        )
+
+    @callback
+    def _build_device_sensors(coordinator: LatterCoordinator) -> list[SensorEntity]:
+        dev_entities: list[SensorEntity] = [
+            LatterCurrentAreaSensor(coordinator),
+            LatterBleDistanceSensor(coordinator),
+        ]
+        if not coordinator.is_ble_tag:
+            dev_entities.append(LatterTimerEndsSensor(coordinator))
+        if (
+            has_configured_floors(hass)
+            and coordinator.subentry_id not in tracking.registered_subentry_floors
+        ):
+            tracking.registered_subentry_floors.add(coordinator.subentry_id)
+            tracking.entry_subentry_floors.add(coordinator.subentry_id)
+            floor_ent = LatterCurrentFloorSensor(coordinator)
+            tracking.floor_entities.append(floor_ent)
+            dev_entities.append(floor_ent)
+        if coordinator.subentry_id not in tracking.person_watch_unsubs:
+            tracking.person_watch_unsubs[coordinator.subentry_id] = (
+                coordinator.async_add_listener(_async_ensure_person_sensors)
+            )
+        if setup_ready:
+            _async_ensure_person_sensors()
+        return dev_entities
+
+    @callback
+    def _on_subentry_detached(removed_sub_id: str) -> None:
+        _detach_subentry_sensors(
+            hass, entry, sys_obj, tracking, async_add_entities, removed_sub_id
+        )
+
+    register_subentry_platform_entities(
+        entry, async_add_entities, _build_device_sensors
+    )
+    sys_obj.subentry_detach_callbacks.append(_on_subentry_detached)
+
+    @callback
+    def _unsub_detach_cb() -> None:
+        if _on_subentry_detached in sys_obj.subentry_detach_callbacks:
+            sys_obj.subentry_detach_callbacks.remove(_on_subentry_detached)
+
+    entry.async_on_unload(_unsub_detach_cb)
 
     @callback
     def _async_ensure_floor_sensors() -> None:
-        if has_configured_floors(hass):
-            for coord in coordinators:
-                if coord.subentry_id not in tracking.registered_subentry_floors:
-                    tracking.registered_subentry_floors.add(coord.subentry_id)
-                    tracking.entry_subentry_floors.add(coord.subentry_id)
-                    floor_ent = LatterCurrentFloorSensor(coord)
-                    tracking.floor_entities.append(floor_ent)
-                    async_add_entities(
-                        [floor_ent], config_subentry_id=coord.subentry_id
-                    )
-            _async_ensure_person_sensors()
-        for f_ent in tracking.floor_entities:
-            if isinstance(f_ent, _BaseLatterPersonSensor):
-                f_ent.invalidate_person_cache()
-            if getattr(f_ent, "_added_to_hass", False) and f_ent.enabled:
-                f_ent.async_write_ha_state()
-
-    @callback
-    def _async_on_area_registry_updated(event: Event[Any]) -> None:
-        _handle_area_occupants_registry_change(
-            hass, entry, tracking, async_add_entities, event
+        _refresh_floor_sensors(
+            hass,
+            sys_obj,
+            tracking,
+            async_add_entities,
+            _async_ensure_person_sensors,
         )
-        _async_ensure_floor_sensors()
 
     @callback
-    def _async_on_floor_registry_updated(_event: Event[Any]) -> None:
+    def _async_on_floor_or_area_event(_event: Any) -> None:
         _async_ensure_floor_sensors()
 
-    @callback
-    def _async_on_ble_areas_changed(ble_area_ids: set[str]) -> None:
-        added: list[SensorEntity] = []
-        reg = ar.async_get(hass)
-        for area_id in sorted(ble_area_ids):
-            if area_id in tracking.created_area_occupants:
-                continue
-            area_obj = reg.async_get_area(area_id)
-            if area_obj is None:
-                continue
-            tracking.created_area_occupants.add(area_id)
-            tracking.entry_area_ids.add(area_id)
-            ent = LatterAreaOccupantsSensor(hass, area_obj.id, area_obj.name)
-            tracking.area_entities_by_id[area_id] = ent
-            added.append(ent)
-        if added:
-            async_add_entities(added)
+    LatterAreaEntityManager(
+        hass=hass,
+        entry=entry,
+        created_areas=domain_data.created_area_occupants_ids,
+        async_add_entities=async_add_entities,
+        entity_factory=LatterAreaOccupantsSensor,
+        remove_task_prefix="latter_remove_area_occupants",
+        on_area_registry_updated=_async_on_floor_or_area_event,
+        active_areas_resolver=lambda h: (
+            get_ble_proxy_area_ids(h)
+            | get_ble_signature_area_ids(h)
+            | get_sensor_presence_area_ids(h)
+        ),
+    ).setup()
 
+    setup_ready = True
     _async_ensure_person_sensors()
     entry.async_on_unload(tracking.cleanup)
     entry.async_on_unload(
         hass.bus.async_listen(
-            ar.EVENT_AREA_REGISTRY_UPDATED, _async_on_area_registry_updated
+            EVENT_FLOOR_REGISTRY_UPDATED,
+            _async_on_floor_or_area_event,
         )
     )
-    entry.async_on_unload(
-        hass.bus.async_listen(
-            EVENT_FLOOR_REGISTRY_UPDATED, _async_on_floor_registry_updated
-        )
-    )
-    entry.async_on_unload(
-        get_ble_fabric(hass).register_area_discovery_listener(
-            _async_on_ble_areas_changed
-        )
-    )
-    for coordinator in coordinators:
-        entry.async_on_unload(
-            coordinator.async_add_listener(_async_ensure_person_sensors)
-        )
 
 
-class _BaseLatterSensor(SensorEntity):
+class _BaseLatterSensor(LatterEntity, SensorEntity):
     """Base sensor subscribed to `LatterCoordinator` updates."""
-
-    _attr_has_entity_name = True
-    _attr_should_poll = False
-
-    def __init__(self, coordinator: LatterCoordinator, suffix: str) -> None:
-        """Initialize base sensor under its Latter `DeviceEntry`."""
-        self.coordinator = coordinator
-        self._attr_translation_key = suffix
-        self._attr_unique_id = f"{coordinator.subentry_id}_{suffix}"
-        self._added_to_hass: bool = False
-
-    @property
-    def device_info(self) -> DeviceInfo:
-        """Return canonical Latter `DeviceInfo`."""
-        return self.coordinator.get_device_info()
-
-    async def async_added_to_hass(self) -> None:
-        """Subscribe to coordinator updates."""
-        self._added_to_hass = True
-
-        @callback
-        def _mark_removed() -> None:
-            self._added_to_hass = False
-
-        self.async_on_remove(_mark_removed)
-        self.async_on_remove(
-            self.coordinator.async_add_listener(self._handle_coordinator_update)
-        )
-        self._on_added_to_hass()
-
-    @callback
-    def _on_added_to_hass(self) -> None:
-        """Subclass hook invoked after registration without overriding `async_added_to_hass`."""
-
-    @callback
-    def async_entity_id_changed(self, old_entity_id: str) -> None:
-        """Opt into Home Assistant in-place entity_id rename without platform re-add."""
-        _ = old_entity_id
-
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        """Write updated state to Home Assistant."""
-        self.async_write_ha_state()
 
 
 class LatterTimerEndsSensor(_BaseLatterSensor):
@@ -453,14 +406,13 @@ class LatterTimerEndsSensor(_BaseLatterSensor):
 class LatterCurrentAreaSensor(_BaseLatterSensor):
     """Exposes `sensor.<device_slug>_current_area` with live Area name or `'Away'`."""
 
-    _unrecorded_attributes = PRESENCE_UNRECORDED_ATTRS
+    _unrecorded_attributes = _PRESENCE_UNRECORDED_ATTRS
 
     def __init__(self, coordinator: LatterCoordinator) -> None:
         """Initialize current area sensor."""
         super().__init__(coordinator, "current_area")
-        self._last_semantic_snapshot: tuple[Any, ...] | None = None
 
-    def _build_semantic_snapshot(self) -> tuple[Any, ...]:
+    def _build_state_snapshot(self) -> tuple[Any, ...]:
         state, attrs = self.coordinator.get_current_area_and_distance()
         return (
             state,
@@ -471,25 +423,6 @@ class LatterCurrentAreaSensor(_BaseLatterSensor):
             attrs.get("is_home"),
             attrs.get("assigned_person"),
         )
-
-    @callback
-    def _on_added_to_hass(self) -> None:
-        """Seed initial semantic snapshot on registration."""
-        self._last_semantic_snapshot = self._build_semantic_snapshot()
-
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        """Write state only when semantic Area/Floor/assignment values change."""
-        snap = self._build_semantic_snapshot()
-        cur_st = self.hass.states.get(self.entity_id) if self.entity_id else None
-        if (
-            snap == self._last_semantic_snapshot
-            and cur_st is not None
-            and cur_st.state == snap[0]
-        ):
-            return
-        self._last_semantic_snapshot = snap
-        self.async_write_ha_state()
 
     @property
     def native_value(self) -> str:
@@ -512,9 +445,8 @@ class LatterCurrentFloorSensor(_BaseLatterSensor):
     def __init__(self, coordinator: LatterCoordinator) -> None:
         """Initialize current floor sensor."""
         super().__init__(coordinator, "current_floor")
-        self._last_semantic_snapshot: tuple[Any, ...] | None = None
 
-    def _build_semantic_snapshot(self) -> tuple[Any, ...]:
+    def _build_state_snapshot(self) -> tuple[Any, ...]:
         _, attrs = self.coordinator.get_current_area_and_distance()
         return (
             str(attrs["floor_name"]),
@@ -522,25 +454,6 @@ class LatterCurrentFloorSensor(_BaseLatterSensor):
             attrs.get("is_home"),
             attrs.get("assigned_person"),
         )
-
-    @callback
-    def _on_added_to_hass(self) -> None:
-        """Seed initial semantic snapshot on registration."""
-        self._last_semantic_snapshot = self._build_semantic_snapshot()
-
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        """Write state only when recorded Floor attributes change."""
-        snap = self._build_semantic_snapshot()
-        cur_st = self.hass.states.get(self.entity_id) if self.entity_id else None
-        if (
-            snap == self._last_semantic_snapshot
-            and cur_st is not None
-            and cur_st.state == snap[0]
-        ):
-            return
-        self._last_semantic_snapshot = snap
-        self.async_write_ha_state()
 
     @property
     def native_value(self) -> str:
@@ -570,11 +483,18 @@ class LatterBleDistanceSensor(_BaseLatterSensor):
     _attr_device_class = SensorDeviceClass.DISTANCE
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_suggested_display_precision = 1
-    _unrecorded_attributes = PRESENCE_UNRECORDED_ATTRS
+    _unrecorded_attributes = _PRESENCE_UNRECORDED_ATTRS
 
     def __init__(self, coordinator: LatterCoordinator) -> None:
         """Initialize BLE distance sensor."""
         super().__init__(coordinator, "ble_distance")
+
+    def _build_state_snapshot(self) -> tuple[Any, ...]:
+        return (
+            self.available,
+            self.native_value,
+            freeze_snapshot_value(self.extra_state_attributes),
+        )
 
     @callback
     def _on_added_to_hass(self) -> None:
@@ -749,7 +669,7 @@ class LatterPersonCurrentAreaSensor(_BaseLatterPersonSensor):
     """Exposes `sensor.latter_system_<person>_current_area` under the Latter System service device."""
 
     _attr_translation_key = "person_current_area"
-    _unrecorded_attributes = PRESENCE_UNRECORDED_ATTRS
+    _unrecorded_attributes = _PRESENCE_UNRECORDED_ATTRS
 
     def __init__(self, hass: HomeAssistant, person_entity: str) -> None:
         """Initialize person current area sensor."""
@@ -812,7 +732,7 @@ class LatterPersonBleDistanceSensor(_BaseLatterPersonSensor):
     _attr_device_class = SensorDeviceClass.DISTANCE
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_suggested_display_precision = 1
-    _unrecorded_attributes = PRESENCE_UNRECORDED_ATTRS
+    _unrecorded_attributes = _PRESENCE_UNRECORDED_ATTRS
 
     def __init__(self, hass: HomeAssistant, person_entity: str) -> None:
         """Initialize person BLE distance sensor."""
@@ -873,13 +793,10 @@ def format_bounded_occupant_names(
     return ", ".join(included)[:max_chars]
 
 
-class LatterAreaOccupantsSensor(SensorEntity):
+class LatterAreaOccupantsSensor(LatterAreaPresenceEntity, SensorEntity):
     """Exposes `sensor.latter_system_<area>_occupants` with bounded state (`<255` chars) and full `occupant_names` attribute."""
 
-    _attr_has_entity_name = True
-    _attr_should_poll = False
     _attr_translation_key = "area_occupants"
-    _unrecorded_attributes = PRESENCE_UNRECORDED_ATTRS
 
     def __init__(
         self,
@@ -888,15 +805,12 @@ class LatterAreaOccupantsSensor(SensorEntity):
         area_name: str,
     ) -> None:
         """Initialize the per-area occupants sensor."""
-        self.hass = hass
-        self._area_id = area_id
-        self._area_name = area_name
-        self._attr_unique_id = f"latter_area_occupants_{area_id}"
-        self._attr_suggested_area = area_name
-        self._attr_translation_placeholders = {"area_name": area_name}
-        self._cached_occ: dict[str, Any] | None = None
-        self._added_to_hass: bool = False
-        self._last_semantic_snapshot: tuple[Any, ...] | None = None
+        super().__init__(
+            hass,
+            area_id,
+            area_name,
+            unique_id_prefix="latter_area_occupants",
+        )
 
     def _build_semantic_snapshot(self, occ: dict[str, Any]) -> tuple[Any, ...]:
         return (
@@ -908,66 +822,8 @@ class LatterAreaOccupantsSensor(SensorEntity):
             tuple(occ.get("persons") or ()),
         )
 
-    @callback
-    def update_area_metadata(self, area_name: str) -> None:
-        """Refresh the Area name when the Area registry entry is renamed."""
-        self._area_name = area_name
-        self._attr_suggested_area = area_name
-        self._attr_translation_placeholders = {"area_name": area_name}
-        if self._added_to_hass and self.enabled:
-            self._last_semantic_snapshot = self._build_semantic_snapshot(self._get_occ())
-            self.async_write_ha_state()
-
-    def _get_occ(self) -> dict[str, Any]:
-        """Return cached or freshly evaluated occupancy snapshot for this Area."""
-        if self._cached_occ is None:
-            self._cached_occ = get_ble_fabric(self.hass).get_area_occupancy(
-                self._area_id
-            )
-        return self._cached_occ
-
-    @property
-    def device_info(self) -> DeviceInfo:
-        """Attach Area occupancy sensors to the System-level Latter service device."""
-        return get_system_device_info()
-
-    @callback
-    def async_entity_id_changed(self, old_entity_id: str) -> None:
-        """Opt into Home Assistant in-place entity_id rename without platform re-add."""
-        _ = old_entity_id
-
-    async def async_added_to_hass(self) -> None:
-        """Subscribe to real-time updates from the shared Latter BLE Fabric."""
-        await super().async_added_to_hass()
-        self._added_to_hass = True
-
-        @callback
-        def _mark_removed() -> None:
-            self._added_to_hass = False
-
-        self.async_on_remove(_mark_removed)
-        fabric = get_ble_fabric(self.hass)
-        self._cached_occ = fabric.get_area_occupancy(self._area_id)
-        self._last_semantic_snapshot = self._build_semantic_snapshot(self._cached_occ)
-        self.async_on_remove(
-            fabric.register_occupancy_listener(self._handle_occupancy_update)
-        )
-
-    @callback
-    def _handle_occupancy_update(self) -> None:
-        """Push updated occupant state to Home Assistant when recorded semantic fields change."""
-        occ = get_ble_fabric(self.hass).get_area_occupancy(self._area_id)
-        self._cached_occ = occ
-        snap = self._build_semantic_snapshot(occ)
-        cur_st = self.hass.states.get(self.entity_id) if self.entity_id else None
-        if (
-            snap == self._last_semantic_snapshot
-            and cur_st is not None
-            and cur_st.state == self.native_value
-        ):
-            return
-        self._last_semantic_snapshot = snap
-        self.async_write_ha_state()
+    def _expected_ha_state(self, _occ: dict[str, Any]) -> str:
+        return self.native_value
 
     @property
     def native_value(self) -> str:

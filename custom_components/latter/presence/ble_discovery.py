@@ -11,6 +11,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
 
 from ..const import normalize_device_slug
+from ..hub_registry import resolve_entity_display_name
+from ..identity import device_mac_candidates
 from .ble_math import safe_rssi_int
 from .ble_registry import (
     APPLE_COMPANY_ID,
@@ -552,7 +554,10 @@ def _format_candidate_item(
 
 
 def _resolve_companion_friendly_name(
-    dev_reg: dr.DeviceRegistry, entry: er.RegistryEntry, st: Any
+    hass: HomeAssistant,
+    dev_reg: dr.DeviceRegistry,
+    entry: er.RegistryEntry,
+    st: Any,
 ) -> str:
     if (
         entry.device_id
@@ -560,12 +565,9 @@ def _resolve_companion_friendly_name(
         and (friendly := str(dev_entry.name_by_user or dev_entry.name or "").strip())
     ):
         return friendly
-    friendly = (
-        str(st.attributes.get("friendly_name") or "")
-        or entry.name
-        or entry.original_name
-        or entry.entity_id
-    ).strip()
+    friendly = resolve_entity_display_name(
+        hass, entry.entity_id, st, entry, fallback=entry.entity_id
+    )
     for sfx in (" BLE Transmitter", " BLE Emitter"):
         if friendly.lower().endswith(sfx.lower()):
             return friendly[: -len(sfx)].strip()
@@ -611,7 +613,7 @@ def _discover_companion_candidates(
         if already_seen:
             continue
 
-        friendly = _resolve_companion_friendly_name(ctx.dev_reg, entry, st)
+        friendly = _resolve_companion_friendly_name(ctx.hass, ctx.dev_reg, entry, st)
         cand_slug = normalize_device_slug(friendly)
         if not cand_slug or cand_slug == "esphome_device" or cand_slug in ctx.onboarded_slugs:
             continue
@@ -635,17 +637,19 @@ def _domain_rank(ent: er.RegistryEntry) -> int:
     return 0 if ent.domain == "device_tracker" else (1 if ent.domain == "sensor" else 2)
 
 
-def _clean_entity_friendly(dev_reg: dr.DeviceRegistry, ent: er.RegistryEntry, st_obj: Any) -> str:
+def _clean_entity_friendly(
+    hass: HomeAssistant,
+    dev_reg: dr.DeviceRegistry,
+    ent: er.RegistryEntry,
+    st_obj: Any,
+) -> str:
     dev_entry = dev_reg.async_get(ent.device_id) if ent.device_id else None
     if dev_entry is not None and dev_entry.name_by_user:
         return str(dev_entry.name_by_user).strip()
-    friendly_raw = (
-        str(st_obj.attributes.get("friendly_name") if st_obj else "")
-        or ent.name
-        or ent.original_name
-        or (str(dev_entry.name or "") if dev_entry else "")
-        or ent.entity_id
-    ).strip()
+    fallback_dev = (str(dev_entry.name or "").strip() if dev_entry else "") or ent.entity_id
+    friendly_raw = resolve_entity_display_name(
+        hass, ent.entity_id, st_obj, ent, fallback=fallback_dev
+    )
     for suffix in _ENTITY_FRIENDLY_SUFFIXES:
         if friendly_raw.endswith(suffix):
             friendly_raw = friendly_raw[: -len(suffix)].strip()
@@ -715,7 +719,7 @@ def _consolidate_ibeacon_entities(
         if ctx.ibeacon_covered(u_hex, maj, min_):
             ctx.seen_targets.add(entry.entity_id.lower())
             continue
-        friendly_lbl = _clean_entity_friendly(ctx.dev_reg, entry, st)
+        friendly_lbl = _clean_entity_friendly(ctx.hass, ctx.dev_reg, entry, st)
         rssi_num = safe_rssi_int(st.attributes.get("rssi")) if st else None
         if rssi_num is None:
             live_ib = ctx.live_index.by_ibeacon.get(
@@ -751,9 +755,7 @@ def _resolve_tile_ble_candidate_telemetry(
     mac_ints: list[int] = []
     got_dev = ctx.dev_reg.async_get(entry.device_id) if entry.device_id else None
     if isinstance(got_dev, dr.DeviceEntry):
-        for _ct, cv in got_dev.connections:
-            if (m_int := mac_to_int(str(cv))) is not None and m_int not in mac_ints:
-                mac_ints.append(m_int)
+        mac_ints.extend(m_int for _mac_str, m_int in device_mac_candidates(got_dev))
     if not mac_ints and (uid_mac := mac_to_int(str(entry.unique_id or ""))) is not None:
         mac_ints.append(uid_mac)
     for m_int in mac_ints:
@@ -780,10 +782,7 @@ def _resolve_bthome_candidate_telemetry(
     got_dev = ctx.dev_reg.async_get(entry.device_id) if entry.device_id else None
     if not isinstance(got_dev, dr.DeviceEntry):
         return kind_lbl, rssi_int, area_name, src_scanner
-    for _ct, cv in got_dev.connections:
-        m_int = mac_to_int(str(cv))
-        if m_int is None:
-            continue
+    for _mac_str, m_int in device_mac_candidates(got_dev):
         mac_fmt = int_to_mac(m_int)
         ctx.seen_targets.add(mac_fmt.lower())
         live_adv = ctx.live_index.by_mac.get(mac_fmt)
@@ -944,7 +943,7 @@ def get_discovered_ble_candidates(
 
     for entry, consolidated_dup in final_entity_items:
         st = hass.states.get(entry.entity_id)
-        friendly = _clean_entity_friendly(ctx.dev_reg, entry, st)
+        friendly = _clean_entity_friendly(ctx.hass, ctx.dev_reg, entry, st)
         if consolidated_dup:
             friendly = TRAILING_ROTATING_HEX4_RE.sub("", friendly).strip() or friendly
         cand_slug = normalize_device_slug(friendly)

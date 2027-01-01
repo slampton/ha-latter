@@ -56,7 +56,9 @@ from custom_components.latter.media.volume_control import (
 )
 from custom_components.latter.presence.ble_fabric import get_ble_fabric
 from custom_components.latter.protocol_policy import hash_security_pin, wrap_pin_code
+from custom_components.latter.site_runtime import get_site_runtime
 from tests.helpers import (
+    TEST_CORE_REV,
     add_mock_entry,
     mock_service,
     register_device,
@@ -235,7 +237,7 @@ async def test_all_domain_services_ma_link_and_browse_lru(
     """Exercise device_hello, media/MA container fallback, volume override, music_browse, and area_browse/area_action."""
     # Verify bounded 64-entry Site-scoped LRU cache on browse lyrics/bio
     clear_browse_cache(hass)
-    cache_dict = _lyrics_mod.get_lyrics_bio_cache(hass)
+    cache_dict = get_site_runtime(hass).lyrics_bio_cache
     for i in range(80):
         _lyrics_mod.cache_put(hass, f"song_{i}", {"lines": [f"Line {i}"]})
     assert len(cache_dict) == 64
@@ -418,7 +420,7 @@ async def test_all_domain_services_ma_link_and_browse_lru(
             "shape": "circle",
             "display": 1,
             "stationary": 0,
-            "core_rev": 2026122803,
+            "core_rev": TEST_CORE_REV,
             "proto_rev": SUPPORTED_PROTOCOL_REV,
             "beacon": {
                 "uuid": "E2C56DB5-DFFB-48D2-B060-D0F5A71096E1",

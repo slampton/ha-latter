@@ -23,10 +23,12 @@ from ..areas.actions import async_execute_area_action
 from ..areas.catalogs import (
     get_area_available_domains,
     get_area_entities,
+    get_area_pinned_entity_ids,
     get_areas_summary,
-    get_home_wide_entities,
     get_single_entity_slot,
 )
+from ..areas.curation import AREA_CONTROL_DOMAINS, is_curated_area_entity
+from ..areas.registry import resolve_active_area_entry, resolve_entity_area_id
 from ..const import (
     ALL_RPC_METHODS,
     CONF_ALARM_ENTITIES,
@@ -59,6 +61,7 @@ from ..const import (
 )
 from ..coordinator import LatterCoordinator
 from ..hub_registry import (
+    get_area_state_index,
     get_domain_data,
     get_global_config,
     get_latter_system,
@@ -85,9 +88,13 @@ from ..protocol_policy import (
     unwrap_pin_code,
 )
 from ..protocol_specs import (
+    DEFAULT_AREA_CATEGORIES,
+    DEFAULT_HOME_CATEGORIES,
     PROTOCOL_LIMITS,
     SHORTCUT_DOMAIN_ACTION_SETS,
     STUDIO_LIMITS,
+    parse_area_categories,
+    parse_home_categories,
 )
 from ..remotes import async_execute_remote_action
 from .rpc_slots import (
@@ -114,6 +121,172 @@ _ALARM_ARM_VERBS: frozenset[str] = frozenset(
     {"arm_home", "arm_away", "arm_night", "arm_vacation"}
 )
 _ALL_ALARM_VERBS: frozenset[str] = _ALARM_ARM_VERBS | {"disarm"}
+
+_AREA_CAT_TO_DOMAINS: Final[dict[str, tuple[str, ...]]] = {
+    "scene": ("scene",),
+    "light": ("light",),
+    "cover": ("cover",),
+    "fan": ("fan",),
+    "climate": ("climate",),
+    "switch": ("switch", "input_boolean"),
+    "media": ("media_player",),
+}
+
+
+def _is_kiosk_area_locked(coord: LatterCoordinator) -> bool:
+    """Return True when `coord` is pinned to `kiosk_area_only`."""
+    return bool(coord.get_opt("kiosk_area_only", False))
+
+
+def _can_device_switch_area(coord: LatterCoordinator) -> bool:
+    """Return True when `coord` is permitted to switch active Area via `area_action`."""
+    return bool(coord.presence.native_ble_tracking_enabled) and not _is_kiosk_area_locked(
+        coord
+    )
+
+
+def _enabled_home_hub_tabs(coord: LatterCoordinator) -> set[str]:
+    """Return Home Hub category tokens reachable and enabled on `coord`."""
+    prefs = coord.prefs
+    configured = set(
+        parse_home_categories(prefs.home_categories_csv)
+        or parse_home_categories(DEFAULT_HOME_CATEGORIES)
+    )
+    if not configured:
+        return set()
+    route_targets = {
+        str(sc.get("target") or "").strip().lower()
+        for sc_list in (prefs.dock_items, prefs.pinned_items)
+        for sc in sc_list
+        if sc.get("kind") == "route"
+    }
+    enabled: set[str] = set()
+    if "app:home_hub" in route_targets:
+        enabled.update(configured)
+    for route in route_targets:
+        if route.startswith("home_hub:"):
+            tab = route.split(":", 1)[1]
+            if tab in configured:
+                enabled.add(tab)
+    return enabled
+
+
+def _is_shortcut_or_camera_unlock_allowed(
+    coord: LatterCoordinator, target_low: str
+) -> bool:
+    """Check `(d)` dock/pinned entity shortcuts and `(c)` visible/alert camera `unlock_entity`."""
+    prefs = coord.prefs
+    for sc_list in (prefs.dock_items, prefs.pinned_items):
+        for sc in sc_list:
+            if (
+                sc.get("kind") == "entity"
+                and str(sc.get("target") or "").strip().lower() == target_low
+            ):
+                return True
+
+    visible_cams = set(prefs.visible_camera_entities)
+    if active_alert_cam := coord.intercom.active_alert_camera_entity:
+        visible_cams.add(active_alert_cam)
+    cam_configs = prefs.camera_configs or {}
+    for cam_eid in visible_cams:
+        cfg = cam_configs.get(cam_eid)
+        if (
+            isinstance(cfg, Mapping)
+            and str(cfg.get("unlock_entity") or "").strip().lower() == target_low
+        ):
+            return True
+    return False
+
+
+def _is_home_hub_entity_allowed(coord: LatterCoordinator, target_low: str) -> bool:
+    """Check `(b)` configured Home Hub entity lists for reachable & enabled Home Hub tabs."""
+    enabled_home_tabs = _enabled_home_hub_tabs(coord)
+    if not enabled_home_tabs:
+        return False
+    prefs = coord.prefs
+    home_allowed: set[str] = set()
+    if "alarm" in enabled_home_tabs:
+        raw_alarms = coord.get_opt(CONF_ALARM_ENTITIES) or ()
+        if isinstance(raw_alarms, (list, tuple, set)):
+            home_allowed.update(
+                str(x).strip().lower() for x in raw_alarms if str(x).strip()
+            )
+    if "thermostat" in enabled_home_tabs:
+        home_allowed.update(
+            str(x).strip().lower()
+            for x in prefs.thermostat_entities
+            if str(x).strip()
+        )
+    if "entry" in enabled_home_tabs:
+        home_allowed.update(
+            str(x).strip().lower() for x in prefs.lock_entities if str(x).strip()
+        )
+        home_allowed.update(
+            str(x).strip().lower() for x in prefs.garage_entities if str(x).strip()
+        )
+    if "vacuum" in enabled_home_tabs:
+        home_allowed.update(
+            str(x).strip().lower() for x in prefs.vacuum_entities if str(x).strip()
+        )
+    return target_low in home_allowed
+
+
+def _is_area_action_entity_allowed(
+    hass: HomeAssistant, coord: LatterCoordinator, entity_id: str
+) -> bool:
+    """Verify `entity_id` is authorized for `_rpc_area_action` on `coord`."""
+    target_low = entity_id.strip().lower()
+    if not target_low or "." not in target_low:
+        return False
+    if _is_shortcut_or_camera_unlock_allowed(coord, target_low):
+        return True
+    if _is_home_hub_entity_allowed(coord, target_low):
+        return True
+
+    active_area = (
+        coord.presence.active_area_id
+        or coord.presence.configured_default_area
+        or (
+            ae.id
+            if (ae := resolve_active_area_entry(coord)) is not None
+            else ""
+        )
+    )
+    if not active_area:
+        return False
+    domain = target_low.split(".", 1)[0]
+    if domain not in AREA_CONTROL_DOMAINS:
+        return False
+    idx = get_area_state_index(hass)
+    ent_area = (
+        (
+            idx.resolve_entity_area_id(entity_id)
+            if idx.started
+            else resolve_entity_area_id(hass, entity_id)
+        )
+        or ""
+    )
+    if ent_area != active_area:
+        return False
+    state_obj = hass.states.get(entity_id)
+    if state_obj is None or not is_curated_area_entity(
+        hass, state_obj, coord.local_speaker
+    ):
+        return False
+    area_cats = set(
+        parse_area_categories(coord.prefs.area_categories_csv)
+        or parse_area_categories(DEFAULT_AREA_CATEGORIES)
+    )
+    allowed_domains = {
+        dom
+        for cat in area_cats
+        for dom in _AREA_CAT_TO_DOMAINS.get(cat, ())
+    }
+    if domain in allowed_domains:
+        return True
+    return "pinned" in area_cats and target_low in {
+        e.lower() for e in get_area_pinned_entity_ids(hass, active_area)
+    }
 
 
 async def _async_wait_state_change_or_timeout(
@@ -167,7 +340,7 @@ def _record_pin_failure_and_raise(
 ) -> NoReturn:
     """Record a failed PIN attempt strictly isolated to `coord.subentry_id` and raise."""
     dev_rem = coord.prefs.pin_lockout.record_failure(coord.subentry_id, now=now_m)
-    coord.schedule_persist_runtime_state()
+    coord.schedule_persist_runtime_state(urgent=True)
     final_key = "security_pin_locked_out" if dev_rem > 0.0 else err_key
     raise ServiceValidationError(
         detail,
@@ -179,7 +352,7 @@ def _record_pin_failure_and_raise(
 def _record_pin_success(_hass: HomeAssistant, coord: LatterCoordinator) -> None:
     """Clear the failure streak for `coord.subentry_id`."""
     coord.prefs.pin_lockout.record_success(coord.subentry_id)
-    coord.schedule_persist_runtime_state()
+    coord.schedule_persist_runtime_state(urgent=True)
 
 
 async def _async_execute_area_action_with_alarm_lockout(
@@ -206,7 +379,7 @@ async def _async_execute_area_action_with_alarm_lockout(
     except (HomeAssistantError, ServiceValidationError):
         if is_alarm_with_code:
             coord.prefs.pin_lockout.record_failure(coord.subentry_id)
-            coord.schedule_persist_runtime_state()
+            coord.schedule_persist_runtime_state(urgent=True)
         raise
     if is_alarm_with_code:
         _record_pin_success(hass, coord)
@@ -423,7 +596,7 @@ class LatterRpcDispatcher:
         raw_data: Mapping[str, object] | None,
     ) -> object:
         """Validate and execute a single bound-device RPC method directly against `caller_coord`."""
-        method = str(rpc_method or "").strip().removeprefix("latter.")
+        method = str(rpc_method or "").strip()
         handler = self._RPC_HANDLERS.get(method)
         if handler is None or method not in ALL_RPC_METHODS:
             _LOGGER.warning(
@@ -482,8 +655,15 @@ class LatterRpcDispatcher:
         self, coord: LatterCoordinator, data: dict[str, object]
     ) -> None:
         area_val = str(data.get("area_id") or "").strip()
-        if area_val:
-            coord.async_set_active_area(area_val, sync_device_registry=True)
+        if not area_val:
+            return
+        if area_val != coord.presence.active_area_id and _is_kiosk_area_locked(coord):
+            raise ServiceValidationError(
+                f"Area switching is disabled on {coord.device_title}.",
+                translation_domain=DOMAIN,
+                translation_key="security_action_blocked",
+            )
+        coord.async_set_active_area(area_val, sync_device_registry=True)
 
     async def _rpc_remote_action(
         self, coord: LatterCoordinator, data: dict[str, object]
@@ -833,9 +1013,12 @@ class LatterRpcDispatcher:
             return
 
         if area_id and area_id != pres.active_area_id:
-            coord.async_set_active_area(
-                area_id, handoff_media=False, sync_device_registry=False
-            )
+            if _is_kiosk_area_locked(coord):
+                area_id = pres.active_area_id or ""
+            else:
+                coord.async_set_active_area(
+                    area_id, handoff_media=False, sync_device_registry=False
+                )
 
         eff_area_id = area_id or pres.active_area_id
         if mode == "entities" and not domain_filter:
@@ -859,12 +1042,6 @@ class LatterRpcDispatcher:
                 local_speaker=local_speaker,
             )
             slot_mode = "areas"
-        elif mode == "home":
-            items = get_home_wide_entities(
-                self.hass,
-                configured_alarm_entities=coord.get_opt(CONF_ALARM_ENTITIES),
-            )
-            slot_mode = "area_home"
         elif not domain_filter:
             items = []
             slot_mode = "area_empty"
@@ -892,10 +1069,16 @@ class LatterRpcDispatcher:
     async def _rpc_area_action(
         self, coord: LatterCoordinator, data: dict[str, object]
     ) -> None:
-        area_id = data.get("area_id")
-        if area_id and str(area_id) != coord.presence.active_area_id:
+        area_id = str(data.get("area_id") or "").strip()
+        if area_id and area_id != coord.presence.active_area_id:
+            if not _can_device_switch_area(coord):
+                raise ServiceValidationError(
+                    f"Area switching is disabled on {coord.device_title}.",
+                    translation_domain=DOMAIN,
+                    translation_key="security_action_blocked",
+                )
             coord.async_set_active_area(
-                str(area_id), handoff_media=False, sync_device_registry=False
+                area_id, handoff_media=False, sync_device_registry=False
             )
 
         raw_entity_id = str(data.get("entity_id") or "").strip()
@@ -939,6 +1122,12 @@ class LatterRpcDispatcher:
             level=level,
             provided_code=code,
         )
+        if not _is_area_action_entity_allowed(self.hass, coord, entity_id):
+            raise ServiceValidationError(
+                f"Entity '{entity_id}' is not authorized for area_action on {coord.device_title}.",
+                translation_domain=DOMAIN,
+                translation_key="security_action_blocked",
+            )
         await _async_wait_state_change_or_timeout(
             self.hass,
             entity_id,

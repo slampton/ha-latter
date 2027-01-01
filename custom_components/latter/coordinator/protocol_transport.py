@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date, datetime, timedelta
-import json
 import logging
 import time
 from typing import TYPE_CHECKING, Any, Final
@@ -183,11 +181,11 @@ def resolve_shortcut_wire_items(
     return resolved
 
 
-def build_shortcuts_payload(
+def build_shortcuts_payload_with_icons(
     coord: LatterCoordinator,
     packer: DomainPayloadPacker,
-) -> tuple[int, tuple[str, ...]]:
-    """Build and pack the Protocol v1 `shortcuts` domain frames."""
+) -> tuple[tuple[int, tuple[str, ...]], tuple[str, ...]]:
+    """Build and pack the Protocol v1 `shortcuts` domain frames alongside extracted icon slugs."""
     dock_wire = resolve_shortcut_wire_items(
         coord.hass, coord.prefs.dock_items, max_len=MAX_DOCK_ITEMS
     )
@@ -197,9 +195,26 @@ def build_shortcuts_payload(
     dock_recs = shortcut_records(dock_wire, max_records=MAX_DOCK_ITEMS)
     pinned_recs = shortcut_records(pinned_wire, max_records=MAX_PINNED_ITEMS)
     title_recs = pinned_page_title_records(coord.prefs.pinned_page_titles)
-    return packer.pack_shortcuts(
-        dock_recs, pinned_recs, pinned_page_titles=title_recs
+    icon_slugs = tuple(
+        icon
+        for recs in (dock_recs, pinned_recs)
+        for rec in recs
+        if (icon := str(rec.get("i") or "").strip())
     )
+    return (
+        packer.pack_shortcuts(
+            dock_recs, pinned_recs, pinned_page_titles=title_recs
+        ),
+        icon_slugs,
+    )
+
+
+def build_shortcuts_payload(
+    coord: LatterCoordinator,
+    packer: DomainPayloadPacker,
+) -> tuple[int, tuple[str, ...]]:
+    """Build and pack the Protocol v1 `shortcuts` domain frames."""
+    return build_shortcuts_payload_with_icons(coord, packer)[0]
 
 
 def build_device_prefs_payload(
@@ -339,42 +354,14 @@ def collect_feed_domain_pairs(
     )
 
 
-def _collect_dirty_proto_icon_slugs(
-    priority_pairs: Sequence[tuple[str, str]],
-    shortcuts_frames: Sequence[str],
-) -> list[str]:
-    """Collect `mdi:*` slugs referenced by `area_telemetry` and `shortcuts` wire frames."""
+def _collect_cached_persistent_icon_slugs(coord: LatterCoordinator) -> list[str]:
+    """Collect persistent `mdi:*` slugs cached on `DomainCacheStore` (zero JSON re-parsing)."""
+    cache = coord.domain_cache
     slugs: list[str] = []
-    for dom, payload in priority_pairs:
-        if dom != "area_telemetry" or not payload:
-            continue
-        try:
-            data = json.loads(payload).get("d")
-        except ValueError:
-            continue
-        if isinstance(data, Mapping) and (
-            icon := str(data.get("area_icon") or "").strip()
-        ):
-            slugs.append(icon)
-    for frame in shortcuts_frames:
-        if not frame:
-            continue
-        try:
-            data = json.loads(frame).get("d")
-        except ValueError:
-            continue
-        if not isinstance(data, Mapping):
-            continue
-        for key in ("dock_items", "pinned_items"):
-            items = data.get(key)
-            if not isinstance(items, list):
-                continue
-            slugs.extend(
-                icon
-                for rec in items
-                if isinstance(rec, Mapping)
-                and (icon := str(rec.get("i") or "").strip())
-            )
+    if cache.area_icon_slug:
+        slugs.append(cache.area_icon_slug)
+    if cache.shortcuts_icon_slugs:
+        slugs.extend(cache.shortcuts_icon_slugs)
     return slugs
 
 
@@ -455,6 +442,7 @@ class CoordinatorTransport:
         self.cal_view_push_seq: int = 0
         self.last_pushed_proto: dict[str, str] = {}
         self.pushed_icon_hashes: OrderedDict[int, int] = OrderedDict()
+        self._ephemeral_icon_bytes: OrderedDict[int, int] = OrderedDict()
         self.last_pushed_beacon_uuid: tuple[str, str] | None = None
         self.last_pushed_area_slots_sig: tuple[Any, ...] | None = None
         self.deferred_area_slots_dirty: bool = False
@@ -567,10 +555,6 @@ class CoordinatorTransport:
         return self.packer.pack_remote_catalog(slots_meta)
 
     @callback
-    def clear_pushed_icon_hashes(self) -> None:
-        self.pushed_icon_hashes.clear()
-
-    @callback
     def clear_last_pushed_beacon_uuid(self) -> None:
         self.last_pushed_beacon_uuid = None
 
@@ -583,6 +567,7 @@ class CoordinatorTransport:
         """Clear last-pushed Protocol v1 domain digest cache."""
         self.last_pushed_proto.clear()
         self.pushed_icon_hashes.clear()
+        self._ephemeral_icon_bytes.clear()
         self._coord.prefs.clear_sent_prefs_state()
 
     @callback
@@ -645,6 +630,17 @@ class CoordinatorTransport:
             max_w,
             max_h,
             self._coord.video_max_fps,
+        )
+
+    def build_camera_grid_url(self) -> str:
+        max_w, max_h = self._coord.video_max_dims
+        grid_fps = min(self._coord.video_max_fps, self._coord.video_grid_fps)
+        return self.url_signer.build_camera_grid_url(
+            self._coord.device_slug,
+            self._coord.prefs.visible_camera_entities,
+            max_w,
+            max_h,
+            grid_fps,
         )
 
     def build_intercom_ws_url(self, call_id: str) -> str:
@@ -755,7 +751,10 @@ class CoordinatorTransport:
             self._persisted_pin_last_nonce = self.pin_last_nonce
         sched = getattr(self._coord, "schedule_persist_runtime_state", None)
         if callable(sched):
-            sched()
+            try:
+                sched(urgent=True)
+            except TypeError:
+                sched()
 
     @callback
     def on_transport_disconnected(self) -> None:
@@ -1023,22 +1022,40 @@ class CoordinatorTransport:
                 if h_cand in cache:
                     cache.move_to_end(h_cand)
 
-    def _record_pushed_icon_frame(self, frame: str) -> None:
-        data = json.loads(frame).get("d")
-        icons_obj = data.get("icons") if isinstance(data, Mapping) else None
-        if not isinstance(icons_obj, Mapping):
-            return
+    @staticmethod
+    def _decoded_b64_byte_len(b64_str: str) -> int:
+        s = str(b64_str or "").strip()
+        if not s:
+            return 1
+        pad = (1 if s.endswith("=") else 0) + (1 if s.endswith("==") else 0)
+        return max(1, (len(s) * 3) // 4 - pad)
+
+    def _get_ephemeral_icon_bytes(self) -> OrderedDict[int, int]:
+        eph = getattr(self, "_ephemeral_icon_bytes", None)
+        if not isinstance(eph, OrderedDict):
+            eph = OrderedDict()
+            self._ephemeral_icon_bytes = eph
+        return eph
+
+    def _record_pushed_icon_map(
+        self, icon_map: Mapping[str, str], *, ephemeral: bool = False
+    ) -> None:
         cache = self.pushed_icon_hashes
-        for hex_h, b64_bc in icons_obj.items():
+        eph = CoordinatorTransport._get_ephemeral_icon_bytes(self)
+        for hex_h, b64_bc in icon_map.items():
             h_val = int(hex_h, 16)
+            bc_len = CoordinatorTransport._decoded_b64_byte_len(b64_bc)
             if not isinstance(cache, OrderedDict):
-                cache.add(h_val)
+                if not ephemeral:
+                    cache.add(h_val)
                 continue
-            try:
-                bc_len = len(base64.b64decode(str(b64_bc)))
-            except (ValueError, TypeError):
-                bc_len = 256
-            cache[h_val] = max(1, bc_len)
+            if ephemeral:
+                if h_val not in cache:
+                    eph[h_val] = bc_len
+                    eph.move_to_end(h_val)
+                continue
+            eph.pop(h_val, None)
+            cache[h_val] = bc_len
             cache.move_to_end(h_val)
             total_bytes = sum(cache.values())
             while (
@@ -1048,8 +1065,24 @@ class CoordinatorTransport:
                 _, evicted_len = cache.popitem(last=False)
                 total_bytes -= evicted_len
 
+        if isinstance(cache, OrderedDict) and eph:
+            combined_slots = len(cache) + len(eph)
+            combined_bytes = sum(cache.values()) + sum(eph.values())
+            if (
+                combined_slots > _FIRMWARE_ICON_CACHE_MAX_SLOTS
+                or combined_bytes > _FIRMWARE_ICON_CACHE_MAX_BYTES
+            ):
+                # Ephemeral browse icons overflowed firmware's shared dynamic cache;
+                # clear HA's persistent tracking so shortcuts/area_icon re-verify on next push.
+                cache.clear()
+                eph.clear()
+
     async def async_push_non_core_icons(
-        self, slugs: Iterable[str], *, svc: str | None = None
+        self,
+        slugs: Iterable[str],
+        *,
+        svc: str | None = None,
+        ephemeral: bool = False,
     ) -> bool:
         """Push uncached non-core MDI bytecodes to `esphome.<svc>` (`domain='icon_pack'`)."""
         if (
@@ -1063,9 +1096,19 @@ class CoordinatorTransport:
         if not get_mdi_catalog().is_loaded:
             await self._coord.hass.async_add_executor_job(warm_mdi_catalog)
         slug_list = list(slugs)
-        CoordinatorTransport._touch_pushed_icon_lru(self, slug_list)
+        already: set[int] | OrderedDict[int, int]
+        if not ephemeral:
+            CoordinatorTransport._touch_pushed_icon_lru(self, slug_list)
+            already = self.pushed_icon_hashes
+        else:
+            already = (
+                set(self.pushed_icon_hashes)
+                | set(CoordinatorTransport._get_ephemeral_icon_bytes(self))
+                if isinstance(self.pushed_icon_hashes, OrderedDict)
+                else self.pushed_icon_hashes
+            )
         icon_map = resolve_non_core_icon_bytecodes(
-            slug_list, already_pushed=self.pushed_icon_hashes
+            slug_list, already_pushed=already
         )
         if not icon_map:
             return True
@@ -1085,11 +1128,14 @@ class CoordinatorTransport:
                     {"domain": "icon_pack", "payload": frame},
                     blocking=True,
                 )
-                CoordinatorTransport._record_pushed_icon_frame(self, frame)
             except Exception as err:  # noqa: BLE001
                 _LOGGER.debug("esphome.%s (icon_pack) failed: %s", eff_svc, err)
                 if self.is_transport_unavailable():
                     return False
+                return False
+        CoordinatorTransport._record_pushed_icon_map(
+            self, icon_map, ephemeral=ephemeral
+        )
         return True
 
     async def async_push_dirty_proto_domains(
@@ -1170,13 +1216,27 @@ class CoordinatorTransport:
 
                 priority_pairs = collect_priority_domain_pairs(self._coord)
                 _, shortcuts_frames = self._coord.domain_cache.get_shortcuts_payload()
-                icon_slugs = _collect_dirty_proto_icon_slugs(
-                    priority_pairs, shortcuts_frames
+                area_payload = next(
+                    (p for dom, p in priority_pairs if dom == "area_telemetry"), ""
                 )
-                if icon_slugs and not await self.async_push_non_core_icons(
-                    icon_slugs, svc=svc
-                ):
-                    return
+                shortcuts_sig = "\n".join(shortcuts_frames)
+                icons_possibly_dirty = (
+                    not self.pushed_icon_hashes
+                    or (
+                        bool(area_payload)
+                        and self.last_pushed_proto.get("area_telemetry") != area_payload
+                    )
+                    or (
+                        bool(shortcuts_sig)
+                        and self.last_pushed_proto.get("shortcuts") != shortcuts_sig
+                    )
+                )
+                if icons_possibly_dirty:
+                    icon_slugs = _collect_cached_persistent_icon_slugs(self._coord)
+                    if icon_slugs and not await self.async_push_non_core_icons(
+                        icon_slugs, svc=svc, ephemeral=False
+                    ):
+                        return
 
                 if not await async_push_domain_pairs(
                     self._coord, svc, priority_pairs, self.last_pushed_proto

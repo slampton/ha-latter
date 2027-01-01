@@ -29,15 +29,116 @@ _DEFAULT_ALIGNED_DIM: Final = 480
 _MIN_VIDEO_DIM: Final = 64
 _MACROBLOCK_ALIGN: Final = 16
 _MAX_VIDEO_FPS_CAP: Final = 15
+_MAC_HEX_LEN: Final = 12
+
+# Directed Espressif 4-MAC factory block offsets (`STA=+0, SoftAP=+1, BT=+2`):
+# `bt_mac - dev_mac in (0, 1, 2)` — never `-2`, preventing consecutive-board reel collisions.
+ESPRESSIF_BT_FROM_DEV_OFFSETS: Final[tuple[int, ...]] = (0, 1, 2)
+_MAC_TOKEN_RE: Final = re.compile(
+    r"(?<![0-9a-fA-F])((?:[0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}|[0-9a-fA-F]{12})(?![0-9a-fA-F])"
+)
 
 # ---------------------------------------------------------------------------
-# Registry Iteration & Bound Identity Helpers
+# Registry Iteration, Canonical MAC Extraction & Bound Identity Helpers
 # ---------------------------------------------------------------------------
 
 
 def iter_devices(dev_reg: dr.DeviceRegistry) -> Iterable[dr.DeviceEntry]:
     """Iterate active `DeviceEntry` objects in the Home Assistant `DeviceRegistry`."""
     return dev_reg.devices
+
+
+def mac_to_int(mac_str: str) -> int | None:
+    """Convert a 12-hex-char MAC address into a 48-bit integer, or `None` if malformed."""
+    clean = str(mac_str or "").strip().lower().replace(":", "").replace("-", "").replace("_", "")
+    if len(clean) != _MAC_HEX_LEN:
+        return None
+    try:
+        return int(clean, 16)
+    except ValueError:
+        return None
+
+
+def int_to_mac(mac_int: int) -> str:
+    """Format a 48-bit integer as an uppercase colon-delimited MAC string."""
+    hex_str = f"{mac_int:012X}"
+    return ":".join(hex_str[i : i + 2] for i in range(0, _MAC_HEX_LEN, 2))
+
+
+def extract_macs_from_text(raw: str | None) -> set[str]:
+    """Extract all formatted lowercase colon-delimited MAC tokens embedded in `raw`."""
+    if not raw:
+        return set()
+    return {
+        dr.format_mac(tok)
+        for match in _MAC_TOKEN_RE.finditer(str(raw))
+        if (tok := match.group(1))
+    }
+
+
+def device_mac_candidates(dev: dr.DeviceEntry) -> list[tuple[str, int]]:
+    """Return ordered `(formatted_mac, mac_int)` pairs from `dev.connections` and `dev.identifiers`."""
+    seen: set[int] = set()
+    out: list[tuple[str, int]] = []
+    for _kind, raw_val in (*dev.connections, *dev.identifiers):
+        if not raw_val:
+            continue
+        raw_str = str(raw_val).strip()
+        direct_int = mac_to_int(raw_str)
+        if direct_int is not None:
+            if direct_int not in seen:
+                seen.add(direct_int)
+                out.append((dr.format_mac(raw_str), direct_int))
+            continue
+        for formatted in sorted(extract_macs_from_text(raw_str)):
+            tok_int = mac_to_int(formatted)
+            if tok_int is not None and tok_int not in seen:
+                seen.add(tok_int)
+                out.append((formatted, tok_int))
+    return out
+
+
+def extract_device_or_entry_macs(
+    dev: dr.DeviceEntry | None,
+    ent: er.RegistryEntry | None = None,
+) -> set[str]:
+    """Extract all formatted lowercase MACs from a `DeviceEntry` and/or `RegistryEntry.unique_id`."""
+    macs: set[str] = set()
+    if dev is not None:
+        macs.update(mac_str for mac_str, _m_int in device_mac_candidates(dev))
+    if ent is not None and ent.unique_id:
+        macs.update(extract_macs_from_text(str(ent.unique_id)))
+    return macs
+
+
+def match_device_by_bt_mac(
+    devices: Iterable[dr.DeviceEntry],
+    bt_source: str,
+    bt_int: int | None = None,
+) -> dr.DeviceEntry | None:
+    """Match a BLE source MAC to a `DeviceEntry`: exact match first (stopping immediately), else directed `bt - dev in (1, 2)`."""
+    src_low = str(bt_source or "").strip().lower()
+    eff_bt_int = bt_int if bt_int is not None else mac_to_int(src_low)
+    device_list = list(devices)
+
+    for dev in device_list:
+        for _conn_type, conn_val in (*dev.connections, *dev.identifiers):
+            val_low = str(conn_val or "").strip().lower()
+            if val_low and val_low == src_low:
+                return dev
+        if eff_bt_int is not None:
+            for _mac_str, cand_int in device_mac_candidates(dev):
+                if cand_int == eff_bt_int:
+                    return dev
+
+    if eff_bt_int is None:
+        return None
+
+    for dev in device_list:
+        for _mac_str, cand_int in device_mac_candidates(dev):
+            if (eff_bt_int - cand_int) in (1, 2):
+                return dev
+    return None
 
 
 def device_mac(dev: dr.DeviceEntry) -> str:

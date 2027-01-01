@@ -3,15 +3,18 @@
  * Local Zero-Dependency Studio Preview Server (`npm --prefix frontend_src run dev`, `D-111`).
  *
  * Serves the real built `latter-studio.js` + lazy chunks from `custom_components/latter/frontend/`
- * against golden fixture state on `http://127.0.0.1:4173/latter` for instant browser UI iteration
- * without a running Home Assistant instance.
+ * against live `e2e/studio-payload.ts` mock hub state on `http://127.0.0.1:4173/latter` for instant
+ * browser UI iteration without a running Home Assistant instance.
  */
 
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import "./src/lib/node-ts-loader.mjs";
 import { buildBundles, writeBuildOutputs } from "./build.mjs";
+import { createDefaultMockHubState } from "./e2e/studio-fixtures.js";
+import { buildPayloadFromHub } from "./e2e/studio-payload.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const FRONTEND_DIR = path.dirname(__filename);
@@ -22,40 +25,11 @@ const FRONTEND_OUT_DIR = path.resolve(
   "latter",
   "frontend",
 );
-const FIXTURES_DIR = path.join(FRONTEND_DIR, "e2e", "fixtures");
 const PORT = Number(process.env.STUDIO_DEV_PORT || 4173);
 const SAFE_JS_NAME_RE = /^[a-zA-Z0-9._-]+\.js$/;
 
-function loadGoldenPayload(name) {
-  const fpath = path.join(FIXTURES_DIR, name);
-  if (!fs.existsSync(fpath)) return null;
-  return JSON.parse(fs.readFileSync(fpath, "utf8"));
-}
-
 function renderPreviewHtml() {
-  const deskFixture = loadGoldenPayload("studio_state_desk.json");
-  const systemFixture = loadGoldenPayload("studio_state_system.json");
-  const initialFixture = deskFixture || systemFixture || {
-    type: "state",
-    subentry_id: "",
-    title: "Latter Preview",
-    version: "0.9.0",
-    system_config_rev: 1,
-    device_config_rev: 1,
-    system_devices: [],
-    issues: [],
-    ble_proxy_count: 0,
-    discovered_ble_devices: [],
-    system_controls: [],
-    device_groups: [],
-    system_config: {},
-    capabilities: {},
-    config: {},
-    device_prefs: [],
-    esphome: { device: {}, sections: [] },
-    live: {},
-    internal_logs: [],
-  };
+  const initialFixture = buildPayloadFromHub(createDefaultMockHubState(), "sub_desk", true);
 
   return `<!DOCTYPE html>
 <html lang="en">

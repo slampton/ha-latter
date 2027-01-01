@@ -32,7 +32,6 @@ from .ble_matching import (
     matches_eddystone_service_data,
     matches_ibeacon_payload,
     parse_explicit_non_entity_target,
-    resolve_scanner_display_name,
 )
 from .ble_math import (
     BLE_ATTEN_MAX,
@@ -56,6 +55,7 @@ from .ble_math import (
     WAKE_COALESCE_SECONDS,
     AreaDecision,
     ScannerObservationState,
+    continuous_distance_m,
     decide_area,
     normalize_ble_area_signatures,
     normalize_ble_scanner_offsets,
@@ -837,10 +837,34 @@ class LatterNativeBleTracker:
         self._scanner_name_cache.clear()
         self._last_adv_ts_by_scanner.clear()
 
-    def _resolve_scanner_display_name(
-        self, scanner_source: str, registered_names: Mapping[str, str]
-    ) -> str:
-        return resolve_scanner_display_name(self, scanner_source, registered_names)
+    def filtered_distance_for_scanner(
+        self, scanner_source: str, now: float | None = None
+    ) -> float | None:
+        """Return continuous Kalman-filtered distance (m) to `scanner_source` (or panel Wi-Fi STA MAC), else `None`."""
+        norm_src = str(scanner_source or "").strip().upper()
+        if not norm_src or self.is_away:
+            return None
+        eval_now = time.monotonic() if now is None else float(now)
+        st = self._scanner_states.get(norm_src)
+        if st is None and (target_int := mac_to_int(norm_src)) is not None:
+            for cand_src, cand_st in self._scanner_states.items():
+                cand_int = mac_to_int(cand_src)
+                if cand_int is not None and (cand_int - target_int) in (0, 1, 2):
+                    st = cand_st
+                    break
+        if st is None or st.packet_count <= 0:
+            return None
+        age_s = max(0.0, eval_now - st.last_obs_time)
+        if age_s > STALE_PROXY_SECONDS:
+            return None
+        ref_shift = self.effective_ref_power_dbm - TX_POWER_1M_DBM
+        norm_dbm = (
+            st.x_dbm
+            + self._get_scanner_offset(st.source)
+            - ref_shift
+            - SILENCE_DECAY_DB_PER_S * max(0.0, age_s - SILENCE_GRACE_SECONDS)
+        )
+        return continuous_distance_m(norm_dbm, self._attenuation)
 
     def _build_scanner_calibration_row(
         self, src: str, now: float, registered_names: Mapping[str, str], area_reg: ar.AreaRegistry
@@ -1132,7 +1156,7 @@ class LatterNativeBleTracker:
         """Evaluate multi-scanner path-loss + vector signature scores with wake coalescing and deadband."""
         area_reg = ar.async_get(self.hass)
         prior_area_id = None if self._awaiting_fresh_wake_lock else self.current_area_id
-        anchor_floor_area_id = self.current_area_id
+        anchor_floor_area_id = prior_area_id
         cur_area_entry = area_reg.async_get_area(anchor_floor_area_id) if anchor_floor_area_id else None
         cur_floor_id = cur_area_entry.floor_id if cur_area_entry else None
 

@@ -17,7 +17,6 @@ interface GuardrailMod {
   checkSettingsRowDescIds(item: GuardrailEntry, errors: string[]): void;
   checkDecorativeHaIcons(item: GuardrailEntry, errors: string[]): void;
   checkReducedMotionSmoothScroll(item: GuardrailEntry, errors: string[]): void;
-  checkSelectEmptyOptionUsage(item: GuardrailEntry, errors: string[]): void;
   checkDialogLivePoliteRegions(item: GuardrailEntry, errors: string[]): void;
   checkStudioContractLimits(entries: GuardrailEntry[], errors: string[]): void;
   checkStudioI18nContractParity(
@@ -225,35 +224,6 @@ describe("Studio build guardrails ([STUDIO INLINE STYLES], HS-23)", () => {
       smoothOk,
     );
     assert.deepEqual(smoothOk, []);
-
-    // (f) Forbid emptyOptionLabel: ... ? undefined : ... on renderSelectRow / renderSelectOptions (H9)
-    const selErr: string[] = [];
-    g.checkSelectEmptyOptionUsage(
-      {
-        label: "synthetic.ts",
-        text: `
-          renderSelectRow({ id: "x", label: "Speaker", value: v, choices: cs, emptyOptionLabel: hasLocal ? undefined : "Auto", onChange });
-          renderSelectOptions(cs, cur, hasLocal ? undefined : "Auto");
-          renderSelectOptions(cs, cur, { emptyOptionLabel: hasLocal ? undefined : "Auto" });
-        `,
-      },
-      selErr,
-    );
-    assert.equal(selErr.length, 3);
-    assert.match(selErr[0]!, /STUDIO SELECT EMPTY OPTION/);
-
-    const selOk: string[] = [];
-    g.checkSelectEmptyOptionUsage(
-      {
-        label: "synthetic.ts",
-        text: `
-          renderSelectRow({ id: "x", label: "Speaker", value: v, choices: cs, includeEmptyOption: !hasLocal, emptyOptionLabel: "Auto", onChange });
-          renderSelectOptions(cs, cur, { includeEmptyOption: !hasLocal, emptyOptionLabel: "Auto" });
-        `,
-      },
-      selOk,
-    );
-    assert.deepEqual(selOk, []);
 
     // (g) Require [data-dialog-live-polite] inside open <dialog class="studio-dialog"> (C3, immune to => in attrs)
     const dlgErr: string[] = [];

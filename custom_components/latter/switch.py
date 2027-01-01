@@ -7,8 +7,7 @@ from typing import Any
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import (
@@ -17,9 +16,70 @@ from .const import (
     CONF_SYNC_DEVICE_AREA,
 )
 from .coordinator import LatterCoordinator
+from .entity import LatterEntity, register_subentry_platform_entities
 from .hub_registry import LatterSystemHub
 
 PARALLEL_UPDATES = 0
+
+
+def _build_device_switches(coordinator: LatterCoordinator) -> list[SwitchEntity]:
+    if coordinator.is_ble_tag:
+        return []
+    dev_entities: list[SwitchEntity] = [
+        LatterPrefSwitch(
+            coordinator,
+            "bedtime_mode",
+            "bedtime_active",
+            enabled_default=True,
+        ),
+        LatterScreensaverSwitch(coordinator),
+        LatterPrefSwitch(
+            coordinator,
+            "home_screen",
+            "home_screen_enabled",
+            enabled_default=True,
+        ),
+        LatterPrefSwitch(
+            coordinator,
+            "wake_screen_on_assist",
+            "wake_screen_on_assist",
+            enabled_default=True,
+        ),
+        LatterPrefSwitch(
+            coordinator,
+            "do_not_disturb",
+            "do_not_disturb",
+            enabled_default=True,
+        ),
+        LatterOptionSwitch(
+            coordinator,
+            "media_handoff",
+            CONF_AREA_HANDOFF,
+            "area_handoff_enabled",
+            enabled_default=True,
+        ),
+    ]
+    if coordinator.has_ble_beacon and coordinator.is_roaming_device:
+        dev_entities.append(
+            LatterOptionSwitch(
+                coordinator,
+                "ble_auto_switch",
+                CONF_BLE_AUTO_SWITCH,
+                "ble_auto_switch_enabled",
+                enabled_default=False,
+            )
+        )
+    if coordinator.is_roaming_device:
+        dev_entities.append(
+            LatterOptionSwitch(
+                coordinator,
+                "voice_follows_me",
+                CONF_SYNC_DEVICE_AREA,
+                "sync_device_area_enabled",
+                enabled_default=False,
+            )
+        )
+    return dev_entities
 
 
 async def async_setup_entry(
@@ -28,111 +88,14 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up curated Latter switch controls for each Device subentry."""
-    coordinators: list[LatterCoordinator] = list(entry.runtime_data.coordinators.values())
-
-    for coordinator in coordinators:
-        if coordinator.is_ble_tag:
-            continue
-        dev_entities: list[SwitchEntity] = [
-            LatterPrefSwitch(
-                coordinator,
-                "bedtime_mode",
-                "bedtime_active",
-                enabled_default=True,
-            ),
-            LatterScreensaverSwitch(coordinator),
-            LatterPrefSwitch(
-                coordinator,
-                "home_screen",
-                "home_screen_enabled",
-                enabled_default=True,
-            ),
-            LatterPrefSwitch(
-                coordinator,
-                "wake_screen_on_assist",
-                "wake_screen_on_assist",
-                enabled_default=True,
-            ),
-            LatterPrefSwitch(
-                coordinator,
-                "do_not_disturb",
-                "do_not_disturb",
-                enabled_default=True,
-            ),
-            LatterOptionSwitch(
-                coordinator,
-                "media_handoff",
-                CONF_AREA_HANDOFF,
-                "area_handoff_enabled",
-                enabled_default=True,
-            ),
-        ]
-        if coordinator.has_ble_beacon and coordinator.is_roaming_device:
-            dev_entities.append(
-                LatterOptionSwitch(
-                    coordinator,
-                    "ble_auto_switch",
-                    CONF_BLE_AUTO_SWITCH,
-                    "ble_auto_switch_enabled",
-                    enabled_default=False,
-                )
-            )
-        if coordinator.is_roaming_device:
-            dev_entities.append(
-                LatterOptionSwitch(
-                    coordinator,
-                    "voice_follows_me",
-                    CONF_SYNC_DEVICE_AREA,
-                    "sync_device_area_enabled",
-                    enabled_default=False,
-                )
-            )
-        async_add_entities(
-            dev_entities,
-            config_subentry_id=coordinator.subentry_id,
-        )
+    _ = hass
+    register_subentry_platform_entities(entry, async_add_entities, _build_device_switches)
 
 
-class _BaseLatterSwitch(SwitchEntity):
+class _BaseLatterSwitch(LatterEntity, SwitchEntity):
     """Base switch subscribed to `LatterCoordinator` updates."""
 
-    _attr_has_entity_name = True
-    _attr_should_poll = False
     _attr_entity_category = EntityCategory.CONFIG
-
-    def __init__(
-        self,
-        coordinator: LatterCoordinator,
-        suffix: str,
-        *,
-        enabled_default: bool = True,
-    ) -> None:
-        """Initialize the switch entity."""
-        self.coordinator = coordinator
-        self._attr_translation_key = suffix
-        self._attr_unique_id = f"{coordinator.subentry_id}_{suffix}"
-        self._attr_entity_registry_enabled_default = enabled_default
-
-    @property
-    def device_info(self) -> DeviceInfo:
-        """Return canonical Latter `DeviceInfo`."""
-        return self.coordinator.get_device_info()
-
-    async def async_added_to_hass(self) -> None:
-        """Subscribe to coordinator updates."""
-        self.async_on_remove(
-            self.coordinator.async_add_listener(self._handle_coordinator_update)
-        )
-
-    @callback
-    def async_entity_id_changed(self, old_entity_id: str) -> None:
-        """Opt into Home Assistant in-place entity_id rename without platform re-add."""
-        _ = old_entity_id
-
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        """Write updated switch state to Home Assistant."""
-        self.async_write_ha_state()
 
 
 class LatterScreensaverSwitch(_BaseLatterSwitch):
@@ -140,7 +103,7 @@ class LatterScreensaverSwitch(_BaseLatterSwitch):
 
     def __init__(self, coordinator: LatterCoordinator) -> None:
         """Initialize Screensaver switch control."""
-        super().__init__(coordinator, "screensaver")
+        super().__init__(coordinator, "screensaver", enabled_default=True)
 
     @property
     def available(self) -> bool:

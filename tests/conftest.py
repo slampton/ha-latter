@@ -14,9 +14,7 @@ from tests.helpers.paths import (
     LATTER_DIR,
     NODE_BIN,
     REPO_ROOT,
-    read_py_tree,
-    read_studio_js_bundle,
-    read_ts_tree,
+    TEST_CORE_REV,
     run_studio_node_esm,
 )
 
@@ -235,12 +233,10 @@ __all__ = [
     "LATTER_DIR",
     "NODE_BIN",
     "REPO_ROOT",
+    "TEST_CORE_REV",
     "hass",
     "hass_config_dir",
     "make_esphome_device",
-    "read_py_tree",
-    "read_studio_js_bundle",
-    "read_ts_tree",
     "run_studio_node_esm",
     "setup_latter_hub",
 ]

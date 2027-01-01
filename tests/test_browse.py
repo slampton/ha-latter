@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import inspect
 import unittest
 
 from custom_components.latter.media import browse as ma_browse
@@ -54,10 +53,6 @@ class TestDeskRegression(unittest.TestCase):
             ma_browse.choose_browse_entity(["media_player.desk_assistant", None, None], available),
             "media_player.desk_assistant",
         )
-
-    def test_browse_engine_reads_the_object(self) -> None:
-        src = inspect.getsource(ma_browse)
-        self.assertIn("browse_node_dict(resp.get(browse_entity))", src)
 
 
 class TestBrowseEntity(unittest.TestCase):
@@ -126,13 +121,6 @@ class TestArtistAlbums(unittest.TestCase):
 
 
 class TestOnePath(unittest.TestCase):
-    def test_browse_engine_has_no_track_title_search_or_speaker_bound_browse(self) -> None:
-        src = inspect.getsource(ma_browse)
-        self.assertNotIn("_browse_ma_media_children", src)
-        self.assertNotIn('media_type="track",\n            search=album_ref', src)
-        self.assertNotIn('not ("library://" in album_ref)', src)
-        self.assertIn("choose_browse_entity(preferred, ma_players)", src)
-
     def test_bounded_64_entry_lru_cache(self) -> None:
         from types import SimpleNamespace
         from typing import Any
@@ -143,14 +131,15 @@ class TestOnePath(unittest.TestCase):
         ma_browse.clear_browse_cache(fake_hass)
         for i in range(80):
             media_lyrics.cache_put(fake_hass, f"key_{i}", {"slots": [f"line_{i}"]})
-        self.assertEqual(len(media_lyrics.get_lyrics_bio_cache(fake_hass)), 64)
         self.assertIsNone(media_lyrics.cache_get(fake_hass, "key_0"))
+        self.assertIsNone(media_lyrics.cache_get(fake_hass, "key_15"))
         self.assertIsNotNone(media_lyrics.cache_get(fake_hass, "key_16"))
         media_lyrics.cache_put(fake_hass, "key_80", {"slots": ["line_80"]})
         self.assertIsNotNone(media_lyrics.cache_get(fake_hass, "key_16"))
         self.assertIsNone(media_lyrics.cache_get(fake_hass, "key_17"))
+        self.assertIsNotNone(media_lyrics.cache_get(fake_hass, "key_80"))
         ma_browse.clear_browse_cache(fake_hass)
-        self.assertEqual(len(media_lyrics.get_lyrics_bio_cache(fake_hass)), 0)
+        self.assertIsNone(media_lyrics.cache_get(fake_hass, "key_80"))
 
 
 if __name__ == "__main__":

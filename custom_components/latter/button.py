@@ -6,14 +6,23 @@ from homeassistant.components.button import ButtonEntity
 from homeassistant.components.button.const import ButtonDeviceClass
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import LatterCoordinator
+from .entity import LatterEntity, register_subentry_platform_entities
 from .hub_registry import LatterSystemHub
 
 PARALLEL_UPDATES = 0
+
+
+def _build_device_buttons(coordinator: LatterCoordinator) -> list[ButtonEntity]:
+    if coordinator.is_ble_tag:
+        return []
+    return [
+        LatterFindMyDeviceButton(coordinator),
+        LatterDismissAlertButton(coordinator),
+    ]
 
 
 async def async_setup_entry(
@@ -22,55 +31,17 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up curated Latter action buttons for each Device subentry."""
-    coordinators: list[LatterCoordinator] = list(entry.runtime_data.coordinators.values())
-
-    for coordinator in coordinators:
-        if coordinator.is_ble_tag:
-            continue
-        dev_entities: list[ButtonEntity] = [
-            LatterFindMyDeviceButton(coordinator),
-            LatterDismissAlertButton(coordinator),
-        ]
-        async_add_entities(dev_entities, config_subentry_id=coordinator.subentry_id)
+    _ = hass
+    register_subentry_platform_entities(entry, async_add_entities, _build_device_buttons)
 
 
-class _BaseLatterButton(ButtonEntity):
+class _BaseLatterButton(LatterEntity, ButtonEntity):
     """Base radio-honest action button subscribed to `LatterCoordinator` updates."""
-
-    _attr_has_entity_name = True
-    _attr_should_poll = False
-
-    def __init__(self, coordinator: LatterCoordinator, suffix: str) -> None:
-        """Initialize the device action button."""
-        self.coordinator = coordinator
-        self._attr_translation_key = suffix
-        self._attr_unique_id = f"{coordinator.subentry_id}_{suffix}"
-
-    @property
-    def device_info(self) -> DeviceInfo:
-        """Return canonical Latter `DeviceInfo`."""
-        return self.coordinator.get_device_info()
 
     @property
     def available(self) -> bool:
         """Return True while the bound ESPHome device has a live radio connection."""
         return self.coordinator.radio_connected
-
-    async def async_added_to_hass(self) -> None:
-        """Subscribe to coordinator updates so availability stays accurate."""
-        self.async_on_remove(
-            self.coordinator.async_add_listener(self._handle_coordinator_update)
-        )
-
-    @callback
-    def async_entity_id_changed(self, old_entity_id: str) -> None:
-        """Opt into Home Assistant in-place entity_id rename without platform re-add."""
-        _ = old_entity_id
-
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        """Write updated button availability to Home Assistant."""
-        self.async_write_ha_state()
 
 
 class LatterFindMyDeviceButton(_BaseLatterButton):

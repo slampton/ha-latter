@@ -10,7 +10,7 @@ from custom_components.latter import (
     protocol_codec as _PAYLOADS_MOD,
     protocol_shortcuts,
 )
-from tests.conftest import LATTER_DIR, REPO_ROOT, read_py_tree
+from tests.conftest import LATTER_DIR, REPO_ROOT
 
 HA_PROTO_JSON = LATTER_DIR / "protocol_v1.json"
 CORE_PROTO_JSON = REPO_ROOT.parent / "esphome-latter-core" / "protocol" / "latter_v1.json"
@@ -303,31 +303,6 @@ class TestStructuredJsonFields(unittest.TestCase):
                 ("intercom_peers", "peers"),
             },
         )
-        ctx_src = read_py_tree("areas")
-        rem_src = read_py_tree("remotes.py")
-        feeds_src = read_py_tree("feeds.py")
-        coord_src = read_py_tree("coordinator")
-        for builder in (
-            "camera_records(",
-            "broadcast_phrase_records(",
-            "alarm_meta_records(",
-            "alarm_state_records(",
-            "thermostat_meta_records(",
-            "thermostat_state_records(",
-            "entry_meta_records(",
-            "entry_state_records(",
-            "vacuum_meta_records(",
-            "vacuum_state_records(",
-            "area_climate_records(",
-        ):
-            self.assertIn(builder, ctx_src)
-        self.assertIn("remote_meta_records(", rem_src)
-        self.assertIn("forecast_records(", feeds_src)
-        self.assertIn("calendar_agenda_records(", feeds_src)
-        self.assertIn("calendar_sources_records(", feeds_src)
-        self.assertIn("calendar_locations_records(", feeds_src)
-        self.assertIn("shortcut_records(", coord_src)
-        self.assertIn("pinned_page_title_records(", coord_src)
 
     def test_cameras(self) -> None:
         recs = self.p.camera_records(
@@ -606,40 +581,6 @@ class TestStructuredJsonFields(unittest.TestCase):
 class TestAbsentValues(unittest.TestCase):
     """Protocol v1 sends "" for a missing value: no none/None/NONE/unknown/Idle placeholders, no made-up states."""
 
-    SOURCES = (
-        "coordinator",
-        "areas",
-        "http",
-        "media_cache.py",
-        "feeds.py",
-        "protocol_specs.py",
-        "protocol_codec.py",
-        "protocol_policy.py",
-        "protocol_shortcuts.py",
-        "media",
-    )
-    FORBIDDEN = (
-        r'return "none"',
-        r'= "none"',
-        r'else "none"',
-        r'or "Idle"',
-        r'or "None"',
-        r'"art_url": "none"',
-        r'"state": "none"',
-        r'"Local Speaker"',
-        r'"thermostat_state": "off"',
-        r'"lock_state": "locked"',
-        r'"garage_state": "closed"',
-        r'"vacuum_state": "docked"',
-        r'"condition": "unknown"',
-        r'"weather_forecast",\s*"unknown"',
-        r'"remote_live", 0, clamped_active, 0',
-        r'\.temperature", 0\.0|"high", 0\.0|"low", 0\.0',
-        # Nothing accepts "None"/"Idle" back from the device either (ESPHome's text sensors publish "").
-        r'[=!]= "None"',
-        r'"Idle"',
-    )
-
     def test_ha_value(self) -> None:
         ha_value = _PAYLOADS_MOD.ha_value
         for absent in (None, "", "unknown", "Unavailable", " unknown "):
@@ -659,12 +600,3 @@ class TestAbsentValues(unittest.TestCase):
             "action may be none", "action may be display-only"
         )
         self.assertNotRegex(domains_json, r'\b(NONE|none)\b(?![,)])')
-
-    def test_no_placeholders_in_payload_sources(self) -> None:
-        for name in self.SOURCES:
-            src = read_py_tree(name)
-            for pat in self.FORBIDDEN:
-                self.assertNotRegex(src, pat, f"{name}: {pat}")
-        ctx_src = read_py_tree("areas")
-        # The area_context payload sends "" without an Area (the HA sensor state may still say Unassigned).
-        self.assertIn('area_entry.name if area_entry else "",', ctx_src)

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
-import math
 from pathlib import Path
 import re
 from types import MappingProxyType
@@ -17,6 +16,7 @@ from ..media_cache import (
     flatten_image_to_rgb,
     validate_pil_image_dimensions,
 )
+from ..protocol_codec import parse_float
 from ..protocol_specs import STUDIO_LIMITS
 
 if TYPE_CHECKING:
@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 PHOTO_PREFIX: Final = "photo:"
 PRIVATE_DIR_PARTS: Final[tuple[str, ...]] = (".storage", "latter", "wallpapers")
 ORIGINALS_SUBDIR: Final = "originals"
+RENDERS_SUBDIR: Final = "renders"
 INDEX_FILENAME: Final = "index.json"
 IMAGE_SUFFIXES: Final[tuple[str, ...]] = (".jpg", ".jpeg", ".png", ".webp")
 MAX_WALLPAPER_UPLOAD_BYTES: Final[int] = int(STUDIO_LIMITS["wallpaper_upload_max_bytes"])
@@ -198,22 +199,12 @@ def humanize_filename_stem(filename: str) -> str:
     return cleaned[:MAX_PHOTO_NAME_LEN] if cleaned else "Photo"
 
 
-def _clamp_crop_float(val: Any, default: float, lo: float, hi: float) -> float:
-    if val is None or isinstance(val, bool):
-        return default
-    try:
-        f = float(val)
-    except (TypeError, ValueError):
-        return default
-    return round(max(lo, min(hi, f)), 4) if math.isfinite(f) else default
-
-
 def normalize_crop(crop_x: Any = 0.5, crop_y: Any = 0.5, crop_zoom: Any = 1.0) -> PhotoCrop:
     """Clamp and round `(crop_x, crop_y, crop_zoom)` into valid non-destructive bounds."""
     return PhotoCrop(
-        x=_clamp_crop_float(crop_x, 0.5, 0.0, 1.0),
-        y=_clamp_crop_float(crop_y, 0.5, 0.0, 1.0),
-        zoom=_clamp_crop_float(crop_zoom, 1.0, 1.0, 3.0),
+        x=round(max(0.0, min(1.0, parse_float(crop_x, 0.5))), 4),
+        y=round(max(0.0, min(1.0, parse_float(crop_y, 0.5))), 4),
+        zoom=round(max(1.0, min(_MAX_CROP_ZOOM, parse_float(crop_zoom, 1.0))), 4),
     )
 
 

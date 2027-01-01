@@ -6,7 +6,6 @@ from collections.abc import Iterable, Mapping, Sequence
 import contextlib
 from datetime import UTC, datetime
 from functools import partial
-import hashlib
 import os
 from pathlib import Path
 import secrets
@@ -34,11 +33,12 @@ from .models import (
 )
 from .store import (
     commit_snapshot_locked,
-    encode_original_jpeg,
+    encode_original_jpeg_file,
     ensure_loaded_locked,
     get_photo_library_snapshot,
     mint_unique_photo_id,
     originals_dir,
+    sha256_file_stream,
 )
 
 if TYPE_CHECKING:
@@ -231,7 +231,7 @@ def list_media_folder_sync(
 
 def _validate_media_import_source(
     media_dirs: Mapping[str, str], root_key: str, relpath: str
-) -> tuple[tuple[str, Path, bytes] | None, str | None]:
+) -> tuple[tuple[str, Path] | None, str | None]:
     norm_rel = _normalize_media_relpath(relpath)
     resolved = resolve_media_path(media_dirs, root_key, norm_rel) if norm_rel else None
     if not norm_rel or resolved is None or not resolved.is_file():
@@ -242,7 +242,7 @@ def _validate_media_import_source(
         size_bytes = resolved.stat().st_size
         if size_bytes <= 0 or size_bytes > MAX_WALLPAPER_UPLOAD_BYTES:
             return None, "Empty file" if size_bytes <= 0 else "File exceeds 15 MB limit"
-        return (norm_rel, resolved, resolved.read_bytes()), None
+        return (norm_rel, resolved), None
     except OSError as err:
         return None, str(err)
 
@@ -281,13 +281,16 @@ def _prepare_single_media_item(
     validated, err_msg = _validate_media_import_source(media_dirs, root_key, relpath)
     if validated is None:
         return None, err_msg
-    norm_rel, resolved, raw_bytes = validated
-    content_sha256 = hashlib.sha256(raw_bytes).hexdigest()
+    norm_rel, resolved = validated
+    try:
+        content_sha256 = sha256_file_stream(resolved)
+    except OSError as err:
+        return None, str(err)
     if deduplicate and (content_sha256 in initial_shas or content_sha256 in batch_seen_sha):
         return (relpath, norm_rel, resolved, content_sha256, None), None
 
     try:
-        jpeg_bytes, width, height = encode_original_jpeg(raw_bytes, budget=budget)
+        jpeg_bytes, width, height = encode_original_jpeg_file(resolved, budget=budget)
         staged_path = _stage_encoded_original(orig_dir, jpeg_bytes)
     except Exception as err:  # noqa: BLE001
         return None, f"Invalid image: {err}"
@@ -348,9 +351,7 @@ def _stage_late_item_outside_lock(
                 "path": relpath,
                 "error": "Media file exceeds 15 MB limit",
             }
-        jpeg_bytes, width, height = encode_original_jpeg(
-            resolved.read_bytes(), budget=budget
-        )
+        jpeg_bytes, width, height = encode_original_jpeg_file(resolved, budget=budget)
         staged_path = _stage_encoded_original(orig_dir, jpeg_bytes)
     except Exception as err:  # noqa: BLE001
         return None, {"path": relpath, "error": f"Invalid image: {err}"}
@@ -706,88 +707,6 @@ async def async_import_media_photos(
                 created_collection_id_out=created_col_ids,
                 budget=eff_budget,
             )
-        )
-    )
-    failed.extend(commit_failures)
-    return _build_media_import_response(
-        imported,
-        skipped,
-        tagged_duplicates,
-        failed,
-        created_photos,
-        cid=cid,
-        new_col_raw=new_col_raw,
-        created_col_ids=created_col_ids,
-    )
-
-
-def import_media_photos_sync(
-    hass: HomeAssistant,
-    media_dirs: Mapping[str, str] | None,
-    root: str,
-    paths: Sequence[str],
-    collection_id: str | None = None,
-    deduplicate: bool = True,
-    *,
-    new_collection_name: str | None = None,
-    site_id: str = DEFAULT_SITE_ID,
-) -> dict[str, Any]:
-    """Batch-import images from HA `/media` into the Photo Library with lock-free staged disk writes."""
-    site = get_site_runtime(hass, site_id)
-    root_key, path_list, wp_root, orig_dir, cid, new_col_raw, initial_shas = (
-        _init_media_import_batch_sync(
-            hass,
-            media_dirs,
-            root,
-            paths,
-            collection_id,
-            new_collection_name,
-            site_id,
-        )
-    )
-    if not path_list or not isinstance(media_dirs, Mapping):
-        return {"imported": 0, "skipped": 0, "tagged_duplicates": 0, "failed": [], "photos": []}
-
-    failed: list[dict[str, str]] = []
-    prepared_items: list[_PreparedItem] = []
-    batch_seen_sha: set[str] = set()
-    try:
-        for relpath in path_list:
-            item, err_msg = _prepare_single_media_item(
-                media_dirs,
-                root_key,
-                relpath,
-                orig_dir,
-                (deduplicate, initial_shas, batch_seen_sha),
-                budget=site.media_budget,
-            )
-            if err_msg is not None:
-                failed.append({"path": relpath, "error": err_msg})
-            elif item is not None:
-                prepared_items.append(item)
-    except BaseException:
-        _cleanup_staged_paths(
-            opt_staged[0] for *_rest, opt_staged in prepared_items if opt_staged is not None
-        )
-        raise
-
-    if not prepared_items:
-        return _build_media_import_response(
-            0, 0, 0, failed, [], cid=cid, new_col_raw=new_col_raw, created_col_ids=[]
-        )
-
-    created_col_ids: list[str] = []
-    imported, skipped, tagged_duplicates, commit_failures, created_photos = (
-        _commit_prepared_media_batch(
-            site.photo_library,
-            wp_root,
-            root_key,
-            cid,
-            deduplicate,
-            prepared_items,
-            new_collection_name=new_col_raw if not cid else "",
-            created_collection_id_out=created_col_ids,
-            budget=site.media_budget,
         )
     )
     failed.extend(commit_failures)

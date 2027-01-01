@@ -621,6 +621,9 @@ class LatterSystemHub:
             else None
         )
         self.coordinators: dict[str, Any] = {}
+        self.subentry_entity_adders: list[Callable[[Any], None]] = []
+        self.subentry_detach_callbacks: list[Callable[[str], None]] = []
+        self.subentry_entities: dict[str, list[Any]] = {}
 
         self.weather_snapshot: tuple[list[dict[str, Any]], dict[str, Any]] | None = None
         self.weather_loaded: bool = False
@@ -704,7 +707,12 @@ class LatterSystemHub:
             domain_data.hmac_secret = new_secret
             domain_data.privacy_subkey_epoch += 1
             await async_save_global_config(
-                self.hass, {"hmac_secret_hex": new_hex}, store_override=self.store
+                self.hass,
+                {
+                    "hmac_secret_hex": new_hex,
+                    "privacy_subkey_epoch": domain_data.privacy_subkey_epoch,
+                },
+                store_override=self.store,
             )
         cam_hub = domain_data.camera_hub
         revoke_video = getattr(cam_hub, "async_revoke_all_streams", None)
@@ -773,8 +781,6 @@ class LatterDomainData:
     app_container: Any = None
     hub_hooks: HubRuntimeHooks | None = None
     rpc_receiver_factory: Callable[[HomeAssistant, Any], Any] | None = None
-    ble_fabric_factory: Callable[[HomeAssistant], Any] | None = None
-    speaker_rebind_callback: Callable[[Any], None] | None = None
 
     views_registered: bool = False
     discovery_unsubs: tuple[Callable[[], None], ...] | None = None
@@ -924,12 +930,25 @@ def reset_domain_runtime_caches(hass: HomeAssistant) -> None:
     domain_data.inflight_calendar_windows.clear()
 
 
+def _sync_persisted_runtime_globals(
+    domain_data: LatterDomainData, global_cfg: dict[str, Any]
+) -> None:
+    global_cfg["privacy_subkey_epoch"] = max(1, int(domain_data.privacy_subkey_epoch))
+    if domain_data.half_step_volume_entities:
+        global_cfg["half_step_volume_entities"] = sorted(
+            domain_data.half_step_volume_entities
+        )
+    elif "half_step_volume_entities" in global_cfg:
+        global_cfg["half_step_volume_entities"] = []
+
+
 async def async_persist_global_config_snapshot(
     hass: HomeAssistant, *, bump_rev: bool = False
 ) -> dict[str, Any]:
     """Persist the current in-memory `global_config` snapshot under `get_system_config_lock()`."""
     domain_data = get_domain_data(hass)
     global_cfg = domain_data.global_config
+    _sync_persisted_runtime_globals(domain_data, global_cfg)
     if bump_rev:
         global_cfg[CONF_SYSTEM_CONFIG_REV] = get_system_config_rev(hass) + 1
     if (sys_obj := get_latter_system(hass)) is not None:
@@ -954,6 +973,7 @@ async def async_save_global_config(
     if not changed_keys:
         return global_cfg, set()
     global_cfg.update(updates)
+    _sync_persisted_runtime_globals(domain_data, global_cfg)
     cur_rev = get_system_config_rev(hass)
     global_cfg[CONF_SYSTEM_CONFIG_REV] = cur_rev + 1
     store = store_override if store_override is not None else domain_data.global_store

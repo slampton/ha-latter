@@ -14,7 +14,6 @@ from custom_components.latter.areas.catalogs import (
     get_area_available_domains,
     get_area_entities,
     get_areas_summary,
-    get_home_wide_entities,
 )
 from custom_components.latter.areas.curation import (
     COVER_CAP_POSITION,
@@ -234,7 +233,6 @@ async def test_context_builder_curated_entities_and_area_actions(
     media_pair = find_area_media_entities(hass, "living_room", coord.local_speaker)
     assert media_pair == {"speaker": "media_player.lr_ma", "remote": "remote.lr_tv"}
 
-    assert get_home_wide_entities(hass) == []
     assert get_home_alarms_summary(hass) == []
     assert get_home_hub_summary(hass)["thermostats"] == []
 
@@ -244,11 +242,6 @@ async def test_context_builder_curated_entities_and_area_actions(
     global_cfg[CONF_LOCK_ENTITIES] = ["lock.front_door"]
     global_cfg[CONF_GARAGE_ENTITIES] = ["cover.main_garage"]
     global_cfg[CONF_VACUUM_ENTITIES] = ["vacuum.roborock"]
-
-    home_wide = get_home_wide_entities(
-        hass, configured_alarm_entities=["alarm_control_panel.home_alarm"]
-    )
-    assert home_wide and home_wide[0]["id"] == "alarm_control_panel.home_alarm"
 
     wh = get_home_hub_summary(
         hass,
@@ -433,7 +426,6 @@ async def test_home_hub_strict_shared_entities_no_auto_discovery(
     #    summaries and home_categories MUST all be empty ("") so ZERO Home Hub tabs appear!
     assert get_home_alarms_summary(hass, None) == []
     assert get_home_alarms_summary(hass) == []
-    assert get_home_wide_entities(hass) == []
 
     hub_empty = get_home_hub_summary(hass)
     assert hub_empty["thermostats"] == []

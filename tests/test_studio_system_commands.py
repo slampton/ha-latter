@@ -90,7 +90,6 @@ from custom_components.latter.studio.panel import (
 )
 from custom_components.latter.studio.state_gates import ResourceChangeGate
 from custom_components.latter.wallpapers.models import VIRTUAL_COLLECTION_ALL
-from custom_components.latter.wallpapers.store import save_uploaded_photo_bytes
 from tests.helpers import (
     add_mock_entry,
     call_ws,
@@ -103,6 +102,7 @@ from tests.helpers import (
     mock_service,
     prepare_latter_dependencies,
     register_entity,
+    save_test_photo_bytes,
 )
 
 
@@ -1326,7 +1326,7 @@ async def test_system_commands_photos_collections_pruning_and_media_errors(
     ):
         jpg = make_jpeg_bytes(64, 64, rgb)
         rec = await hass.async_add_executor_job(
-            lambda j=jpg, i=idx: save_uploaded_photo_bytes(
+            lambda j=jpg, i=idx: save_test_photo_bytes(
                 hass, f"cov_photo_{i}.jpg", j, collection_id=col_a
             )
         )

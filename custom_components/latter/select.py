@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from homeassistant.components.select import SelectEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import (
@@ -17,6 +18,7 @@ from .const import (
     DOMAIN,
 )
 from .coordinator import LatterCoordinator
+from .entity import LatterEntity, register_subentry_platform_entities
 from .groups.device_groups import (
     async_apply_group_baseline_to_coordinators,
     get_device_groups,
@@ -46,42 +48,42 @@ _DISPLAY_TIER_B_SELECTS: tuple[str, ...] = (
 )
 
 
+def _build_device_selects(coordinator: LatterCoordinator) -> list[SelectEntity]:
+    if coordinator.is_ble_tag:
+        return []
+    dev_entities: list[SelectEntity] = [
+        LatterDeviceGroupSelect(coordinator),
+        *(
+            LatterPrefSelect(coordinator, key, enabled_default=True)
+            for key in _DISPLAY_TIER_A_SELECTS
+        ),
+        LatterStartScreenSelect(coordinator),
+        *(
+            LatterPrefSelect(coordinator, key, enabled_default=False)
+            for key in _DISPLAY_TIER_B_SELECTS
+        ),
+        LatterPrefSelect(coordinator, "tap_to_wake", enabled_default=False),
+    ]
+    if coordinator.has_imu:
+        dev_entities.append(
+            LatterPrefSelect(coordinator, "pickup_to_wake", enabled_default=False)
+        )
+    return dev_entities
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry[LatterSystemHub],
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up curated sleep-safe Latter select controls for each Device subentry."""
-    coordinators: list[LatterCoordinator] = list(entry.runtime_data.coordinators.values())
-
-    for coordinator in coordinators:
-        if coordinator.is_ble_tag:
-            continue
-        dev_entities: list[SelectEntity] = [
-            LatterDeviceGroupSelect(coordinator),
-            *(
-                LatterPrefSelect(coordinator, key, enabled_default=True)
-                for key in _DISPLAY_TIER_A_SELECTS
-            ),
-            LatterStartScreenSelect(coordinator),
-            *(
-                LatterPrefSelect(coordinator, key, enabled_default=False)
-                for key in _DISPLAY_TIER_B_SELECTS
-            ),
-            LatterPrefSelect(coordinator, "tap_to_wake", enabled_default=False),
-        ]
-        if coordinator.has_imu:
-            dev_entities.append(
-                LatterPrefSelect(coordinator, "pickup_to_wake", enabled_default=False)
-            )
-        async_add_entities(dev_entities, config_subentry_id=coordinator.subentry_id)
+    _ = hass
+    register_subentry_platform_entities(entry, async_add_entities, _build_device_selects)
 
 
-class _BaseLatterSelect(SelectEntity):
+class _BaseLatterSelect(LatterEntity, SelectEntity):
     """Base sleep-safe select entity backed by the Device subentry and Protocol v1 `device_prefs`."""
 
-    _attr_has_entity_name = True
-    _attr_should_poll = False
     _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(
@@ -93,33 +95,12 @@ class _BaseLatterSelect(SelectEntity):
         enabled_default: bool = True,
     ) -> None:
         """Initialize the select entity for `pref_key`."""
-        self.coordinator = coordinator
+        super().__init__(coordinator, pref_key, enabled_default=enabled_default)
         self._pref_key = pref_key
-        self._attr_translation_key = pref_key
         self._attr_options = list(options)
-        self._attr_unique_id = f"{coordinator.subentry_id}_{pref_key}"
-        self._attr_entity_registry_enabled_default = enabled_default
 
-    @property
-    def device_info(self) -> DeviceInfo:
-        """Return canonical Latter `DeviceInfo`."""
-        return self.coordinator.get_device_info()
-
-    async def async_added_to_hass(self) -> None:
-        """Subscribe to coordinator updates."""
-        self.async_on_remove(
-            self.coordinator.async_add_listener(self._handle_coordinator_update)
-        )
-
-    @callback
-    def async_entity_id_changed(self, old_entity_id: str) -> None:
-        """Opt into Home Assistant in-place entity_id rename without platform re-add."""
-        _ = old_entity_id
-
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        """Write updated preference state to Home Assistant."""
-        self.async_write_ha_state()
+    def _build_state_snapshot(self) -> tuple[Any, ...]:
+        return (self.available, self.current_option, tuple(self.options))
 
     @property
     def current_option(self) -> str | None:
@@ -131,39 +112,17 @@ class _BaseLatterSelect(SelectEntity):
         await self.coordinator.async_update_device_prefs({self._pref_key: option})
 
 
-class LatterDeviceGroupSelect(SelectEntity):
+class LatterDeviceGroupSelect(LatterEntity, SelectEntity):
     """Exposes `select.<device_slug>_device_group` across built-in/custom Device Groups and Custom."""
 
-    _attr_has_entity_name = True
-    _attr_should_poll = False
     _attr_entity_category = EntityCategory.CONFIG
-    _attr_translation_key = "device_group"
 
     def __init__(self, coordinator: LatterCoordinator) -> None:
         """Initialize Device Group select."""
-        self.coordinator = coordinator
-        self._attr_unique_id = f"{coordinator.subentry_id}_device_group"
+        super().__init__(coordinator, "device_group")
 
-    @property
-    def device_info(self) -> DeviceInfo:
-        """Return canonical Latter `DeviceInfo`."""
-        return self.coordinator.get_device_info()
-
-    async def async_added_to_hass(self) -> None:
-        """Subscribe to coordinator and global config updates."""
-        self.async_on_remove(
-            self.coordinator.async_add_listener(self._handle_coordinator_update)
-        )
-
-    @callback
-    def async_entity_id_changed(self, old_entity_id: str) -> None:
-        """Opt into Home Assistant in-place entity_id rename without platform re-add."""
-        _ = old_entity_id
-
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        """Write updated Device Group state to Home Assistant."""
-        self.async_write_ha_state()
+    def _build_state_snapshot(self) -> tuple[Any, ...]:
+        return (self.available, self.current_option, tuple(self.options))
 
     @property
     def options(self) -> list[str]:

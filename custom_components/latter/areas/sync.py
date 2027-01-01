@@ -12,6 +12,7 @@ from homeassistant.util import dt as dt_util
 
 from ..const import DOMAIN
 from ..hub_registry import get_domain_data
+from ..identity import device_mac
 from ..presence.ble_registry import get_ble_proxy_area_ids, get_ble_signature_area_ids
 
 _LOGGER = logging.getLogger(__name__)
@@ -59,10 +60,7 @@ def sync_esphome_device_area(
 
     esp_mac: str | None = None
     if isinstance(dev, dr.DeviceEntry):
-        for ctype, cval in dev.connections:
-            if ctype == dr.CONNECTION_NETWORK_MAC and cval:
-                esp_mac = dr.format_mac(str(cval))
-                break
+        esp_mac = device_mac(dev) or None
         if dev.area_id != norm_area:
             prev_area = str(dev.area_id or "")
             own_writes[esphome_device_id] = (norm_area or "", now_mono)

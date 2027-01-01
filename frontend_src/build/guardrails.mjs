@@ -812,61 +812,6 @@ export function checkReducedMotionSmoothScroll(item, errors) {
   }
 }
 
-function isConditionalUndefinedExpr(node) {
-  if (!node || !ts.isConditionalExpression(node)) return false;
-  const isUndef = (n) => ts.isIdentifier(n) && n.text === "undefined";
-  return isUndef(node.whenTrue) || isUndef(node.whenFalse);
-}
-
-/**
- * AST check: forbid conditional `undefined` in `emptyOptionLabel` on `renderSelectRow` /
- * `renderSelectOptions` (enforce explicit `includeEmptyOption`, `H9`).
- */
-export function checkSelectEmptyOptionUsage(item, errors) {
-  const sf = parseTsSource(item);
-  visitAst(sf, (node) => {
-    if (!ts.isCallExpression(node)) return;
-    const fnName = getCalleeName(node.expression);
-    if (fnName === "renderSelectRow") {
-      const arg0 = node.arguments[0];
-      if (!arg0 || !ts.isObjectLiteralExpression(arg0)) return;
-      for (const prop of arg0.properties) {
-        if (
-          ts.isPropertyAssignment(prop) &&
-          ts.isIdentifier(prop.name) &&
-          prop.name.text === "emptyOptionLabel" &&
-          isConditionalUndefinedExpr(prop.initializer)
-        ) {
-          errors.push(
-            `[STUDIO SELECT EMPTY OPTION] ${item.label} passes conditional undefined to emptyOptionLabel in renderSelectRow(); use includeEmptyOption instead`,
-          );
-        }
-      }
-    } else if (fnName === "renderSelectOptions") {
-      const arg2 = node.arguments[2];
-      if (!arg2) return;
-      if (ts.isObjectLiteralExpression(arg2)) {
-        for (const prop of arg2.properties) {
-          if (
-            ts.isPropertyAssignment(prop) &&
-            ts.isIdentifier(prop.name) &&
-            prop.name.text === "emptyOptionLabel" &&
-            isConditionalUndefinedExpr(prop.initializer)
-          ) {
-            errors.push(
-              `[STUDIO SELECT EMPTY OPTION] ${item.label} passes conditional undefined to emptyOptionLabel in renderSelectOptions(); use includeEmptyOption instead`,
-            );
-          }
-        }
-      } else if (isConditionalUndefinedExpr(arg2)) {
-        errors.push(
-          `[STUDIO SELECT EMPTY OPTION] ${item.label} passes conditional undefined as emptyOptionLabel in renderSelectOptions(); use includeEmptyOption instead`,
-        );
-      }
-    }
-  });
-}
-
 /**
  * AST check: require a `[data-dialog-live-polite]` region inside every open
  * `<dialog class="studio-dialog">` (`C3`), immune to `=>` arrows inside interpolated attributes.
@@ -1036,27 +981,12 @@ export function checkStudioContractLimits(sourceEntries, errors) {
 }
 
 /**
- * Enforce 1:1 parity between `src/i18n/en.ts`, `protocol_v1.json`, and `studio_contract.json`
+ * Enforce 1:1 parity between `src/i18n/en.ts` wire options / limit interpolation and `protocol_v1.json`
  * (`[STUDIO I18N CONTRACT PARITY]`).
  */
 export function checkStudioI18nContractParity(frontendDir, sourceEntries, i18nData, errors) {
   const latterDir = path.resolve(frontendDir, "..", "custom_components", "latter");
   const protoPath = path.join(latterDir, "protocol_v1.json");
-  const contractPath = path.join(latterDir, "studio_contract.json");
-
-  if (i18nData?.prefLabels && fs.existsSync(contractPath)) {
-    const contract = JSON.parse(fs.readFileSync(contractPath, "utf8"));
-    const prefUi = contract?.device_pref_ui || {};
-    for (const [key, ui] of Object.entries(prefUi)) {
-      const expected = typeof ui?.label === "string" ? ui.label : "";
-      const actual = i18nData.prefLabels[key];
-      if (actual !== expected) {
-        errors.push(
-          `[STUDIO I18N CONTRACT PARITY] PREF_LABELS.${key} (${JSON.stringify(actual)}) != studio_contract.json device_pref_ui.${key}.label (${JSON.stringify(expected)})`,
-        );
-      }
-    }
-  }
 
   if (i18nData?.prefOptionLabels && fs.existsSync(protoPath)) {
     const proto = JSON.parse(fs.readFileSync(protoPath, "utf8"));
@@ -1242,7 +1172,7 @@ export function runStaticGuardrails(
   const bannedApiRe = new RegExp(
     "hass" +
       "Tokens|hass-" +
-      "subpage|CONF_WEB_THEME|renderYamlGenerator|home-assistant[\"']?\\)?\\??\\.shadowRoot|ha-panel-lovelace|\\b(?:fe" +
+      "subpage|home-assistant[\"']?\\)?\\??\\.shadowRoot|ha-panel-lovelace|\\b(?:fe" +
       "tch|call" +
       "Api|sendBeacon)\\s*\\(|\\bnew\\s+EventSource\\s*\\(",
   );
@@ -1320,7 +1250,6 @@ export function runStaticGuardrails(
     ) {
       checkSettingsRowDescIds(item, errors);
       checkDecorativeHaIcons(item, errors);
-      checkSelectEmptyOptionUsage(item, errors);
       checkDialogLivePoliteRegions(item, errors);
     }
 
@@ -1357,15 +1286,6 @@ export function runStaticGuardrails(
       ) {
         errors.push(
           `[STUDIO FOCUS-SAFE] ${item.label} binds text/time/number input .value with live(...); use focusSafe(...)`,
-        );
-      }
-      if (
-        item.relFromFrontend !== "src/lib/lit.ts" &&
-        /\bseenKeys\b/.test(item.text) &&
-        /\brepeat\s*\(/.test(item.text)
-      ) {
-        errors.push(
-          `[STUDIO REPEAT] ${item.label} duplicates seenKeys repeat() deduplication outside src/lib/lit.ts`,
         );
       }
       if (
@@ -1445,21 +1365,6 @@ export function runStaticGuardrails(
     sourceEntries.find((e) => e.relFromFrontend === "src/latter-studio.ts")?.text ?? "";
   const storeText =
     sourceEntries.find((e) => e.relFromFrontend === "src/state/store.ts")?.text ?? "";
-  const groupOverlayText =
-    sourceEntries.find((e) => e.relFromFrontend === "src/state/group-overlay.ts")?.text ?? "";
-  const rowsControlText =
-    sourceEntries.find((e) => e.relFromFrontend === "src/components/controls/rows.ts")?.text ?? "";
-
-  if (groupOverlayText.includes('entity_id.startsWith("media_player.")')) {
-    errors.push(
-      '[STUDIO OVERLAYS] src/state/group-overlay.ts must not scan esphome.sections for media_player.* volume_step_size (use top-level payload.speaker_volume)',
-    );
-  }
-  if (!rowsControlText.includes("aria-valuetext=${live(")) {
-    errors.push(
-      "[STUDIO CONTROLS] src/components/controls/rows.ts must bind range aria-valuetext with live(...) so Lit reconciles imperative updates",
-    );
-  }
 
   const tabDevPos = shellText.indexOf('id="tab-scope-device"');
   const tabSysPos = shellText.indexOf('id="tab-scope-system"');

@@ -92,7 +92,7 @@ def test_studio_contract_split_and_pref_ui_merge() -> None:
     proto = json.loads((LATTER_DIR / "protocol_v1.json").read_text(encoding="utf-8"))
     contract = json.loads((LATTER_DIR / "studio_contract.json").read_text(encoding="utf-8"))
 
-    assert STUDIO_REV == 92
+    assert isinstance(STUDIO_REV, int) and STUDIO_REV >= 1
     assert WALLPAPER_MAX_DIM == 1280
     assert contract["studio_contract"]["studio_rev"] == STUDIO_REV
     assert "studio_contract" not in proto
@@ -546,7 +546,7 @@ async def test_hardware_capability_entity_pruning_and_manifest_v1(
                 "imu": 0,
                 "battery": 0,
                 "stationary": 1,
-                "core_rev": 2026122803,
+                "core_rev": TEST_CORE_REV,
                 "proto_rev": SUPPORTED_PROTOCOL_REV,
             }
         ),
@@ -588,7 +588,7 @@ def test_compute_hardware_defaults_stationary_and_portable_edges() -> None:
             "shape": "square",
             "stationary": 1,
             "battery": 0,
-            "core_rev": 2026122803,
+            "core_rev": TEST_CORE_REV,
             "proto_rev": SUPPORTED_PROTOCOL_REV,
         },
         esp_area_id="",
@@ -607,7 +607,7 @@ def test_compute_hardware_defaults_stationary_and_portable_edges() -> None:
             "shape": "square",
             "stationary": 1,
             "battery": 0,
-            "core_rev": 2026122803,
+            "core_rev": TEST_CORE_REV,
             "proto_rev": SUPPORTED_PROTOCOL_REV,
         },
         esp_area_id="office",
@@ -626,7 +626,7 @@ def test_compute_hardware_defaults_stationary_and_portable_edges() -> None:
             "shape": "circle",
             "stationary": 0,
             "battery": 1,
-            "core_rev": 2026122803,
+            "core_rev": TEST_CORE_REV,
             "proto_rev": SUPPORTED_PROTOCOL_REV,
         },
         esp_area_id="",

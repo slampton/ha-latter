@@ -68,6 +68,7 @@ from ...presence.ble_registry import (
 )
 from ...protocol_shortcuts import resolve_shortcut_entity_icon
 from ...protocol_specs import SHORTCUT_SUPPORTED_DOMAINS
+from ...repairs import async_audit_system_health
 from ...repairs_keys import parse_device_issue_id
 from ...wallpapers.pools import list_photo_collections, photo_library_counts
 from ...wallpapers.store import wallpaper_snapshot_token
@@ -976,6 +977,7 @@ async def _cmd_save_system_config(
         if changed:
             _, changed_keys = await async_save_global_config(hass, changed)
     if changed_keys:
+        async_audit_system_health(hass)
         await async_broadcast_global_config(hass, changed_keys)
         log_studio_event(hass, "INFO", "studio", "Saved System settings")
 

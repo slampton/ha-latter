@@ -20,6 +20,7 @@ from custom_components.latter.coordinator.runtime import (
     build_persisted_snapshot,
 )
 from custom_components.latter.hub_registry import (
+    async_persist_global_config_snapshot,
     get_global_config,
     peek_domain_data,
 )
@@ -516,14 +517,15 @@ async def test_half_step_volume_capability_persistence_serialization_and_immedia
         assert (attrs_zero["media_caps"] & MEDIA_CAP_VOLUME_HALF_STEP) != 0
         assert json.loads(attrs_zero["payload"])["d"]["volume"] == 61.0
 
-        # Runtime snapshot persists & restores learned half-step entities across restarts
+        # Global site store persists learned half-step entities (never per-device runtime files)
         snap = build_persisted_snapshot(coord)
-        assert "media_player.avr_main" in snap["half_step_volume_entities"]
+        assert "half_step_volume_entities" not in snap
         domain_data = peek_domain_data(hass)
         assert domain_data is not None
-        domain_data.half_step_volume_entities.clear()
-        apply_stored_runtime(coord, snap)
         assert "media_player.avr_main" in domain_data.half_step_volume_entities
+        persisted_global = await async_persist_global_config_snapshot(hass)
+        assert "media_player.avr_main" in persisted_global["half_step_volume_entities"]
+        apply_stored_runtime(coord, snap)
 
         # Explicit number entity with step=0.5 exposes half-step even at whole values
         hass.states.async_set(

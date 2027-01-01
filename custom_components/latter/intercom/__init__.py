@@ -1,5 +1,6 @@
 """Two-way intercom and doorbell audio hub package."""
 
+from ..doorbell import DoorSpeakerVolumeLease, get_door_speaker_volume_lease
 from .call_hub import (
     MAX_CALL_DURATION_S,
     MAX_CONCURRENT_CALLS,
@@ -11,6 +12,8 @@ from .call_hub import (
 )
 from .doorbell_bridge import (
     DoorbellBridge,
+    async_close_go2rtc_sessions,
+    async_sweep_orphaned_go2rtc_streams,
     build_doorbell_rx_ffmpeg_cmd,
     build_noise_reduction_filter,
 )
@@ -34,6 +37,7 @@ from .session import (
     DuplexMode,
     build_streaming_wav_header,
     pack_audio_frame,
+    sum_pcm16_frames,
     unpack_audio_frame,
 )
 
@@ -58,14 +62,19 @@ __all__ = [
     "CallSession",
     "CallState",
     "DeviceCallView",
+    "DoorSpeakerVolumeLease",
     "DoorbellBridge",
     "DuplexMode",
+    "async_close_go2rtc_sessions",
     "async_shutdown_call_hubs",
+    "async_sweep_orphaned_go2rtc_streams",
     "build_doorbell_rx_ffmpeg_cmd",
     "build_noise_reduction_filter",
     "build_streaming_wav_header",
     "get_call_hub",
+    "get_door_speaker_volume_lease",
     "pack_audio_frame",
     "peek_call_hub",
+    "sum_pcm16_frames",
     "unpack_audio_frame",
 ]

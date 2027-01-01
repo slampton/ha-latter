@@ -68,18 +68,12 @@ from custom_components.latter.studio.state_gates import (
     ResourceChangeGate,
     parse_subscription_resources,
 )
-from custom_components.latter.wallpapers import pools as wp_pools_mod
 from custom_components.latter.wallpapers.media_import import async_import_media_photos
 from custom_components.latter.wallpapers.models import MAX_WALLPAPER_UPLOAD_BYTES
-from custom_components.latter.wallpapers.pools import (
-    clear_wallpaper_catalog_cache,
-    list_wallpaper_catalog,
-)
 from custom_components.latter.wallpapers.store import (
     _adopt_orphan_original,
     delete_photo,
     get_wallpaper_root,
-    save_uploaded_photo_bytes,
 )
 from tests.helpers import (
     call_ws,
@@ -87,6 +81,7 @@ from tests.helpers import (
     make_jpeg_bytes,
     make_ws_connection,
     register_entity,
+    save_test_photo_bytes,
 )
 
 
@@ -169,7 +164,7 @@ async def test_h16_wall_panels_description_and_m7_semaphore_caps() -> None:
     budget = MediaBudgetManager()
     assert budget.capacity_for("image") == DEFAULT_MAX_IMAGE_SLOTS == 2
     assert budget.max_pillow_threads == DEFAULT_MAX_PILLOW_THREADS == 2
-    assert budget.max_total_async == 6
+    assert budget.max_total_async == 14
 
 
 def test_h2_url_signer_hkdf_subkey_cache(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -364,7 +359,7 @@ async def test_h1_h3_h4_m1_scoped_get_state_subscribe_memo_and_controls(
         },
         mark_applied=True,
     )
-    uploaded = save_uploaded_photo_bytes(
+    uploaded = save_test_photo_bytes(
         hass, "custom.jpg", make_jpeg_bytes(64, 64), name="Beach Shot"
     )
     conn = make_ws_connection(hass)
@@ -631,33 +626,10 @@ def test_h4_resource_change_gate_rev_stable_slices() -> None:
 async def test_h2_m7_catalog_cache_streaming_upload_media_import_and_orphan_guard(
     hass: Any, setup_latter_hub: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Verify list_wallpaper_catalog memoization, streaming upload temp cleanup, per-photo import semaphore, and orphan guards."""
-    _entry, sys_obj, _coord = await setup_latter_hub(hass)
-    clear_wallpaper_catalog_cache(hass)
+    """Verify streaming upload temp cleanup, per-photo import semaphore, and orphan guards."""
+    _entry, _sys_obj, _coord = await setup_latter_hub(hass)
 
-    # 1) list_wallpaper_catalog memoization + caller mutation isolation
-    with patch.object(
-        signing_mod, "sign", wraps=signing_mod.sign
-    ) as spy_sign:
-        cat1 = list_wallpaper_catalog(
-            hass,
-            "system",
-            sign_resource=sys_obj.url_signer.sign_payload_resource,
-            display_shape="square",
-        )
-        first_count = spy_sign.call_count
-        assert first_count > 0
-        cat1[0]["collections"].append("mutated_locally")
-        cat2 = list_wallpaper_catalog(
-            hass,
-            "system",
-            sign_resource=sys_obj.url_signer.sign_payload_resource,
-            display_shape="square",
-        )
-        assert spy_sign.call_count == first_count
-        assert "mutated_locally" not in cat2[0]["collections"]
-
-    # 2) Streaming upload creates temp file, signs ONLY newly uploaded photo, cleans temp file on success & 413
+    # 1) Streaming upload creates temp file, signs ONLY newly uploaded photo, cleans temp file on success & 413
     created_temps: list[Path] = []
     real_open_tmp = wp_views_mod._open_upload_temp_file_sync
 
@@ -670,23 +642,18 @@ async def test_h2_m7_catalog_cache_streaming_upload_media_import_and_orphan_guar
     upload_view = LatterWallpaperUploadView(hass)
     uploaded_id = ""
     try:
-        with patch.object(
-            wp_pools_mod,
-            "list_wallpaper_catalog",
-            side_effect=AssertionError("upload must not build full wallpaper catalog"),
-        ):
-            r_ok = await upload_view.post(
-                _MultipartRequest(
-                    [
-                        _MultipartPart("name", text_val="Streamed Photo"),
-                        _MultipartPart(
-                            "file",
-                            file_bytes=make_jpeg_bytes(96, 64),
-                            filename="streamed.jpg",
-                        ),
-                    ]
-                )
+        r_ok = await upload_view.post(
+            _MultipartRequest(
+                [
+                    _MultipartPart("name", text_val="Streamed Photo"),
+                    _MultipartPart(
+                        "file",
+                        file_bytes=make_jpeg_bytes(96, 64),
+                        filename="streamed.jpg",
+                    ),
+                ]
             )
+        )
         assert r_ok.status == 200
         body = json.loads(r_ok.body.decode("utf-8"))
         uploaded_id = body["photo_id"]

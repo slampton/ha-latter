@@ -5,15 +5,24 @@ from __future__ import annotations
 from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import PERCENTAGE, EntityCategory
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import LatterCoordinator
+from .entity import LatterEntity, register_subentry_platform_entities
 from .hub_registry import LatterSystemHub
 from .protocol_specs import DEVICE_PREF_SPEC_MAP
 
 PARALLEL_UPDATES = 0
+
+
+def _build_device_numbers(coordinator: LatterCoordinator) -> list[NumberEntity]:
+    if coordinator.is_ble_tag:
+        return []
+    return [
+        LatterAlertVolumeNumber(coordinator),
+        LatterBedtimeBrightnessNumber(coordinator),
+    ]
 
 
 async def async_setup_entry(
@@ -22,26 +31,13 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up curated sleep-safe Latter number controls for each Device subentry."""
-    coordinators: list[LatterCoordinator] = list(entry.runtime_data.coordinators.values())
-
-    for coordinator in coordinators:
-        if coordinator.is_ble_tag:
-            continue
-        dev_entities: list[NumberEntity] = [
-            LatterAlertVolumeNumber(coordinator),
-            LatterBedtimeBrightnessNumber(coordinator),
-        ]
-        async_add_entities(
-                dev_entities,
-                config_subentry_id=coordinator.subentry_id,
-            )
+    _ = hass
+    register_subentry_platform_entities(entry, async_add_entities, _build_device_numbers)
 
 
-class _BaseLatterPrefNumber(NumberEntity):
+class _BaseLatterPrefNumber(LatterEntity, NumberEntity):
     """Base sleep-safe percentage number entity backed by Protocol v1 `device_prefs`."""
 
-    _attr_has_entity_name = True
-    _attr_should_poll = False
     _attr_entity_category = EntityCategory.CONFIG
     _attr_native_unit_of_measurement = PERCENTAGE
     _attr_mode = NumberMode.SLIDER
@@ -57,38 +53,14 @@ class _BaseLatterPrefNumber(NumberEntity):
         spec = DEVICE_PREF_SPEC_MAP[pref_key]
         if spec.min_val is None or spec.max_val is None or spec.step is None:
             raise ValueError(f"Number pref {pref_key!r} is missing numeric bounds")
-        self.coordinator = coordinator
+        super().__init__(coordinator, pref_key, enabled_default=enabled_default)
         self._pref_key = pref_key
         self._min_val = spec.min_val
         self._max_val = spec.max_val
         self._step = spec.step
-        self._attr_translation_key = pref_key
-        self._attr_unique_id = f"{coordinator.subentry_id}_{pref_key}"
         self._attr_native_min_value = float(self._min_val)
         self._attr_native_max_value = float(self._max_val)
         self._attr_native_step = float(self._step)
-        self._attr_entity_registry_enabled_default = enabled_default
-
-    @property
-    def device_info(self) -> DeviceInfo:
-        """Return canonical Latter `DeviceInfo`."""
-        return self.coordinator.get_device_info()
-
-    async def async_added_to_hass(self) -> None:
-        """Subscribe to coordinator updates."""
-        self.async_on_remove(
-            self.coordinator.async_add_listener(self._handle_coordinator_update)
-        )
-
-    @callback
-    def async_entity_id_changed(self, old_entity_id: str) -> None:
-        """Opt into Home Assistant in-place entity_id rename without platform re-add."""
-        _ = old_entity_id
-
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        """Write updated preference state to Home Assistant."""
-        self.async_write_ha_state()
 
     @property
     def native_value(self) -> float:

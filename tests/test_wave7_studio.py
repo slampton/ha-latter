@@ -9,6 +9,7 @@ import pytest
 from custom_components.latter.const import (
     ADMIN_UI_ONLY_STUDIO_COMMANDS,
     CONF_WEATHER_ENTITY,
+    STUDIO_CONTRACT,
     STUDIO_REV,
 )
 from custom_components.latter.hub_registry import get_system_config_rev
@@ -152,7 +153,7 @@ def test_alarms_trailing_semicolon_and_crop_zoom_cap() -> None:
 
     assert _MAX_CROP_ZOOM == 3.0
     assert normalize_crop(0.5, 0.5, 5.0).zoom == 3.0
-    assert STUDIO_REV == 92
+    assert STUDIO_CONTRACT["studio_rev"] == STUDIO_REV
 
 
 async def test_wave7_command_guards_concurrency_and_square_wallpaper_dedup(

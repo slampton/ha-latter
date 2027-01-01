@@ -540,6 +540,10 @@ def _start_active_speaker_queue_transfer(
 
     gen = media.next_queue_transfer_gen()
     media.transfer_hold_in_flight = True
+    hold_deadline = float(media.transfer_hold_until)
+    schedule_expiry = getattr(media, "schedule_transfer_spinup_refresh", None)
+    if callable(schedule_expiry):
+        schedule_expiry(max(0.0, hold_deadline - time.monotonic()) + 0.05)
 
     async def _do_transfer() -> None:
         try:

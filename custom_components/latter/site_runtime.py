@@ -58,10 +58,6 @@ class SiteRuntime:
         default_factory=ProtoTruncationTracker
     )
     inflight_wallpaper_transcodes: dict[Any, Any] = field(default_factory=dict)
-    wallpaper_catalog_lock: threading.Lock = field(default_factory=threading.Lock)
-    wallpaper_catalog_cache: OrderedDict[
-        tuple[Any, ...], tuple[dict[str, Any], ...]
-    ] = field(default_factory=OrderedDict)
     ma_capability_report: Any = None
     ma_probed_client_id: int = 0
     ma_logged_degraded_keys: set[str] = field(default_factory=set)
@@ -81,8 +77,6 @@ class SiteRuntime:
             if callable(done_fn) and callable(cancel_fn) and not done_fn():
                 cancel_fn()
         self.inflight_wallpaper_transcodes.clear()
-        with self.wallpaper_catalog_lock:
-            self.wallpaper_catalog_cache.clear()
         self.proto_truncations.reset()
         self.ma_capability_report = None
         self.ma_probed_client_id = 0

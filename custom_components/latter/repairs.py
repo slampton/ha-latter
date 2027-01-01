@@ -18,7 +18,12 @@ from .const import (
     CONF_WEATHER_ENTITY,
     DOMAIN,
 )
-from .hub_registry import get_latter_system, iter_coordinators, peek_domain_data
+from .hub_registry import (
+    get_latter_system,
+    iter_coordinators,
+    peek_domain_data,
+    peek_global_config,
+)
 from .media.linking import (
     async_set_ma_player_link,
     compatible_ma_player_entries,
@@ -83,41 +88,48 @@ def _entity_exists_in_ha(hass: HomeAssistant, entity_id: str) -> bool:
     return ent_reg.async_get(entity_id) is not None
 
 
+_SYSTEM_MISSING_ENTITY_ISSUE_ID = missing_mapped_entity_issue_id("system")
+
+
+def _resolve_active_entry_id(
+    hass: HomeAssistant, entry_override: ConfigEntry[Any] | None = None
+) -> str | None:
+    if entry_override is not None:
+        eid = getattr(entry_override, "entry_id", None)
+        if isinstance(eid, str) and eid:
+            return eid
+    entries_fn = getattr(getattr(hass, "config_entries", None), "async_entries", None)
+    if callable(entries_fn):
+        for entry in entries_fn(DOMAIN):
+            eid = getattr(entry, "entry_id", None)
+            if isinstance(eid, str) and eid:
+                return eid
+    return None
+
+
 @callback
-def async_audit_coordinator_health(
-    hass: HomeAssistant, coordinator: CoordinatorHealthTarget
-) -> list[dict[str, str]]:
-    """Audit mapped entities and BLE proxy availability, updating HA Repairs and returning active warnings."""
-    sub_id = coordinator.subentry_id
-    slug = coordinator.device_slug
+def async_audit_system_health(hass: HomeAssistant) -> list[dict[str, str]]:
+    """Audit System-scoped mapped entities (`weather_entity`, `alarm_entities`) independently of Device subentries."""
+    global_cfg = peek_global_config(hass)
     warnings: list[dict[str, str]] = []
-
-    all_coords = iter_coordinators(hass)
-    is_primary = not all_coords or all_coords[0].subentry_id == sub_id
-
-    checked_keys: tuple[tuple[str, str, bool], ...] = (
-        (CONF_WEATHER_ENTITY, "Weather Provider", True),
-        (CONF_DEFAULT_SPEAKER, "Default Speaker", False),
-    )
     repair_labels: list[str] = []
-    for conf_key, label, is_system_scope in checked_keys:
-        ent_id = str(coordinator.get_opt(conf_key) or "").strip()
-        if ent_id and not _entity_exists_in_ha(hass, ent_id):
-            if not is_system_scope or is_primary:
-                repair_labels.append(f"{label} ({ent_id})")
-            warnings.append(
-                {
-                    "code": "missing_entity",
-                    "message": f"{label} entity '{ent_id}' no longer exists in Home Assistant.",
-                }
-            )
-    raw_alarms = coordinator.get_opt(CONF_ALARM_ENTITIES)
+
+    weather_ent = str(global_cfg.get(CONF_WEATHER_ENTITY) or "").strip()
+    if weather_ent and not _entity_exists_in_ha(hass, weather_ent):
+        repair_labels.append(f"Weather Provider ({weather_ent})")
+        warnings.append(
+            {
+                "code": "missing_entity",
+                "message": f"Weather Provider entity '{weather_ent}' no longer exists in Home Assistant.",
+            }
+        )
+
+    raw_alarms = global_cfg.get(CONF_ALARM_ENTITIES)
     if isinstance(raw_alarms, (list, tuple)):
         for raw_alarm in raw_alarms:
             ent_id = str(raw_alarm or "").strip()
             if ent_id and not _entity_exists_in_ha(hass, ent_id):
-                if is_primary:
-                    repair_labels.append(f"Home Security Alarm ({ent_id})")
+                repair_labels.append(f"Home Security Alarm ({ent_id})")
                 warnings.append(
                     {
                         "code": "missing_entity",
@@ -125,15 +137,56 @@ def async_audit_coordinator_health(
                     }
                 )
 
+    if repair_labels:
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            _SYSTEM_MISSING_ENTITY_ISSUE_ID,
+            config_entry_id=_resolve_active_entry_id(hass),
+            is_fixable=True,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="missing_mapped_entity",
+            translation_placeholders={
+                "device_slug": "system",
+                "missing_list": ", ".join(repair_labels),
+            },
+        )
+    else:
+        ir.async_delete_issue(hass, DOMAIN, _SYSTEM_MISSING_ENTITY_ISSUE_ID)
+    return warnings
+
+
+@callback
+def async_audit_coordinator_health(
+    hass: HomeAssistant, coordinator: CoordinatorHealthTarget
+) -> list[dict[str, str]]:
+    """Audit Device-scoped mapped entities and BLE proxy availability, updating HA Repairs."""
+    sub_id = coordinator.subentry_id
+    slug = coordinator.device_slug
+    warnings: list[dict[str, str]] = []
+    repair_labels: list[str] = []
+
+    default_spk = str(coordinator.get_opt(CONF_DEFAULT_SPEAKER) or "").strip()
+    if default_spk and not _entity_exists_in_ha(hass, default_spk):
+        repair_labels.append(f"Default Speaker ({default_spk})")
+        warnings.append(
+            {
+                "code": "missing_entity",
+                "message": f"Default Speaker entity '{default_spk}' no longer exists in Home Assistant.",
+            }
+        )
+
     def _create_scoped_issue(
         issue_id: str, translation_key: str, placeholders: dict[str, str]
     ) -> None:
-        entry_id = getattr(getattr(coordinator, "entry", None), "entry_id", None)
+        entry_id = _resolve_active_entry_id(
+            hass, getattr(coordinator, "entry", None)
+        )
         ir.async_create_issue(
             hass,
             DOMAIN,
             issue_id,
-            config_entry_id=entry_id if isinstance(entry_id, str) and entry_id else None,
+            config_entry_id=entry_id,
             is_fixable=True,
             severity=ir.IssueSeverity.WARNING,
             translation_key=translation_key,
@@ -189,6 +242,14 @@ def async_audit_coordinator_health(
         ir.async_delete_issue(hass, DOMAIN, ble_issue_id)
 
     return warnings
+
+
+@callback
+def async_audit_all_health(hass: HomeAssistant) -> None:
+    """Re-audit System-scoped and all loaded Device-scoped Repairs health issues."""
+    async_audit_system_health(hass)
+    for coord in iter_coordinators(hass):
+        async_audit_coordinator_health(hass, coord)
 
 
 @callback
@@ -279,7 +340,9 @@ async def async_create_fix_flow(
 __all__ = [
     "CoordinatorHealthTarget",
     "LinkMaPlayerRepairFlow",
+    "async_audit_all_health",
     "async_audit_coordinator_health",
+    "async_audit_system_health",
     "async_create_fix_flow",
     "async_delete_device_issues",
 ]

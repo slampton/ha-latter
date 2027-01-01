@@ -10,6 +10,7 @@ import logging
 import re
 import time
 from typing import TYPE_CHECKING, Any, Final
+from weakref import WeakKeyDictionary
 
 from homeassistant.const import STATE_PLAYING, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, State, callback
@@ -25,7 +26,13 @@ from ..hub_registry import (
     peek_domain_data,
     prune_removed_entity_runtime_state,
 )
-from ..identity import device_entities, find_device_entity_by_suffix, get_bound_esphome_device
+from ..identity import (
+    device_entities,
+    extract_device_or_entry_macs,
+    extract_macs_from_text,
+    find_device_entity_by_suffix,
+    get_bound_esphome_device,
+)
 from ..protocol_codec import parse_float
 from ..repairs_keys import link_ma_player_issue_id
 from .ma_backend import (
@@ -39,9 +46,6 @@ if TYPE_CHECKING:
     from homeassistant.helpers.entity_registry import RegistryEntry
 
 _LOGGER = logging.getLogger(__name__)
-_MAC_TOKEN_RE: Final = re.compile(
-    r"(?:^|[^0-9a-zA-Z])((?:[0-9a-fA-F]{2}[:\-]){5}[0-9a-fA-F]{2}|[0-9a-fA-F]{12})(?:$|[^0-9a-zA-Z])"
-)
 _STRICT_MAC_RE: Final = re.compile(
     r"^(?:bridge[-_])?((?:[0-9a-fA-F]{2}[:\-]){5}[0-9a-fA-F]{2}|[0-9a-fA-F]{12})$"
 )
@@ -53,18 +57,28 @@ _ESPHOME_DATA_KEY: Final[HassKey[Any]] = HassKey("esphome")
 type CandidateRow = tuple["RegistryEntry", "DeviceEntry | None", set[str], set[str], set[str]]
 
 
+@dataclass(frozen=True, slots=True)
+class MaLinkingSnapshot:
+    """Cached per-Site/System Music Assistant candidate rows and ESPHome hardware identities."""
+
+    live_candidates: tuple[CandidateRow, ...]
+    offline_candidates: tuple[CandidateRow, ...]
+    all_candidates: tuple[CandidateRow, ...]
+    esphome_devices: tuple[tuple[str, frozenset[str], frozenset[str]], ...]
+
+
+_MA_LINKING_SNAPSHOTS: WeakKeyDictionary[
+    HomeAssistant, tuple[tuple[Any, ...], MaLinkingSnapshot]
+] = WeakKeyDictionary()
+
+
 def _rebind_coordinator_speaker_listener(
-    hass: HomeAssistant, coordinator: Any
+    _hass: HomeAssistant, coordinator: Any
 ) -> None:
-    """Invoke coordinator's explicit speaker-listener rebind hook (no module-global registry)."""
+    """Invoke coordinator's explicit speaker-listener rebind hook."""
     rebind_method = getattr(coordinator, "rebind_speaker_listener", None)
     if callable(rebind_method):
         rebind_method()
-        return
-    domain_data = peek_domain_data(hass)
-    cb = domain_data.speaker_rebind_callback if domain_data is not None else None
-    if cb is not None and hasattr(coordinator, "replace_speaker_state_unsub"):
-        cb(coordinator)
 
 
 @dataclass(slots=True)
@@ -156,11 +170,7 @@ def suggest_ma_player(
 
 
 def _extract_macs_from_string(raw: str | None) -> set[str]:
-    return (
-        {dr.format_mac(tok) for m in _MAC_TOKEN_RE.finditer(str(raw)) if (tok := m.group(1))}
-        if raw
-        else set()
-    )
+    return extract_macs_from_text(raw)
 
 
 def _extract_strict_mac(raw: str | None) -> str | None:
@@ -169,14 +179,7 @@ def _extract_strict_mac(raw: str | None) -> str | None:
 
 
 def _extract_macs_from_device_or_entry(dev: DeviceEntry | None, ent: RegistryEntry | None = None) -> set[str]:
-    macs: set[str] = set()
-    if dev is not None:
-        for _t, val in (*dev.connections, *dev.identifiers):
-            if val:
-                macs.update(_extract_macs_from_string(str(val)))
-    if ent is not None and ent.unique_id:
-        macs.update(_extract_macs_from_string(str(ent.unique_id)))
-    return macs
+    return extract_device_or_entry_macs(dev, ent)
 
 
 def _get_esphome_domain_data(hass: HomeAssistant) -> Any:
@@ -322,24 +325,20 @@ def _candidate_identity(
 
 
 def _collect_other_esphome_identities(hass: HomeAssistant, exclude_dev_ids: set[str]) -> tuple[set[str], set[str]]:
-    dev_reg = dr.async_get(hass)
+    snap = get_ma_linking_snapshot(hass)
     macs: set[str] = set()
-    other_entries: list[Any] = []
-    for esp_ce in hass.config_entries.async_entries("esphome"):
-        other_devs = [
-            d for d in dr.async_entries_for_config_entry(dev_reg, esp_ce.entry_id) if d.id not in exclude_dev_ids
-        ]
-        for d_esp in other_devs:
-            macs.update(_extract_macs_from_device_or_entry(d_esp, None))
-        if other_devs:
-            other_entries.append(esp_ce)
-    protos, _ = _collect_sendspin_from_config_entries(hass, other_entries)
+    protos: set[str] = set()
+    for dev_id, d_macs, d_protos in snap.esphome_devices:
+        if dev_id not in exclude_dev_ids:
+            macs.update(d_macs)
+            protos.update(d_protos)
     return macs, protos
 
 
 @callback
 def clear_ma_counterpart_cache(hass: HomeAssistant) -> None:
     """Clear cached speaker -> Music Assistant counterpart mappings and unsubscribe listeners on unload."""
+    _MA_LINKING_SNAPSHOTS.pop(hass, None)
     domain_data = peek_domain_data(hass)
     if domain_data is None:
         return
@@ -388,6 +387,7 @@ def _arm_ma_reconnect_grace(hass: HomeAssistant, entity_id: str) -> None:
         now_mono = time.monotonic()
         for k in [k for k, ts in reconnect_until.items() if ts <= now_mono]:
             reconnect_until.pop(k, None)
+        _MA_LINKING_SNAPSHOTS.pop(hass, None)
         domain_data.ma_counterpart_cache.clear()
         async_heal_coordinator_ma_links(hass)
 
@@ -470,11 +470,13 @@ def _ensure_ma_cache_listeners(hass: HomeAssistant) -> None:
                 _arm_ma_reconnect_grace(hass, entity_id)
             elif new_live:
                 domain_data.ma_reconnect_until.pop(entity_id, None)
+        _MA_LINKING_SNAPSHOTS.pop(hass, None)
         domain_data.ma_counterpart_cache.clear()
         async_heal_coordinator_ma_links(hass)
 
     @callback
     def _on_entity_registry_updated(event: Event[Any]) -> None:
+        _MA_LINKING_SNAPSHOTS.pop(hass, None)
         domain_data.ma_counterpart_cache.clear()
         data = event.data if isinstance(event.data, Mapping) else {}
         ent_id = str(data.get("entity_id") or "")
@@ -488,10 +490,12 @@ def _ensure_ma_cache_listeners(hass: HomeAssistant) -> None:
 
     @callback
     def _on_device_registry_updated(_event: Event[Any]) -> None:
+        _MA_LINKING_SNAPSHOTS.pop(hass, None)
         domain_data.ma_counterpart_cache.clear()
 
     @callback
     def _on_sendspin_clients_changed(_client_ids: list[str]) -> None:
+        _MA_LINKING_SNAPSHOTS.pop(hass, None)
         domain_data.ma_counterpart_cache.clear()
         async_heal_coordinator_ma_links(hass)
 
@@ -616,17 +620,70 @@ def _match_ma_by_identity(candidates: Iterable[CandidateRow], target: _DeviceTar
     return _match_ma_by_identity_with_source(candidates, target)[0]
 
 
-def _build_ma_candidates(hass: HomeAssistant) -> tuple[list[CandidateRow], list[CandidateRow]]:
+def _compute_ma_snapshot_sig(
+    hass: HomeAssistant, ma_entries: list[RegistryEntry]
+) -> tuple[Any, ...]:
+    ent_reg = er.async_get(hass)
     dev_reg = dr.async_get(hass)
-    live, offline = list[CandidateRow](), list[CandidateRow]()
-    for entry in ma_player_entities(hass):
+    domain_data = peek_domain_data(hass)
+    idx = domain_data.area_state_index if domain_data is not None else None
+    reg_rev = idx.registry_rev if idx is not None and idx.started else -1
+    esp_entries = hass.config_entries.async_entries("esphome")
+    ss_map = getattr(_get_esphome_domain_data(hass), "sendspin_client_ids", None)
+    ss_sig = tuple(sorted(ss_map.items())) if isinstance(ss_map, Mapping) else ()
+    return (
+        reg_rev,
+        len(ent_reg.entities),
+        len(dev_reg.devices),
+        len(esp_entries),
+        ss_sig,
+        tuple(
+            (e.entity_id, e.device_id, e.unique_id, _is_entity_live(hass, e.entity_id))
+            for e in ma_entries
+        ),
+    )
+
+
+def get_ma_linking_snapshot(hass: HomeAssistant) -> MaLinkingSnapshot:
+    """Return memoized `MaLinkingSnapshot` avoiding repeated full MA/ESPHome registry scans."""
+    ma_entries = ma_player_entities(hass)
+    sig = _compute_ma_snapshot_sig(hass, ma_entries)
+    cached = _MA_LINKING_SNAPSHOTS.get(hass)
+    if cached is not None and cached[0] == sig:
+        return cached[1]
+
+    dev_reg = dr.async_get(hass)
+    live: list[CandidateRow] = []
+    offline: list[CandidateRow] = []
+    for entry in ma_entries:
         got_c = dev_reg.async_get(entry.device_id) if entry.device_id else None
         c_dev = got_c if isinstance(got_c, dr.DeviceEntry) else None
         c_macs, c_ha_ents, c_protos = _candidate_identity(hass, entry, c_dev)
         (live if _is_entity_live(hass, entry.entity_id) else offline).append(
             (entry, c_dev, c_macs, c_ha_ents, c_protos)
         )
-    return live, offline
+
+    esp_devices: list[tuple[str, frozenset[str], frozenset[str]]] = []
+    for esp_ce in hass.config_entries.async_entries("esphome"):
+        ce_protos, _pending = _collect_sendspin_from_config_entries(hass, (esp_ce,))
+        frozen_protos = frozenset(ce_protos)
+        for d_esp in dr.async_entries_for_config_entry(dev_reg, esp_ce.entry_id):
+            d_macs = frozenset(_extract_macs_from_device_or_entry(d_esp, None))
+            esp_devices.append((d_esp.id, d_macs, frozen_protos))
+
+    snap = MaLinkingSnapshot(
+        live_candidates=tuple(live),
+        offline_candidates=tuple(offline),
+        all_candidates=tuple((*live, *offline)),
+        esphome_devices=tuple(esp_devices),
+    )
+    _MA_LINKING_SNAPSHOTS[hass] = (sig, snap)
+    return snap
+
+
+def _build_ma_candidates(hass: HomeAssistant) -> tuple[list[CandidateRow], list[CandidateRow]]:
+    snap = get_ma_linking_snapshot(hass)
+    return list(snap.live_candidates), list(snap.offline_candidates)
 
 
 def _conflicts_with_target(
@@ -775,6 +832,7 @@ def suggest_ma_player_for(hass: HomeAssistant, coordinator: Any) -> str | None:
 @callback
 def async_refresh_ma_link(hass: HomeAssistant, coordinator: Any) -> str:
     """Drop cached counterparts, re-resolve this Device's link, and rebind its speaker listener."""
+    _MA_LINKING_SNAPSHOTS.pop(hass, None)
     domain_data = peek_domain_data(hass)
     if domain_data is not None:
         domain_data.ma_counterpart_cache.clear()
@@ -1096,16 +1154,23 @@ def resolve_local_ma_speaker_ids(
     if not local_speaker:
         return set()
     ids: set[str] = set()
-    if resolved := resolve_ma_counterpart_entity(hass, local_speaker):
+    resolved, match_src = resolve_ma_counterpart_with_source(hass, local_speaker)
+    if resolved:
         ids.add(resolved)
+        if match_src in ("direct", "device_registry", "sendspin", "mac"):
+            return ids
     owner_coord = next(
-        (coord for coord in iter_coordinators(hass) if getattr(coord, "local_speaker", None) == local_speaker),
+        (
+            coord
+            for coord in iter_coordinators(hass)
+            if getattr(coord, "local_speaker", None) == local_speaker
+        ),
         None,
     )
     target = _collect_device_target_identity(
         hass, speaker_entity_id=local_speaker, owner_coord=owner_coord
     )
-    live_candidates, offline_candidates = _build_ma_candidates(hass)
-    if exact := _match_ma_by_identity([*live_candidates, *offline_candidates], target):
+    snap = get_ma_linking_snapshot(hass)
+    if exact := _match_ma_by_identity(snap.all_candidates, target):
         ids.add(exact)
     return ids

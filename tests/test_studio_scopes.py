@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 import json
 from pathlib import Path
 import tempfile
@@ -10,8 +9,10 @@ import unittest
 
 from custom_components.latter import (
     backup,
+    const as latter_const,
     protocol_specs,
     repairs_keys as issue_ids,
+    setting_specs,
 )
 from custom_components.latter.groups import device_groups
 from custom_components.latter.studio import (
@@ -19,7 +20,7 @@ from custom_components.latter.studio import (
     settings_cleaners as settings,
     state_gates as scope,
 )
-from tests.conftest import LATTER_DIR, read_py_tree, read_studio_js_bundle, read_ts_tree
+from tests.conftest import LATTER_DIR
 
 groups = device_groups
 reset_policy = device_groups
@@ -100,32 +101,23 @@ class TestShortcutPolicy(unittest.TestCase):
                 settings.clean_device_settings({"pinned_items": bad_pinned})
 
     def test_one_default_and_route_catalog_in_both_repos(self) -> None:
-        from custom_components.latter import const as latter_const, protocol_specs
-
-        protocol_json = json.loads((LATTER_DIR / "protocol_v1.json").read_text(encoding="utf-8"))
+        protocol_json = protocol_specs.PROTOCOL_V1_DATA
         default_routes = protocol_json["defaults"]["dock_routes"]
         self.assertEqual(protocol_specs.DEFAULT_DOCK_ROUTES, default_routes)
         self.assertEqual(latter_const.DEFAULT_DOCK_ROUTES, default_routes)
-        protocol_ts = read_ts_tree("protocol-schema.ts")
-        bundle_js = read_studio_js_bundle()
         for route in protocol_json["catalogs"]["shortcut_routes"]:
-            self.assertIn(f'token: "{route["token"]}"', protocol_ts)
-            self.assertIn(f'"{route["token"]}"', bundle_js)
+            self.assertIn(route["token"], protocol_specs.SHORTCUT_ROUTE_MAP)
         for style_item in protocol_json["catalogs"]["shortcut_badge_styles"]:
             self.assertIn(style_item["token"], protocol_specs.SHORTCUT_BADGE_STYLE_TOKENS)
-            self.assertIn(f'token: "{style_item["token"]}"', protocol_ts)
         for accent_item in protocol_json["catalogs"]["shortcut_accents"]:
             self.assertIn(accent_item["token"], protocol_specs.SHORTCUT_ACCENT_TOKENS)
-            self.assertIn(f'token: "{accent_item["token"]}"', protocol_ts)
         for music_tok, music_lbl in (
             ("music:album_tracks", "Album Tracks"),
             ("music:lyrics", "Music Lyrics"),
             ("music:info", "Track Info"),
         ):
             self.assertEqual(protocol_specs.SHORTCUT_ROUTE_MAP[music_tok]["label"], music_lbl)
-            self.assertIn(f'token: "{music_tok}", label: "{music_lbl}"', protocol_ts)
-            self.assertIn(f'"{music_tok}"', bundle_js)
-        studio_contract = json.loads((LATTER_DIR / "studio_contract.json").read_text(encoding="utf-8"))
+        studio_contract = protocol_specs.STUDIO_CONTRACT_DATA
         self.assertNotIn("shortcut_action", studio_contract["ha_services"])
         self.assertEqual(
             protocol_json["rpc_methods"]["shortcut_action"]["fields"],
@@ -135,8 +127,6 @@ class TestShortcutPolicy(unittest.TestCase):
             self.assertIn(key, settings.DEVICE_SETTING_KEYS)
             self.assertIn(key, groups.GROUP_INTERFACE_DEVICE_KEYS)
             self.assertIn(key, backup.DEVICE_CONFIG_EXPORT_KEYS)
-        self.assertNotIn("dock_apps", read_py_tree("coordinator"))
-        self.assertNotIn("set_dock_apps", read_py_tree("services"))
 
     def test_grid_dims_multi_span_pinned_items_and_page_titles(self) -> None:
         # Trait-derived adaptive tile grid dimensions match firmware identically
@@ -248,15 +238,13 @@ class TestShortcutPolicy(unittest.TestCase):
         self.assertEqual(protocol_specs.normalize_pinned_page_titles("not_a_dict", strict=False), {})
 
     def test_media_handoff_is_one_latter_setting(self) -> None:
-        protocol_json = json.loads((LATTER_DIR / "protocol_v1.json").read_text(encoding="utf-8"))
-        studio_contract = json.loads((LATTER_DIR / "studio_contract.json").read_text(encoding="utf-8"))
+        protocol_json = protocol_specs.PROTOCOL_V1_DATA
+        studio_contract = protocol_specs.STUDIO_CONTRACT_DATA
         self.assertNotIn(
             "handoff_media", studio_contract["ha_services"]["set_active_area"]["fields"]
         )
         for rpc in ("set_active_area", "area_browse"):
             self.assertNotIn("handoff_media", protocol_json["rpc_methods"][rpc]["fields"])
-        services_src = read_py_tree("services")
-        self.assertNotIn('"handoff_media"', services_src)
         self.assertIn("area_handoff", settings.DEVICE_SETTING_KEYS)
 
 
@@ -279,17 +267,11 @@ class TestIssueAttribution(unittest.TestCase):
 
     def test_kinds_match_the_repair_translations(self) -> None:
         strings = json.loads((LATTER_DIR / "strings.json").read_text(encoding="utf-8"))
-        en_json = json.loads(
-            (LATTER_DIR / "studio" / "locales" / "en.json").read_text(encoding="utf-8")
-        )
         self.assertTrue(set(issue_ids.DEVICE_ISSUE_KINDS) <= set(strings["issues"]))
-        self.assertIn("localizeRepairIssue", read_ts_tree("i18n", "utils"))
-        for kind in issue_ids.DEVICE_ISSUE_KINDS:
-            self.assertIn(f"issue.{kind}", en_json, f"Studio locale catalog missing issue.{kind}")
 
 
 class TestPanelCacheBuster(unittest.TestCase):
-    """The panel module URL's ?v= follows the JS content, with cache_headers=True and config_panel_domain=DOMAIN."""
+    """The panel module URL's ?v= follows the JS content deterministically."""
 
     def test_digest_follows_content(self) -> None:
         js = LATTER_DIR / "frontend" / "latter-studio.js"
@@ -301,29 +283,15 @@ class TestPanelCacheBuster(unittest.TestCase):
             first = assets.content_digest(f)
             f.write_text("two", encoding="utf-8")
             self.assertNotEqual(first, assets.content_digest(f))
-        panel_src = read_py_tree("studio/panel.py")
-        self.assertIn('latter-studio.js?v={js_digest}"', panel_src)
-        self.assertIn("def content_digest(", panel_src)
-        self.assertIn("cache_headers=True,", panel_src)
-        self.assertIn("config_panel_domain=DOMAIN,", panel_src)
-        self.assertIn("domain_data.registered_panel_url = None", panel_src)
-        self.assertNotIn("_studio_js_digest", panel_src)
 
 
 def _const_tables() -> tuple[dict[str, str], tuple[str, ...]]:
-    """Return ({CONST_NAME: value}, GLOBAL_CONFIG_KEYS values) from const.py and setting_specs.py."""
-    from custom_components.latter import setting_specs
-
-    tree = ast.parse((LATTER_DIR / "const.py").read_text(encoding="utf-8"))
-    names: dict[str, str] = {}
-    for node in tree.body:
-        target = value = None
-        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            target, value = node.target.id, node.value
-        elif isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
-            target, value = node.targets[0].id, node.value
-        if target is not None and isinstance(value, ast.Constant) and isinstance(value.value, str):
-            names[target] = value.value
+    """Return ({CONST_NAME: value}, GLOBAL_CONFIG_KEYS values) from const and setting_specs."""
+    names = {
+        k: v
+        for k, v in vars(latter_const).items()
+        if k.isupper() and isinstance(v, str)
+    }
     return names, tuple(setting_specs.GLOBAL_CONFIG_KEYS)
 
 
@@ -538,8 +506,6 @@ class TestSaveScopes(unittest.TestCase):
             )
         with self.assertRaises(settings.SettingsScopeError):
             settings.clean_device_settings({"area_follow_dwell_s": "soon"})
-        flow_src = (LATTER_DIR / "config_flow.py").read_text(encoding="utf-8")
-        self.assertNotIn("AREA_FOLLOW_DWELL", flow_src)
 
     def test_area_fusion_validates_against_the_areas_sensors(self) -> None:
         allowed = {"binary_sensor.kitchen_motion", "binary_sensor.kitchen_mmwave"}

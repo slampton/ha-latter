@@ -199,8 +199,16 @@ class CoordinatorMedia:
         @callback
         def _on_spinup_expired(_now: datetime) -> None:
             self._unsub_transfer_spinup_refresh = None
-            if not self._coord.is_cleaned_up:
-                self._coord.async_notify_listeners()
+            if self._coord.is_cleaned_up:
+                return
+            if (
+                self.transfer_hold_until > 0.0
+                and time.monotonic() >= self.transfer_hold_until
+            ):
+                self.clear_transfer_hold()
+                self._coord.domain_cache.cached_media_anchor = None
+            self._coord.domain_cache.clear("active_media")
+            self._coord.async_notify_listeners()
 
         self._unsub_transfer_spinup_refresh = async_call_later(
             self._coord.hass, delay_s, _on_spinup_expired

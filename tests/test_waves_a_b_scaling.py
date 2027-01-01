@@ -25,6 +25,7 @@ from custom_components.latter.const import (
     CONF_CALENDAR_ENTITIES,
     CONF_DEVICE_SLUG,
     CONF_ESPHOME_DEVICE_ID,
+    CONF_LOCK_ENTITIES,
     CONF_SECURITY_PIN_HASH,
     CONF_SECURITY_PIN_POLICY,
     CONF_TTS_ENTITY,
@@ -57,7 +58,6 @@ from custom_components.latter.studio.state_gates import (
     is_catalog_relevant_registry_event,
     quantize_rssi_bucket,
 )
-from custom_components.latter.wallpapers.store import save_uploaded_photo_bytes
 from tests.helpers import (
     call_ws,
     ensure_area,
@@ -67,6 +67,7 @@ from tests.helpers import (
     make_ws_connection,
     mock_service,
     register_entity,
+    save_test_photo_bytes,
 )
 
 
@@ -251,7 +252,9 @@ async def test_wave_a_per_device_pin_lockout_isolation(
         sys_obj = entry.runtime_data
         coord_a = sys_obj.coordinators["sub_pocket"]
         coord_b = sys_obj.coordinators["sub_hall"]
-        get_global_config(hass)[CONF_SECURITY_PIN_HASH] = hash_security_pin("2468")
+        global_cfg = get_global_config(hass)
+        global_cfg[CONF_SECURITY_PIN_HASH] = hash_security_pin("2468")
+        global_cfg[CONF_LOCK_ENTITIES] = ["lock.front_door"]
         for c in (coord_a, coord_b):
             c.update_device_config(
                 {**c.device_data, CONF_SECURITY_PIN_POLICY: "require_pin"}
@@ -537,7 +540,7 @@ async def test_wave_b_photo_pagination_controls_gating_catalog_filter_and_rssi_d
     """Verify browse_photo_library pagination, opt-in include_controls, catalog domain filtering, and 3 dBm RSSI deadband."""
     entry, _sys_obj, coord = await setup_latter_hub(hass)
     try:
-        uploaded = save_uploaded_photo_bytes(
+        uploaded = save_test_photo_bytes(
             hass, "sunset.jpg", make_jpeg_bytes(48, 48), name="Sunset Pier"
         )
         conn = make_ws_connection(hass)

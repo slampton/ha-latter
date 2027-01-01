@@ -351,19 +351,33 @@ def _normalize_spot_scanners(raw_sc: object) -> dict[str, dict[str, float | int]
     return norm_sc
 
 
-def extract_signature_spots(sig: object) -> list[dict[str, object]]:
+def extract_signature_spots(
+    sig: object, *, strict: bool = False
+) -> list[dict[str, object]]:
     """Return up to `MAX_SIGNATURE_SPOTS` normalized multi-scanner spots from an Area signature."""
     if not isinstance(sig, Mapping):
+        if strict:
+            raise ValueError("Area signature entry must be a mapping")
         return []
     raw_spots = sig.get("spots")
     if not isinstance(raw_spots, list) or not raw_spots:
+        if strict:
+            raise ValueError("Area signature 'spots' must be a non-empty list")
         return []
+    if strict and len(raw_spots) > MAX_SIGNATURE_SPOTS:
+        raise ValueError(
+            f"Area signature supports at most {MAX_SIGNATURE_SPOTS} spots"
+        )
     spots: list[dict[str, object]] = []
     for cand in raw_spots:
         if not isinstance(cand, Mapping):
+            if strict:
+                raise ValueError("Area signature spot must be a mapping")
             continue
         norm_sc = _normalize_spot_scanners(cand.get("scanners"))
         if not norm_sc:
+            if strict:
+                raise ValueError("Area signature spot must contain valid scanners")
             continue
         raw_cnt = cand.get("sample_count")
         try:
@@ -373,6 +387,8 @@ def extract_signature_spots(sig: object) -> list[dict[str, object]]:
                 else 0
             )
         except (TypeError, ValueError):
+            if strict:
+                raise ValueError("Area signature spot sample_count must be an integer") from None
             sample_count = 0
         if sample_count <= 0:
             sample_count = sum(int(v["n"]) for v in norm_sc.values())
@@ -391,16 +407,30 @@ def normalize_ble_area_signatures(
     *,
     max_areas: int = 128,
     max_area_id_len: int = 64,
+    strict: bool = False,
 ) -> dict[str, dict[str, Any]]:
     """Normalize `{area_id: signature}` into the canonical multi-spot schema (`spots`, `captured_at`, `sample_count`)."""
     if not isinstance(raw, Mapping):
+        if strict:
+            raise ValueError("ble_area_signatures must be a mapping")
         return {}
+    if strict and len(raw) > max_areas:
+        raise ValueError(
+            f"ble_area_signatures supports at most {max_areas} Areas"
+        )
     out: dict[str, dict[str, Any]] = {}
     for raw_area, raw_sig in list(raw.items())[:max_areas]:
-        area_id = str(raw_area or "").strip()[:max_area_id_len]
+        raw_area_str = str(raw_area or "").strip()
+        if strict and (not raw_area_str or len(raw_area_str) > max_area_id_len):
+            raise ValueError(
+                f"ble_area_signatures Area ID must be 1..{max_area_id_len} characters"
+            )
+        area_id = raw_area_str[:max_area_id_len]
         if not area_id or not isinstance(raw_sig, Mapping):
+            if strict:
+                raise ValueError(f"ble_area_signatures[{area_id or raw_area_str}] must be a mapping")
             continue
-        spots = extract_signature_spots(raw_sig)
+        spots = extract_signature_spots(raw_sig, strict=strict)
         if not spots:
             continue
         sample_total = sum(

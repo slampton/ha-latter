@@ -24,8 +24,10 @@ from ...const import (
 from ...coordinator import LatterCoordinator
 from ...groups.device_groups import get_device_groups
 from ...hub_registry import (
+    async_persist_global_config_snapshot,
     get_latter_system,
     get_system_config_lock,
+    get_system_config_rev,
     iter_coordinators,
     notify_studio_subscribers,
 )
@@ -237,71 +239,67 @@ def _prune_group_baseline_deleted_photos(
     return changed
 
 
-async def _prune_deleted_photos_from_device_groups(
+async def _prune_deleted_photos_from_device_groups_locked(
     hass: HomeAssistant, deleted_ids: set[str]
-) -> None:
-    """Prune deleted photo IDs from saved Device Group baselines under `system_config_lock`."""
+) -> set[str]:
+    """Prune deleted photo IDs from saved Device Group baselines assuming caller holds `system_config_lock`."""
     if not deleted_ids:
-        return
-    changed_keys: set[str] = set()
-    async with get_system_config_lock(hass):
-        groups = [dict(g) for g in get_device_groups(hass)]
-        any_changed = False
-        for grp in groups:
-            raw_cfg = grp.get("device_config")
-            if not isinstance(raw_cfg, Mapping):
-                continue
-            dev_cfg = dict(raw_cfg)
-            if _prune_group_baseline_deleted_photos(dev_cfg, deleted_ids):
-                grp["device_config"] = dev_cfg
-                any_changed = True
-        if any_changed:
-            _, changed_keys = await async_save_global_config(
-                hass, {CONF_DEVICE_GROUPS: groups}
-            )
-    if changed_keys:
-        await async_broadcast_global_config(hass, changed_keys)
+        return set()
+    groups = [dict(g) for g in get_device_groups(hass)]
+    any_changed = False
+    for grp in groups:
+        raw_cfg = grp.get("device_config")
+        if not isinstance(raw_cfg, Mapping):
+            continue
+        dev_cfg = dict(raw_cfg)
+        if _prune_group_baseline_deleted_photos(dev_cfg, deleted_ids):
+            grp["device_config"] = dev_cfg
+            any_changed = True
+    if not any_changed:
+        return set()
+    _, changed_keys = await async_save_global_config(
+        hass, {CONF_DEVICE_GROUPS: groups}
+    )
+    return changed_keys
 
 
-async def _prune_deleted_collection_from_device_groups(
+async def _prune_deleted_collection_from_device_groups_locked(
     hass: HomeAssistant, collection_id: str
-) -> None:
-    """Prune a deleted collection from saved Device Group baselines under `system_config_lock`."""
-    changed_keys: set[str] = set()
-    async with get_system_config_lock(hass):
-        groups = [dict(g) for g in get_device_groups(hass)]
-        any_changed = False
-        for grp in groups:
-            raw_cfg = grp.get("device_config")
-            if not isinstance(raw_cfg, Mapping):
-                continue
-            dev_cfg = dict(raw_cfg)
-            mutated = False
-            if (
-                dev_cfg.get(CONF_WALLPAPER_MODE) == "collection"
-                and dev_cfg.get(CONF_WALLPAPER_COLLECTION) == collection_id
-            ):
-                dev_cfg[CONF_WALLPAPER_MODE] = "off"
-                dev_cfg[CONF_WALLPAPER_COLLECTION] = ""
-                dev_cfg[CONF_WALLPAPER_SOURCE] = ""
-                dev_cfg[CONF_WALLPAPER_CYCLE_MINUTES] = 0
-                mutated = True
-            if (
-                dev_cfg.get(CONF_SCREENSAVER_PHOTO_MODE) == "collection"
-                and dev_cfg.get(CONF_SCREENSAVER_PHOTO_COLLECTION) == collection_id
-            ):
-                dev_cfg[CONF_SCREENSAVER_PHOTO_MODE] = "off"
-                dev_cfg[CONF_SCREENSAVER_PHOTO_COLLECTION] = ""
-                mutated = True
-            if mutated:
-                grp["device_config"] = dev_cfg
-                any_changed = True
-        if any_changed:
-            _, changed_keys = await async_save_global_config(
-                hass, {CONF_DEVICE_GROUPS: groups}
-            )
-    if changed_keys:
-        await async_broadcast_global_config(hass, changed_keys)
+) -> set[str]:
+    """Prune a deleted collection from saved Device Group baselines assuming caller holds `system_config_lock`."""
+    groups = [dict(g) for g in get_device_groups(hass)]
+    any_changed = False
+    for grp in groups:
+        raw_cfg = grp.get("device_config")
+        if not isinstance(raw_cfg, Mapping):
+            continue
+        dev_cfg = dict(raw_cfg)
+        mutated = False
+        if (
+            dev_cfg.get(CONF_WALLPAPER_MODE) == "collection"
+            and dev_cfg.get(CONF_WALLPAPER_COLLECTION) == collection_id
+        ):
+            dev_cfg[CONF_WALLPAPER_MODE] = "off"
+            dev_cfg[CONF_WALLPAPER_COLLECTION] = ""
+            dev_cfg[CONF_WALLPAPER_SOURCE] = ""
+            dev_cfg[CONF_WALLPAPER_CYCLE_MINUTES] = 0
+            mutated = True
+        if (
+            dev_cfg.get(CONF_SCREENSAVER_PHOTO_MODE) == "collection"
+            and dev_cfg.get(CONF_SCREENSAVER_PHOTO_COLLECTION) == collection_id
+        ):
+            dev_cfg[CONF_SCREENSAVER_PHOTO_MODE] = "off"
+            dev_cfg[CONF_SCREENSAVER_PHOTO_COLLECTION] = ""
+            mutated = True
+        if mutated:
+            grp["device_config"] = dev_cfg
+            any_changed = True
+    if not any_changed:
+        return set()
+    _, changed_keys = await async_save_global_config(
+        hass, {CONF_DEVICE_GROUPS: groups}
+    )
+    return changed_keys
 
 
 def _prune_wallpaper_deleted_ids(
@@ -436,13 +434,12 @@ async def _prune_deleted_collection_from_coordinators(
 # ---------------------------------------------------------------------------
 
 
-async def _async_check_photo_system_rev(
-    hass: HomeAssistant, body: dict[str, Any]
+async def _bump_photo_system_rev_if_unchanged(
+    hass: HomeAssistant, prev_rev: int, extra: dict[str, Any]
 ) -> None:
-    """Re-verify `expected_config_rev` under `system_config_lock` before mutating photo state."""
-    if body.get("expected_config_rev") is not None:
-        async with get_system_config_lock(hass):
-            check_expected_system_rev_locked(hass, body)
+    if get_system_config_rev(hass) <= prev_rev:
+        await async_persist_global_config_snapshot(hass, bump_rev=True)
+    extra["_rev_mutated"] = True
 
 
 async def _cmd_create_photo_collection(
@@ -453,14 +450,19 @@ async def _cmd_create_photo_collection(
     extra: dict[str, Any],
     _actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> None:
-    await _async_check_photo_system_rev(hass, body)
     raw_name = str(body.get("name") or "").strip()
     if not raw_name:
         raise StudioCommandError("invalid_format", "Collection name is required")
-    try:
-        col = await hass.async_add_executor_job(create_collection, hass, raw_name)
-    except ValueError as err:
-        raise StudioCommandError("invalid_format", str(err)) from err
+    async with get_system_config_lock(hass):
+        check_expected_system_rev_locked(hass, body)
+        prev_rev = get_system_config_rev(hass)
+        try:
+            col = await hass.async_add_executor_job(
+                create_collection, hass, raw_name
+            )
+        except ValueError as err:
+            raise StudioCommandError("invalid_format", str(err)) from err
+        await _bump_photo_system_rev_if_unchanged(hass, prev_rev, extra)
     extra["collection"] = col
     notify_studio_subscribers(hass)
 
@@ -473,20 +475,27 @@ async def _cmd_rename_photo_collection(
     extra: dict[str, Any],
     _actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> None:
-    await _async_check_photo_system_rev(hass, body)
     col_id = str(body.get("collection_id") or "").strip()
     raw_name = str(body.get("name") or "").strip()
     if not col_id or not raw_name:
         raise StudioCommandError(
             "invalid_format", "collection_id and name are required"
         )
-    try:
-        col = await hass.async_add_executor_job(
-            rename_collection, hass, col_id, raw_name
-        )
-    except ValueError as err:
-        code = "not_found" if "Unknown collection" in str(err) else "invalid_format"
-        raise StudioCommandError(code, str(err)) from err
+    async with get_system_config_lock(hass):
+        check_expected_system_rev_locked(hass, body)
+        prev_rev = get_system_config_rev(hass)
+        try:
+            col = await hass.async_add_executor_job(
+                rename_collection, hass, col_id, raw_name
+            )
+        except ValueError as err:
+            code = (
+                "not_found"
+                if "Unknown collection" in str(err)
+                else "invalid_format"
+            )
+            raise StudioCommandError(code, str(err)) from err
+        await _bump_photo_system_rev_if_unchanged(hass, prev_rev, extra)
     extra["collection"] = col
     notify_studio_subscribers(hass)
 
@@ -496,17 +505,26 @@ async def _cmd_delete_photo_collection(
     _coordinator: LatterCoordinator | None,
     body: dict[str, Any],
     _global_cfg: dict[str, Any],
-    _extra: dict[str, Any],
+    extra: dict[str, Any],
     _actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> None:
-    await _async_check_photo_system_rev(hass, body)
     col_id = str(body.get("collection_id") or "").strip()
     if not col_id:
         raise StudioCommandError("invalid_format", "collection_id is required")
-    deleted = await hass.async_add_executor_job(delete_collection, hass, col_id)
-    if not deleted:
-        raise StudioCommandError("not_found", f"Unknown collection '{col_id}'")
-    await _prune_deleted_collection_from_device_groups(hass, col_id)
+    async with get_system_config_lock(hass):
+        check_expected_system_rev_locked(hass, body)
+        prev_rev = get_system_config_rev(hass)
+        deleted = await hass.async_add_executor_job(
+            delete_collection, hass, col_id
+        )
+        if not deleted:
+            raise StudioCommandError("not_found", f"Unknown collection '{col_id}'")
+        changed_keys = await _prune_deleted_collection_from_device_groups_locked(
+            hass, col_id
+        )
+        await _bump_photo_system_rev_if_unchanged(hass, prev_rev, extra)
+    if changed_keys:
+        await async_broadcast_global_config(hass, changed_keys)
     await _prune_deleted_collection_from_coordinators(hass, col_id)
     notify_studio_subscribers(hass)
 
@@ -519,7 +537,6 @@ async def _cmd_update_photo_metadata(
     extra: dict[str, Any],
     _actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> None:
-    await _async_check_photo_system_rev(hass, body)
     photo_id = str(body.get("photo_id") or "").strip()
     if not photo_id:
         raise StudioCommandError("invalid_format", "photo_id is required")
@@ -530,19 +547,23 @@ async def _cmd_update_photo_metadata(
         raise StudioCommandError(
             "invalid_format", "Provide name, crop, or collections to update"
         )
-    try:
-        res = await hass.async_add_executor_job(
-            lambda: update_photo_metadata(
-                hass,
-                photo_id,
-                name=name,
-                crop=crop,
-                collections=collections,
+    async with get_system_config_lock(hass):
+        check_expected_system_rev_locked(hass, body)
+        prev_rev = get_system_config_rev(hass)
+        try:
+            res = await hass.async_add_executor_job(
+                lambda: update_photo_metadata(
+                    hass,
+                    photo_id,
+                    name=name,
+                    crop=crop,
+                    collections=collections,
+                )
             )
-        )
-    except ValueError as err:
-        code = "not_found" if "Unknown photo" in str(err) else "invalid_format"
-        raise StudioCommandError(code, str(err)) from err
+        except ValueError as err:
+            code = "not_found" if "Unknown photo" in str(err) else "invalid_format"
+            raise StudioCommandError(code, str(err)) from err
+        await _bump_photo_system_rev_if_unchanged(hass, prev_rev, extra)
     crop_changed = bool(res.pop("crop_changed", False))
     extra["photo"] = res
     if crop_changed or collections is not None:
@@ -554,7 +575,8 @@ async def _cmd_update_photo_metadata(
                 c.visuals.screensaver_photo_source,
             } or (
                 collections is not None
-                and "collection" in {c.visuals.wallpaper_mode, c.visuals.screensaver_photo_mode}
+                and "collection"
+                in {c.visuals.wallpaper_mode, c.visuals.screensaver_photo_mode}
             ):
                 c.visuals.bind_wallpaper_cycle_timer()
                 c.visuals.bind_screensaver_cycle_timer()
@@ -570,7 +592,6 @@ async def _cmd_bulk_update_photos(
     extra: dict[str, Any],
     _actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> None:
-    await _async_check_photo_system_rev(hass, body)
     photo_ids = body.get("photo_ids")
     if not isinstance(photo_ids, list) or not photo_ids:
         raise StudioCommandError("invalid_format", "photo_ids must be a non-empty list")
@@ -582,22 +603,34 @@ async def _cmd_bulk_update_photos(
             "invalid_format",
             "Specify add_collection, remove_collection, or delete",
         )
-    try:
-        res = await hass.async_add_executor_job(
-            lambda: bulk_update_photos(
-                hass,
-                photo_ids,
-                add_collection=add_col,
-                remove_collection=rem_col,
-                delete=do_delete,
+    changed_keys: set[str] = set()
+    async with get_system_config_lock(hass):
+        check_expected_system_rev_locked(hass, body)
+        prev_rev = get_system_config_rev(hass)
+        try:
+            res = await hass.async_add_executor_job(
+                lambda: bulk_update_photos(
+                    hass,
+                    photo_ids,
+                    add_collection=add_col,
+                    remove_collection=rem_col,
+                    delete=do_delete,
+                )
             )
-        )
-    except ValueError as err:
-        raise StudioCommandError("invalid_format", str(err)) from err
+        except ValueError as err:
+            raise StudioCommandError("invalid_format", str(err)) from err
+        if res["deleted_ids"]:
+            changed_keys = await _prune_deleted_photos_from_device_groups_locked(
+                hass, set(res["deleted_ids"])
+            )
+        if res["deleted_ids"] or res["updated"] > 0:
+            await _bump_photo_system_rev_if_unchanged(hass, prev_rev, extra)
+    if changed_keys:
+        await async_broadcast_global_config(hass, changed_keys)
     if res["deleted_ids"]:
-        deleted_set = set(res["deleted_ids"])
-        await _prune_deleted_photos_from_device_groups(hass, deleted_set)
-        await _prune_deleted_photos_from_coordinators(hass, deleted_set)
+        await _prune_deleted_photos_from_coordinators(
+            hass, set(res["deleted_ids"])
+        )
     elif res["updated"] > 0:
         rebind_collection_pool_coordinators(hass)
     extra["bulk_result"] = res
@@ -609,19 +642,26 @@ async def _cmd_delete_photo(
     _coordinator: LatterCoordinator | None,
     body: dict[str, Any],
     _global_cfg: dict[str, Any],
-    _extra: dict[str, Any],
+    extra: dict[str, Any],
     _actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> None:
-    await _async_check_photo_system_rev(hass, body)
     photo_id = str(body.get("photo_id") or "").strip()
     if not photo_id:
         raise StudioCommandError("invalid_format", "photo_id is required")
-    deleted = await hass.async_add_executor_job(delete_photo, hass, photo_id)
-    if not deleted:
-        raise StudioCommandError(
-            "not_found", "That photo isn't a deletable custom photo"
+    async with get_system_config_lock(hass):
+        check_expected_system_rev_locked(hass, body)
+        prev_rev = get_system_config_rev(hass)
+        deleted = await hass.async_add_executor_job(delete_photo, hass, photo_id)
+        if not deleted:
+            raise StudioCommandError(
+                "not_found", "That photo isn't a deletable custom photo"
+            )
+        changed_keys = await _prune_deleted_photos_from_device_groups_locked(
+            hass, {photo_id}
         )
-    await _prune_deleted_photos_from_device_groups(hass, {photo_id})
+        await _bump_photo_system_rev_if_unchanged(hass, prev_rev, extra)
+    if changed_keys:
+        await async_broadcast_global_config(hass, changed_keys)
     await _prune_deleted_photos_from_coordinators(hass, {photo_id})
     notify_studio_subscribers(hass)
 
@@ -702,7 +742,6 @@ async def _cmd_import_media_photos(
     extra: dict[str, Any],
     _actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> None:
-    await _async_check_photo_system_rev(hass, body)
     root = str(body.get("root") or "").strip()
     paths = body.get("paths")
     if not root:
@@ -729,29 +768,42 @@ async def _cmd_import_media_photos(
     collection_id = str(body.get("collection_id") or "").strip()
     new_col_name = str(body.get("new_collection_name") or "").strip()
     deduplicate = bool(body.get("deduplicate", True))
-    if not collection_id and new_col_name:
-        has_valid_file = await hass.async_add_executor_job(
-            lambda: any(
-                (resolved := resolve_media_path(media_dirs, root, p)) is not None
-                and resolved.is_file()
-                for p in clean_paths
+    async with get_system_config_lock(hass):
+        check_expected_system_rev_locked(hass, body)
+        prev_rev = get_system_config_rev(hass)
+        if not collection_id and new_col_name:
+            has_valid_file = await hass.async_add_executor_job(
+                lambda: any(
+                    (resolved := resolve_media_path(media_dirs, root, p))
+                    is not None
+                    and resolved.is_file()
+                    for p in clean_paths
+                )
             )
-        )
-        if not has_valid_file:
-            raise StudioCommandError("invalid_format", "No valid media files selected")
+            if not has_valid_file:
+                raise StudioCommandError(
+                    "invalid_format", "No valid media files selected"
+                )
 
-    try:
-        result = await async_import_media_photos(
-            hass,
-            media_dirs,
-            root,
-            clean_paths,
-            collection_id=collection_id or None,
-            deduplicate=deduplicate,
-            new_collection_name=new_col_name if not collection_id else None,
+        try:
+            result = await async_import_media_photos(
+                hass,
+                media_dirs,
+                root,
+                clean_paths,
+                collection_id=collection_id or None,
+                deduplicate=deduplicate,
+                new_collection_name=new_col_name if not collection_id else None,
+            )
+        except ValueError as err:
+            raise StudioCommandError("invalid_format", str(err)) from err
+        did_mutate = (
+            result["imported"] > 0
+            or result.get("tagged_duplicates", 0) > 0
+            or bool(new_col_name and not collection_id and result.get("collection_id"))
         )
-    except ValueError as err:
-        raise StudioCommandError("invalid_format", str(err)) from err
+        if did_mutate:
+            await _bump_photo_system_rev_if_unchanged(hass, prev_rev, extra)
     effective_col_id = str(result.get("collection_id") or collection_id)
     extra["import_result"] = {
         "imported": result["imported"],

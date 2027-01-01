@@ -1,57 +1,39 @@
-"""Pure-stdlib repository path and Node ESM test helpers."""
+"""Pure-stdlib repository path, firmware core revision, and Node ESM test helpers."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
-from typing import Any
+from typing import Any, Final
 
-REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-LATTER_DIR = REPO_ROOT / "custom_components" / "latter"
-FRONTEND_DIR = REPO_ROOT / "frontend_src"
-FRONTEND_SRC = FRONTEND_DIR / "src"
-NODE_BIN = shutil.which("node")
-
-
-def read_py_tree(*rel_paths: str) -> str:
-    """Concatenate UTF-8 Python source across files or subdirectories under `custom_components/latter`."""
-    chunks: list[str] = []
-    for rel in rel_paths:
-        target = LATTER_DIR / rel
-        if target.is_dir():
-            chunks.extend(
-                path.read_text(encoding="utf-8") for path in sorted(target.rglob("*.py"))
-            )
-        elif target.is_file():
-            chunks.append(target.read_text(encoding="utf-8"))
-    return "\n".join(chunks)
+REPO_ROOT: Final[Path] = Path(__file__).resolve().parent.parent.parent
+LATTER_DIR: Final[Path] = REPO_ROOT / "custom_components" / "latter"
+FRONTEND_DIR: Final[Path] = REPO_ROOT / "frontend_src"
+FRONTEND_SRC: Final[Path] = FRONTEND_DIR / "src"
+NODE_BIN: Final[str | None] = shutil.which("node")
+_CORE_REV_FALLBACK: Final[int] = 2026123008
 
 
-def read_ts_tree(*rel_paths: str) -> str:
-    """Concatenate UTF-8 TypeScript source across files or subdirectories under `frontend_src/src`."""
-    chunks: list[str] = []
-    for rel in rel_paths:
-        target = FRONTEND_SRC / rel
-        if target.is_dir():
-            chunks.extend(
-                path.read_text(encoding="utf-8") for path in sorted(target.rglob("*.ts"))
-            )
-        elif target.is_file():
-            chunks.append(target.read_text(encoding="utf-8"))
-    return "\n".join(chunks)
-
-
-def read_studio_js_bundle() -> str:
-    """Concatenate UTF-8 text of the built Studio entry bundle and all code-split lazy chunks."""
-    frontend_out = LATTER_DIR / "frontend"
-    files = sorted(
-        p
-        for p in frontend_out.glob("latter-studio*.js")
-        if p.name != "latter-studio-mdi.js"
+def _resolve_test_core_rev() -> int:
+    """Resolve `LATTER_CORE_REV` dynamically from `esphome-latter-core` when present."""
+    hal_manifest = (
+        REPO_ROOT.parent / "esphome-latter-core" / "include" / "hal_manifest.h"
     )
-    return "\n".join(p.read_text(encoding="utf-8") for p in files)
+    if hal_manifest.is_file():
+        match = re.search(
+            r"^\s*#define\s+LATTER_CORE_REV\s+(\d+)L?\b",
+            hal_manifest.read_text(encoding="utf-8"),
+            re.MULTILINE,
+        )
+        if match is not None:
+            return int(match.group(1))
+    return _CORE_REV_FALLBACK
+
+
+TEST_CORE_REV: Final[int] = _resolve_test_core_rev()
 
 
 def run_studio_node_esm(module_js: str) -> Any:

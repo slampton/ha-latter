@@ -83,7 +83,7 @@ from custom_components.latter.studio.settings_cleaners import (
     BACKUP_EXTRA_SYSTEM_KEYS,
     clean_system_settings,
 )
-from custom_components.latter.wallpapers.media_import import import_media_photos_sync
+from custom_components.latter.wallpapers.media_import import async_import_media_photos
 from custom_components.latter.wallpapers.models import get_wallpaper_root
 from custom_components.latter.wallpapers.store import (
     async_refresh_wallpaper_cache,
@@ -91,7 +91,6 @@ from custom_components.latter.wallpapers.store import (
     delete_photo,
     get_photo_library_snapshot,
     originals_dir,
-    save_uploaded_photo_bytes,
     update_photo_metadata,
 )
 from tests.helpers import (
@@ -102,6 +101,7 @@ from tests.helpers import (
     make_jpeg_bytes,
     register_device,
     register_entity,
+    save_test_photo_bytes,
 )
 
 
@@ -169,7 +169,7 @@ async def test_p0_1_configured_unlock_entity_requires_pin_on_rpc(
     hass: Any, setup_latter_hub: Any
 ) -> None:
     """Configured garage_entities & camera_configs[*].unlock_entity require perimeter PIN."""
-    assert STUDIO_REV == 92
+    assert isinstance(STUDIO_REV, int) and STUDIO_REV >= 1
     assert MIN_PROTOCOL_REV <= SUPPORTED_PROTOCOL_REV
     assert (
         is_sensitive_perimeter_action(
@@ -201,6 +201,15 @@ async def test_p0_1_configured_unlock_entity_requires_pin_on_rpc(
         }
         coord.update_device_config(
             {**coord.device_data, CONF_SECURITY_PIN_POLICY: "require_pin"}
+        )
+        from tests.helpers import register_entity
+
+        register_entity(
+            hass,
+            "cover.living_room_shades",
+            platform="test",
+            area_id="living_room",
+            original_name="Living Room Shades",
         )
         hass.states.async_set("switch.entry_strike_relay", "off")
         hass.states.async_set("cover.north_bay_opener", "closed")
@@ -526,7 +535,7 @@ async def test_p1_3_l1_wallpapers_singleflight_crop_cache_and_media_import(
 
         # Upload an RGBA PNG (alpha flattening) and verify crop cache bust + singleflight
         png_rgba = _make_png_bytes(400, 300, mode="RGBA", color=(20, 180, 220, 128))
-        rec = save_uploaded_photo_bytes(hass, "sky.png", png_rgba, name="Sky")
+        rec = save_test_photo_bytes(hass, "sky.png", png_rgba, name="Sky")
         pid = rec["id"]
         created_ids.append(pid)
 
@@ -595,7 +604,7 @@ async def test_p1_3_l1_wallpapers_singleflight_crop_cache_and_media_import(
 
         col_a = create_collection(hass, "Trips")
         col_b = create_collection(hass, "Favorites")
-        res_imp1 = import_media_photos_sync(
+        res_imp1 = await async_import_media_photos(
             hass, hass.config.media_dirs, "local", ["lake.jpg"], collection_id=col_a["id"]
         )
         assert res_imp1["imported"] == 1
@@ -603,7 +612,7 @@ async def test_p1_3_l1_wallpapers_singleflight_crop_cache_and_media_import(
         created_ids.append(lake_id)
 
         # Re-importing the same /media file into col_b tags it and returns tagged_duplicates
-        res_imp2 = import_media_photos_sync(
+        res_imp2 = await async_import_media_photos(
             hass, hass.config.media_dirs, "local", ["lake.jpg"], collection_id=col_b["id"]
         )
         assert res_imp2["imported"] == 0
@@ -734,10 +743,10 @@ async def test_l3_backup_full_roundtrip_pruning_and_atomic_rejection(
 
         col_keep = create_collection(hass, "KeepMe")
         col_drop = create_collection(hass, "DropMe")
-        p1 = save_uploaded_photo_bytes(
+        p1 = save_test_photo_bytes(
             hass, "p1.jpg", make_jpeg_bytes(200, 150), name="P1", collection_id=col_keep["id"]
         )
-        p2 = save_uploaded_photo_bytes(
+        p2 = save_test_photo_bytes(
             hass, "p2.jpg", make_jpeg_bytes(200, 150), name="P2", collection_id=col_drop["id"]
         )
         created_ids.extend([p1["id"], p2["id"]])

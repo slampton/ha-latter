@@ -42,6 +42,7 @@ from ...hub_registry import (
 )
 from ...hub_sync import async_broadcast_global_config, async_save_global_config
 from ...protocol_specs import STUDIO_LIMITS
+from ...repairs import async_audit_coordinator_health
 from ..schema_helpers import (
     non_bool_int as _non_bool_int,
     str_cap as _str_cap,
@@ -320,7 +321,7 @@ async def _cmd_update_group_baseline(
     _coordinator: LatterCoordinator | None,
     body: dict[str, Any],
     _global_cfg: dict[str, Any],
-    _extra: dict[str, Any],
+    extra: dict[str, Any],
     actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> None:
     g_id = str(body.get("group_id") or "").strip()
@@ -395,7 +396,13 @@ async def _cmd_update_group_baseline(
             }
         )
         await async_apply_group_baseline_to_coordinators(apply_grp, member_targets)
-    await evaluate_bedtime_if_ready(hass)
+        for mc in member_targets:
+            async_audit_coordinator_health(hass, mc)
+    post_commit = extra.get("_post_commit")
+    if isinstance(post_commit, list):
+        post_commit.append(lambda: evaluate_bedtime_if_ready(hass))
+    else:
+        await evaluate_bedtime_if_ready(hass)
     verb = "Reset preset defaults" if is_reset else "Updated baseline"
     log_studio_event(
         hass,
@@ -712,11 +719,23 @@ async def _cmd_apply_batch_device_setting(
             raise first_err
         outcomes.extend(res for res in results if not isinstance(res, BaseException))
 
-    updated_count = sum(1 for row in outcomes if row.get("status") == "updated")
+    updated_sub_ids = {
+        str(row["subentry_id"])
+        for row in outcomes
+        if row.get("status") == "updated"
+    }
+    updated_count = len(updated_sub_ids)
     extra["per_device_outcomes"] = outcomes
     extra["updated_devices"] = updated_count
     if updated_count > 0:
-        await evaluate_bedtime_if_ready(hass)
+        for sub_id, (c, _patch) in ordered_plan:
+            if sub_id in updated_sub_ids:
+                async_audit_coordinator_health(hass, c)
+        post_commit = extra.get("_post_commit")
+        if isinstance(post_commit, list):
+            post_commit.append(lambda: evaluate_bedtime_if_ready(hass))
+        else:
+            await evaluate_bedtime_if_ready(hass)
 
 
 GROUPS_COMMAND_SCHEMAS: dict[str, vol.Schema] = {

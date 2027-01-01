@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 import math
 import re
 from typing import Any, Final
@@ -29,7 +28,6 @@ from .curation import (
     extract_climate_temps,
     format_entity_slot_name,
     get_entity_level,
-    get_home_alarms_summary,
     get_light_color_state,
     is_curated_area_entity,
 )
@@ -44,7 +42,6 @@ __all__ = [
     "get_area_entities",
     "get_area_pinned_entity_ids",
     "get_areas_summary",
-    "get_home_wide_entities",
     "get_single_entity_slot",
 ]
 
@@ -107,29 +104,6 @@ _DOMAIN_FILTER_ALIASES: Final[dict[str, tuple[str, ...]]] = {
     "speaker": ("media_player",),
     "speakers": ("media_player",),
 }
-
-
-def get_home_wide_entities(
-    hass: HomeAssistant,
-    configured_alarm_entities: Iterable[str] | None = None,
-) -> list[dict[str, Any]]:
-    """Return home-wide security alarm entities (`mode='home'`)."""
-    alarms = get_home_alarms_summary(hass, configured_alarm_entities)
-    out: list[dict[str, Any]] = []
-    for alarm_info in alarms:
-        state_obj = hass.states.get(alarm_info["entity_id"])
-        if state_obj is None:
-            continue
-        out.append(
-            {
-                "name": format_entity_slot_name(state_obj),
-                "id": state_obj.entity_id,
-                "type": "alarm_control_panel",
-                "active": state_obj.state != "disarmed",
-                "level": -1,
-            }
-        )
-    return out
 
 
 def _resolve_area_sensor_temp(

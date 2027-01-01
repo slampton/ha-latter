@@ -15,6 +15,7 @@ from ...backup import (
 )
 from ...coordinator import LatterCoordinator
 from ...hub_registry import iter_coordinators
+from ...repairs import async_audit_all_health, async_audit_coordinator_health
 from ..schema_helpers import (
     non_bool_int as _non_bool_int,
     str_cap as _str_cap,
@@ -107,6 +108,7 @@ async def _cmd_import_system_backup(
     except ValueError as err:
         raise StudioCommandError("invalid_format", str(err)) from err
     await evaluate_bedtime_if_ready(hass)
+    async_audit_all_health(hass)
     extra["restore_summary"] = summary
     extra["per_device_outcomes"] = summary.get("per_device_outcomes", [])
     log_studio_event(
@@ -147,6 +149,7 @@ async def _cmd_import_device_backup(
     except ValueError as err:
         raise StudioCommandError("invalid_format", str(err)) from err
     await evaluate_bedtime_if_ready(hass)
+    async_audit_coordinator_health(hass, coordinator)
     extra["restore_summary"] = summary
     extra["per_device_outcomes"] = summary.get("per_device_outcomes", [])
     log_studio_event(

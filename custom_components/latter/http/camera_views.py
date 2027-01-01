@@ -86,9 +86,13 @@ async def async_shutdown_camera_feeds(hass: HomeAssistant | None = None) -> None
 
 
 def _resolve_device_snapshot_target(
-    coordinator: LatterCoordinator, request: web.Request
+    coordinator: LatterCoordinator,
+    request: web.Request,
+    *,
+    rotate_deg: int = 0,
+    fit_mode: str = "contain",
 ) -> tuple[_SnapshotTarget | None, web.Response | None]:
-    """Validate signature and camera allow-list for a Device snapshot request."""
+    """Validate signature (binding rot & fit on single-camera tokens) and camera allow-list."""
     cam_entity = str(
         request.query.get("entity_id") or coordinator.prefs.camera_entity or ""
     ).strip()
@@ -105,11 +109,23 @@ def _resolve_device_snapshot_target(
     allowed_cams = _allowed_camera_entities_for_device(coordinator)
     allow_hash = camera_allowlist_hash(visible_cams)
     sig = request.query.get("sig")
-    allow_sig_ok = bool(visible_cams) and coordinator.transport.verify_resource(
-        f"camera_allow:{allow_hash}|{width}|{height}|{shape_str}", sig=sig
+    allow_sig_ok = bool(visible_cams) and (
+        coordinator.transport.verify_resource(
+            f"camera_allow:{allow_hash}|{width}|{height}|{shape_str}|{rotate_deg}|{fit_mode}",
+            sig=sig,
+        )
+        or (
+            rotate_deg in (0, 90)
+            and fit_mode in ("contain", "fill")
+            and coordinator.transport.verify_resource(
+                f"camera_allow:{allow_hash}|{width}|{height}|{shape_str}",
+                sig=sig,
+            )
+        )
     )
     single_sig_ok = coordinator.transport.verify_resource(
-        f"camera:{cam_entity}|{width}|{height}|{shape_str}", sig=sig
+        f"camera:{cam_entity}|{width}|{height}|{shape_str}|{rotate_deg}|{fit_mode}",
+        sig=sig,
     )
     if not (allow_sig_ok or single_sig_ok):
         return None, web.Response(
@@ -175,7 +191,12 @@ def _resolve_snapshot_target(
     """Validate signature and camera allow-list for `LatterCameraSnapshotView`."""
     coordinator = resolve_coordinator(hass, target_device)
     if coordinator is not None:
-        return _resolve_device_snapshot_target(coordinator, request)
+        return _resolve_device_snapshot_target(
+            coordinator,
+            request,
+            rotate_deg=rotate_deg,
+            fit_mode=fit_mode,
+        )
     return _resolve_system_snapshot_target(
         hass,
         request,
@@ -415,10 +436,51 @@ class LatterCameraStreamView(HomeAssistantView):
         )
 
 
+def _validate_video_grid_coord(
+    hass: HomeAssistant, request: web.Request, target_device: str
+) -> tuple[LatterCoordinator | None, web.Response | None]:
+    """Validate LAN client, coordinator, `camera_grid:` HMAC signature, and 2x2 grid capability."""
+    if not is_private_or_loopback_client(request):
+        return None, web.Response(
+            status=HTTPStatus.FORBIDDEN,
+            text="Camera streams require local LAN client",
+        )
+    coord = resolve_coordinator(hass, target_device)
+    if coord is None:
+        return None, web.Response(
+            status=HTTPStatus.NOT_FOUND, text="Unknown target device"
+        )
+    allowed = coord.prefs.visible_camera_entities
+    max_w, max_h = coord.video_max_dims
+    max_fps = coord.video_max_fps
+    grid_fps = min(max_fps, coord.video_grid_fps)
+    allow_hash = camera_allowlist_hash(allowed)
+    sig = request.query.get("sig")
+    grid_sig_ok = coord.transport.verify_resource(
+        f"camera_grid:{allow_hash}|{max_w}|{max_h}|{grid_fps}",
+        sig=sig,
+    )
+    # Firmware currently derives `/camera_grid/<slug>` from `cameras_catalog.camera_stream_url`
+    # until Wave 2 adds dedicated `camera_grid_url` to `cameras_catalog`.
+    stream_fallback_ok = coord.transport.verify_resource(
+        f"camera_stream:{allow_hash}|{max_w}|{max_h}|{max_fps}",
+        sig=sig,
+    )
+    if not (grid_sig_ok or stream_fallback_ok):
+        return None, web.Response(
+            status=HTTPStatus.FORBIDDEN, text="Invalid or missing signature"
+        )
+    if max_w <= 0 or max_h <= 0 or grid_fps <= 0:
+        return None, web.Response(
+            status=HTTPStatus.BAD_REQUEST, text="Device does not support video grid"
+        )
+    return coord, None
+
+
 def _parse_grid_requested_cameras(
     raw_csv: str, allowed: list[str]
 ) -> list[str]:
-    """Parse up to 4 unique requested grid camera IDs (defaulting to first 4 visible cameras)."""
+    """Parse unique requested grid camera IDs (defaulting to first 4 visible cameras)."""
     if not raw_csv:
         return list(allowed[:_MAX_GRID_CAMERAS])
     requested: list[str] = []
@@ -426,7 +488,7 @@ def _parse_grid_requested_cameras(
         cid = tok.strip()
         if cid and cid not in requested:
             requested.append(cid)
-    return requested[:_MAX_GRID_CAMERAS]
+    return requested
 
 
 class LatterCameraGridView(HomeAssistantView):
@@ -444,7 +506,7 @@ class LatterCameraGridView(HomeAssistantView):
         self, request: web.Request, target_device: str
     ) -> web.StreamResponse:
         """Handle GET /api/latter/camera_grid/{target_device}?cameras=cam1,cam2,...&w=...&h=...&fps=...&fit=contain&sig=..."""
-        coord, err_resp = _validate_video_stream_coord(self.hass, request, target_device)
+        coord, err_resp = _validate_video_grid_coord(self.hass, request, target_device)
         if err_resp is not None or coord is None:
             return err_resp or web.Response(status=HTTPStatus.NOT_FOUND)
 
@@ -456,6 +518,11 @@ class LatterCameraGridView(HomeAssistantView):
         if not requested:
             return web.Response(
                 status=HTTPStatus.NOT_FOUND, text="No cameras configured for grid"
+            )
+        if len(requested) > _MAX_GRID_CAMERAS:
+            return web.Response(
+                status=HTTPStatus.BAD_REQUEST,
+                text="Maximum 4 cameras per grid request",
             )
         if any(
             not cid.startswith("camera.") or cid not in allowed_set

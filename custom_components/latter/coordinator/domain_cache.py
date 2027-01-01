@@ -31,7 +31,7 @@ from ..remotes import build_remote_catalog_payload, build_remote_live_payload
 from ..site_runtime import get_site_runtime
 from .protocol_transport import (
     build_device_prefs_payload,
-    build_shortcuts_payload,
+    build_shortcuts_payload_with_icons,
     repack_cached_weather_domain,
 )
 
@@ -60,8 +60,6 @@ class CachedDomain:
     """Cached Protocol v1 payload entry for one domain."""
 
     payload: Any = None
-    dirty: bool = True
-    rev: int = 0
 
 
 class DomainCacheStore:
@@ -73,6 +71,8 @@ class DomainCacheStore:
         self.domains: dict[str, CachedDomain] = {
             name: CachedDomain() for name in DOMAIN_CACHE_NAMES
         }
+        self.shortcuts_icon_slugs: tuple[str, ...] = ()
+        self.area_icon_slug: str = ""
         self.cached_media_anchor: tuple[tuple[Any, ...], float] | None = None
         self.last_ambient_light: tuple[str, int | None, str] = ("", None, "")
         self.forecast_records: list[dict[str, Any]] = []
@@ -92,14 +92,12 @@ class DomainCacheStore:
         self, domain: str, value: Any, *, rev: int | None = None
     ) -> None:
         """Store or clear the cached payload for `domain`."""
+        _ = rev
         entry = self.domains.get(domain)
         if entry is None:
             entry = CachedDomain()
             self.domains[domain] = entry
         entry.payload = value
-        entry.dirty = value is None
-        if rev is not None:
-            entry.rev = rev
 
     @callback
     def clear(self, domain: str) -> None:
@@ -107,14 +105,18 @@ class DomainCacheStore:
         entry = self.domains.get(domain)
         if entry is not None:
             entry.payload = None
-            entry.dirty = True
+        if domain == "shortcuts":
+            self.shortcuts_icon_slugs = ()
+        elif domain == "area_telemetry":
+            self.area_icon_slug = ""
 
     @callback
     def clear_all(self, *, clear_media_anchor: bool = False) -> None:
         """Clear every cached Protocol v1 domain payload."""
         for entry in self.domains.values():
             entry.payload = None
-            entry.dirty = True
+        self.shortcuts_icon_slugs = ()
+        self.area_icon_slug = ""
         if clear_media_anchor:
             self.cached_media_anchor = None
 
@@ -174,8 +176,11 @@ class DomainCacheStore:
         if cached is not None:
             return cached
         with bind_proto_truncation_tracker(self._trunc_tracker()):
-            res = build_shortcuts_payload(self._coord, self._coord.transport.packer)
-        self.set_payload("shortcuts", res, rev=res[0])
+            res, icon_slugs = build_shortcuts_payload_with_icons(
+                self._coord, self._coord.transport.packer
+            )
+        self.set_payload("shortcuts", res)
+        self.shortcuts_icon_slugs = icon_slugs
         return res
 
     def get_device_prefs_payload(self) -> tuple[int, dict[str, Any]]:
@@ -204,7 +209,9 @@ class DomainCacheStore:
     def get_area_telemetry_payload(self) -> tuple[str, dict[str, Any]]:
         """Build or return cached `area_telemetry` domain payload."""
         with bind_proto_truncation_tracker(self._trunc_tracker()):
-            return build_area_telemetry_payload(self._coord)
+            res = build_area_telemetry_payload(self._coord)
+        self.area_icon_slug = str(res[1].get("area_icon") or "").strip()
+        return res
 
     def get_device_media_urls_payload(self) -> tuple[str, dict[str, Any]]:
         """Build or return cached `device_media_urls` domain payload."""

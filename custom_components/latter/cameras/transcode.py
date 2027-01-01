@@ -339,6 +339,65 @@ def _frame_contain_image(
     return img_rgb.resize((out_w, out_h), resample=resample)
 
 
+type CameraRoi = tuple[float, float, float, float]
+DEFAULT_CAMERA_ROI: Final[CameraRoi] = (0.0, 0.0, 1.0, 1.0)
+_MIN_ROI_SPAN: Final[float] = 0.25  # Up to 4x lossless server-side zoom
+_MAX_ROI_INGEST_W: Final[int] = 1920
+_MAX_ROI_INGEST_H: Final[int] = 1088
+
+
+def normalize_roi(
+    roi: tuple[float, float, float, float] | None = None,
+) -> CameraRoi:
+    """Normalize `(zx, zy, zw, zh)` into valid `[0.0..1.0]` normalized crop bounds (`<= 4x` zoom)."""
+    if roi is None or len(roi) != 4:
+        return DEFAULT_CAMERA_ROI
+    try:
+        raw_x, raw_y, raw_w, raw_h = (
+            float(roi[0]),
+            float(roi[1]),
+            float(roi[2]),
+            float(roi[3]),
+        )
+    except (TypeError, ValueError):
+        return DEFAULT_CAMERA_ROI
+    import math
+
+    if not all(math.isfinite(v) for v in (raw_x, raw_y, raw_w, raw_h)):
+        return DEFAULT_CAMERA_ROI
+    zw = round(max(_MIN_ROI_SPAN, min(1.0, raw_w)), 4)
+    zh = round(max(_MIN_ROI_SPAN, min(1.0, raw_h)), 4)
+    zx = round(max(0.0, min(1.0 - zw, raw_x)), 4)
+    zy = round(max(0.0, min(1.0 - zh, raw_y)), 4)
+    if zw >= 0.9999 and zh >= 0.9999:
+        return DEFAULT_CAMERA_ROI
+    return (zx, zy, zw, zh)
+
+
+def quantize_zoom_tier(roi: CameraRoi) -> int:
+    """Quantize an ROI crop into discrete FFmpeg decode tiers (`1`, `2`, or `4`) so pan never restarts RTSP."""
+    _zx, _zy, zw, zh = normalize_roi(roi)
+    min_span = min(zw, zh)
+    if min_span >= 0.75:
+        return 1
+    if min_span >= 0.375:
+        return 2
+    return 4
+
+
+def _crop_rgb_to_roi(img_rgb: Image.Image, roi: CameraRoi) -> Image.Image:
+    """Crop `img_rgb` in normalized `(zx, zy, zw, zh)` source coordinates."""
+    zx, zy, zw, zh = roi
+    if (zx, zy, zw, zh) == DEFAULT_CAMERA_ROI:
+        return img_rgb
+    src_w, src_h = img_rgb.size
+    crop_w = max(16, min(src_w, round(src_w * zw)))
+    crop_h = max(16, min(src_h, round(src_h * zh)))
+    left = max(0, min(src_w - crop_w, round(src_w * zx)))
+    top = max(0, min(src_h - crop_h, round(src_h * zy)))
+    return img_rgb.crop((left, top, left + crop_w, top + crop_h))
+
+
 def transcode_camera_frame(
     raw_bytes: bytes,
     max_w: int,
@@ -350,14 +409,18 @@ def transcode_camera_frame(
     fast_live: bool = True,
     quality: int | None = None,
     exact_size: tuple[int, int] | None = None,
+    roi: CameraRoi = DEFAULT_CAMERA_ROI,
     budget: MediaBudgetManager | None = None,
     image_cache: ImageCacheStore | None = None,
 ) -> bytes:
-    """Decode `raw_bytes`, frame to 16px-aligned dimensions, and encode Baseline 4:2:0 JPEG."""
+    """Decode `raw_bytes`, apply optional lossless ROI crop, frame to 16px-aligned dims, and encode Baseline 4:2:0 JPEG."""
     target_w = align16(max_w)
     target_h = align16(max_h)
     fit_mode = normalize_fit_mode(fit)
     rot_deg = normalize_rotation(rot)
+    norm_roi = normalize_roi(roi)
+    _zx, _zy, zw, zh = norm_roi
+    has_roi = norm_roi != DEFAULT_CAMERA_ROI
 
     gate = budget.acquire_pillow_sync() if budget is not None else contextlib.nullcontext()
     with gate, Image.open(io.BytesIO(raw_bytes)) as img:
@@ -366,10 +429,17 @@ def transcode_camera_frame(
         eff_dims = (orig_h, orig_w) if rot_deg in (_ROT_90, _ROT_270) else (orig_w, orig_h)
         draft_fn = getattr(img, "draft", None)
         if callable(draft_fn):
-            draft_fn("RGB", (target_w, target_h))
+            draft_w = max(target_w, round(target_w / zw))
+            draft_h = max(target_h, round(target_h / zh))
+            if rot_deg in (_ROT_90, _ROT_270):
+                draft_w, draft_h = draft_h, draft_w
+            draft_fn("RGB", (draft_w, draft_h))
         img_rgb = flatten_image_to_rgb(img)
         if rot_deg:
             img_rgb = _apply_rotation(img_rgb, rot_deg)
+        if has_roi:
+            img_rgb = _crop_rgb_to_roi(img_rgb, norm_roi)
+            eff_dims = (img_rgb.width, img_rgb.height)
 
         resample = (
             Image.Resampling.BILINEAR if fast_live else Image.Resampling.LANCZOS
@@ -388,7 +458,11 @@ def transcode_camera_frame(
                 framed = Image.composite(framed, black_bg, mask)
         else:
             framed = _frame_contain_image(
-                img_rgb, eff_dims, (target_w, target_h), exact_size, resample
+                img_rgb,
+                eff_dims,
+                (target_w, target_h),
+                None if has_roi else exact_size,
+                resample,
             )
 
         out = io.BytesIO()
@@ -919,6 +993,23 @@ class CameraSubscriber:
     fit: str
     rot: int
     circular_mask: bool
+    roi: CameraRoi = DEFAULT_CAMERA_ROI
+
+    @property
+    def zoom_tier(self) -> int:
+        """Return discrete upstream decode tier (`1`, `2`, or `4`) demanded by `self.roi`."""
+        return quantize_zoom_tier(self.roi)
+
+    @property
+    def ingest_dims(self) -> tuple[int, int]:
+        """Return 16px-aligned upstream ingest `(width, height)` for this subscriber's zoom tier."""
+        tier = self.zoom_tier
+        if tier <= 1:
+            return (self.width, self.height)
+        return (
+            align16(min(_MAX_ROI_INGEST_W, self.width * tier), maximum=_MAX_ROI_INGEST_W),
+            align16(min(_MAX_ROI_INGEST_H, self.height * tier), maximum=_MAX_ROI_INGEST_H),
+        )
 
 
 @dataclass
@@ -982,18 +1073,19 @@ class CameraIngest:
         prev.set()
 
     def desired_profile(self) -> tuple[int, int, int, str, int]:
-        """Compute highest active subscriber `(w, h, fps, fit, rot)` for the shared ingest."""
+        """Compute highest active subscriber quantized `(w, h, fps, fit, rot)` for the shared ingest."""
         if not self.subscribers:
             return self.stream_w, self.stream_h, self.stream_fps, self.stream_fit, self.stream_rot
-        max_w = max(s.width for s in self.subscribers)
-        max_h = max(s.height for s in self.subscribers)
+        max_w = max(s.ingest_dims[0] for s in self.subscribers)
+        max_h = max(s.ingest_dims[1] for s in self.subscribers)
         max_fps = max(s.fps for s in self.subscribers)
+        any_zoomed = any(s.roi != DEFAULT_CAMERA_ROI for s in self.subscribers)
         fits = {s.fit for s in self.subscribers}
         rots = {s.rot for s in self.subscribers}
         return (
             max_w,
             max_h,
             max_fps,
-            next(iter(fits)) if len(fits) == 1 else "contain",
+            "contain" if any_zoomed else (next(iter(fits)) if len(fits) == 1 else "contain"),
             next(iter(rots)) if len(rots) == 1 else 0,
         )

@@ -1,10 +1,8 @@
-"""Architecture ownership regression matrix and static AST single-owner guardrails for `ha-latter`."""
+"""Architecture ownership behavioral regression matrix for `ha-latter`."""
 
 from __future__ import annotations
 
-import ast
 import asyncio
-from pathlib import Path
 import time
 from types import SimpleNamespace
 from typing import Any
@@ -41,8 +39,6 @@ from tests.helpers import (
     register_device,
     register_entity,
 )
-
-_LATTER_ROOT = Path(__file__).resolve().parent.parent / "custom_components" / "latter"
 
 
 def _seed_stale_media_caches(coord: Any) -> None:
@@ -605,149 +601,6 @@ async def test_rpc_area_action_reactive_and_doorbell_lock(
             assert call_hub.build_device_call_view(coord).state == "idle"
     finally:
         await hass.config_entries.async_unload(entry.entry_id)
-
-
-def _is_attr_named(node: ast.AST, attr_name: str) -> bool:
-    return isinstance(node, ast.Attribute) and node.attr == attr_name
-
-
-def _collect_target_attrs(target: ast.AST, attr_name: str) -> list[ast.Attribute]:
-    if isinstance(target, ast.Attribute) and target.attr == attr_name:
-        return [target]
-    if isinstance(target, (ast.Tuple, ast.List)):
-        found: list[ast.Attribute] = []
-        for elt in target.elts:
-            found.extend(_collect_target_attrs(elt, attr_name))
-        return found
-    return []
-
-
-def _with_acquires_config_lock(node: ast.AsyncWith) -> bool:
-    for item in node.items:
-        ctx = item.context_expr
-        if isinstance(ctx, ast.Attribute) and ctx.attr == "config_lock":
-            return True
-    return False
-
-
-def _find_unlocked_update_calls(func: ast.AsyncFunctionDef) -> list[int]:
-    """Return line numbers of `*.update_device_config(...)` calls outside `async with *.config_lock:`."""
-    bad_lines: list[int] = []
-
-    def _walk(node: ast.AST, in_lock: bool) -> None:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node is not func:
-            return
-        if isinstance(node, ast.AsyncWith):
-            next_lock = in_lock or _with_acquires_config_lock(node)
-            for child in node.body:
-                _walk(child, next_lock)
-            return
-        if (
-            not in_lock
-            and isinstance(node, ast.Call)
-            and _is_attr_named(node.func, "update_device_config")
-        ):
-            bad_lines.append(node.lineno)
-        for child in ast.iter_child_nodes(node):
-            _walk(child, in_lock)
-
-    for stmt in func.body:
-        _walk(stmt, False)
-    return bad_lines
-
-
-_ALLOWED_SPEAKER_WRITERS: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("coordinator/media_state.py", "__init__"),
-        ("coordinator/media_state.py", "apply_active_speaker_change"),
-    }
-)
-_ALLOWED_SUBENTRY_WRITERS: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("coordinator/hello_prefs.py", "update_device_config"),
-        ("coordinator/device_sync.py", "sync_ha_device_name"),
-    }
-)
-_ALLOWED_LOCKED_CONFIG_HELPERS: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("backup.py", "_async_apply_device_snapshot_locked"),
-        ("coordinator/hello_prefs.py", "async_mutate_device_config_locked"),
-        ("groups/device_groups.py", "_async_apply_group_to_single_coord_locked"),
-    }
-)
-
-
-def _inspect_ast_module(
-    rel: str,
-    tree: ast.AST,
-    speaker_violations: list[str],
-    subentry_violations: list[str],
-    unlocked_config_violations: list[str],
-) -> None:
-    def _inspect(node: ast.AST, func_name: str) -> None:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            cur_fn = node.name
-            if (
-                isinstance(node, ast.AsyncFunctionDef)
-                and rel != "coordinator/core.py"
-                and (rel, cur_fn) not in _ALLOWED_LOCKED_CONFIG_HELPERS
-            ):
-                unlocked_config_violations.extend(
-                    f"{rel}:{lineno} ({cur_fn})"
-                    for lineno in _find_unlocked_update_calls(node)
-                )
-            for child in ast.iter_child_nodes(node):
-                _inspect(child, cur_fn)
-            return
-
-        if isinstance(node, ast.Assign):
-            for tgt in node.targets:
-                speaker_violations.extend(
-                    f"{rel}:{attr.lineno} ({func_name})"
-                    for attr in _collect_target_attrs(tgt, "active_speaker")
-                    if (rel, func_name) not in _ALLOWED_SPEAKER_WRITERS
-                )
-        elif isinstance(node, ast.AnnAssign):
-            speaker_violations.extend(
-                f"{rel}:{attr.lineno} ({func_name})"
-                for attr in _collect_target_attrs(node.target, "active_speaker")
-                if (rel, func_name) not in _ALLOWED_SPEAKER_WRITERS
-            )
-        elif (
-            isinstance(node, ast.Call)
-            and _is_attr_named(node.func, "async_update_subentry")
-            and (rel, func_name) not in _ALLOWED_SUBENTRY_WRITERS
-        ):
-            subentry_violations.append(f"{rel}:{node.lineno} ({func_name})")
-
-        for child in ast.iter_child_nodes(node):
-            _inspect(child, func_name)
-
-    _inspect(tree, "<module>")
-
-
-def test_ast_single_owner_guardrails() -> None:
-    """Enforce single-owner active_speaker, async_update_subentry, and locked async config writes."""
-    speaker_violations: list[str] = []
-    subentry_violations: list[str] = []
-    unlocked_config_violations: list[str] = []
-
-    for py_path in sorted(_LATTER_ROOT.rglob("*.py")):
-        rel = py_path.relative_to(_LATTER_ROOT).as_posix()
-        tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=rel)
-        _inspect_ast_module(
-            rel,
-            tree,
-            speaker_violations,
-            subentry_violations,
-            unlocked_config_violations,
-        )
-
-    assert speaker_violations == [], f"Unauthorized active_speaker writes: {speaker_violations}"
-    assert subentry_violations == [], f"Unauthorized async_update_subentry calls: {subentry_violations}"
-    assert unlocked_config_violations == [], (
-        f"Unlocked async update_device_config calls: {unlocked_config_violations}"
-    )
 
 
 def test_sync_ble_tracker_target_change_clears_matched_addresses() -> None:

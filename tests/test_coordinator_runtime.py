@@ -110,6 +110,7 @@ from custom_components.latter.repairs_keys import (
     device_health_issue_id,
 )
 from tests.helpers import (
+    TEST_CORE_REV,
     add_mock_entry,
     ensure_area,
     flush_debouncers,
@@ -764,7 +765,7 @@ async def test_area_ble_registry_sync_rename_and_reconnect_flows(
         {
             "w": 466,
             "h": 466,
-            "core_rev": 2026122803,
+            "core_rev": TEST_CORE_REV,
             "reset": "panic",
             "crash": 1,
             "rollback": 1,
@@ -781,7 +782,7 @@ async def test_area_ble_registry_sync_rename_and_reconnect_flows(
         {
             "w": 466,
             "h": 466,
-            "core_rev": 2026122803,
+            "core_rev": TEST_CORE_REV,
             "reset": "power-on",
             "crash": 0,
             "rollback": 0,

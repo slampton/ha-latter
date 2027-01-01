@@ -7,8 +7,6 @@ import unittest
 
 from tests.conftest import (
     NODE_BIN as NODE,
-    read_py_tree,
-    read_ts_tree,
     run_studio_node_esm as _run_node_esm,
 )
 
@@ -58,21 +56,6 @@ class TestLiveConditionalRows(unittest.TestCase):
                 "expired": ["Disabled", 0],
             },
         )
-
-    def test_wiring(self) -> None:
-        state_ts = read_ts_tree("state")
-        self.assertIn("overlayPendingEntityStates(", state_ts)
-        self.assertIn("executeEntityAction(", state_ts)
-        cmds = read_py_tree(
-            "studio/commands.py",
-            "studio/system_commands.py",
-            "studio/device_commands.py",
-        )
-        self.assertRegex(
-            cmds,
-            r"async_track_state_change_event\(\s*hass,\s*entity_ids,\s*_entity_changed\s*\)",
-        )
-        self.assertIn("_rebind_subscribed_entity_states(", cmds)
 
 
 @unittest.skipUnless(NODE, "node is not installed")

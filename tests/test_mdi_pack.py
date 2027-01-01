@@ -13,7 +13,7 @@ from custom_components.latter import mdi_pack
 from custom_components.latter.const import PROTOCOL_CAP_BITS
 from custom_components.latter.coordinator.protocol_transport import (
     CoordinatorTransport,
-    _collect_dirty_proto_icon_slugs,
+    _collect_cached_persistent_icon_slugs,
 )
 from custom_components.latter.mdi_pack import (
     MdiCatalog,
@@ -85,24 +85,19 @@ def test_pack_icon_pack_chunks_deterministically() -> None:
     assert len(f1["d"]["icons"]) == 4
 
 
-def test_collect_dirty_proto_icon_slugs_extracts_area_and_shortcuts() -> None:
-    """Slug collector reads `area_icon` and dock/pinned `i` fields from compact JSON frames."""
-    area_frame = json.dumps({"v": 1, "e": 1, "r": 1, "d": {"area_icon": "mdi:abacus"}})
-    sc_frame = json.dumps(
-        {
-            "v": 1,
-            "e": 1,
-            "r": 1,
-            "d": {
-                "dock_items": [{"k": "entity", "i": "mdi:alien"}],
-                "pinned_items": [{"k": "entity", "i": "mdi:lightbulb"}],
-            },
-        }
+def test_collect_cached_persistent_icon_slugs_extracts_area_and_shortcuts() -> None:
+    """Slug collector reads cached `area_icon_slug` and `shortcuts_icon_slugs` from `DomainCacheStore`."""
+    coord = SimpleNamespace(
+        domain_cache=SimpleNamespace(
+            area_icon_slug="mdi:abacus",
+            shortcuts_icon_slugs=("mdi:alien", "mdi:lightbulb"),
+        )
     )
-    slugs = _collect_dirty_proto_icon_slugs(
-        [("area_telemetry", area_frame)], [sc_frame]
-    )
-    assert slugs == ["mdi:abacus", "mdi:alien", "mdi:lightbulb"]
+    assert _collect_cached_persistent_icon_slugs(coord) == [
+        "mdi:abacus",
+        "mdi:alien",
+        "mdi:lightbulb",
+    ]
 
 
 @pytest.mark.asyncio

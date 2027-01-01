@@ -115,10 +115,13 @@ from .mdi_pack import warm_mdi_catalog
 from .media.browse import clear_browse_cache
 from .media.linking import async_heal_coordinator_ma_links, clear_ma_counterpart_cache
 from .media.ma_backend import probe_ma_capabilities
-from .media.playback import bind_coordinator_speaker_listener
 from .presence.ble_fabric import async_stop_ble_fabric, get_ble_fabric
-from .protocol_specs import warm_timezone_cache
-from .repairs import async_delete_device_issues
+from .protocol_specs import STUDIO_LIMITS, warm_timezone_cache
+from .repairs import (
+    async_audit_all_health,
+    async_audit_system_health,
+    async_delete_device_issues,
+)
 from .services.public_actions import async_setup_services, async_unload_services
 from .services.rpc_dispatcher import LatterRpcDispatcher
 from .services.rpc_receiver import (
@@ -151,6 +154,10 @@ type LatterConfigEntry = ConfigEntry[LatterRuntimeData]
 
 PING_ACTION = "latter_ping"
 _SECRET_HEX_LEN = 64
+_MAX_HALF_STEP_ENTITIES = int(STUDIO_LIMITS["half_step_volume_entities_max"])
+_EXTRA_STORED_GLOBAL_KEYS = frozenset(
+    {"privacy_subkey_epoch", "half_step_volume_entities"}
+)
 
 
 @dataclass(slots=True)
@@ -160,8 +167,6 @@ class LatterAppContainer:
     hass: HomeAssistant
     hub_hooks: HubRuntimeHooks
     rpc_receiver_factory: Callable[[HomeAssistant, Any], Any]
-    ble_fabric_factory: Callable[[HomeAssistant], Any]
-    speaker_rebind_callback: Callable[[Any], None]
     command_bus: CommandBus
     query_bus: QueryBus
 
@@ -178,16 +183,12 @@ class LatterAppContainer:
             hass=hass,
             hub_hooks=hub_hooks,
             rpc_receiver_factory=LatterRpcReceiver,
-            ble_fabric_factory=get_ble_fabric,
-            speaker_rebind_callback=bind_coordinator_speaker_listener,
             command_bus=cmd_bus,
             query_bus=qry_bus,
         )
         domain_data.app_container = container
         domain_data.hub_hooks = hub_hooks
         domain_data.rpc_receiver_factory = container.rpc_receiver_factory
-        domain_data.ble_fabric_factory = container.ble_fabric_factory
-        domain_data.speaker_rebind_callback = container.speaker_rebind_callback
         domain_data.command_bus = cmd_bus
         domain_data.query_bus = qry_bus
         return container
@@ -281,7 +282,7 @@ async def _async_ensure_global_store(hass: HomeAssistant) -> dict[str, Any]:
                 pruned = {
                     k: v
                     for k, v in loaded.items()
-                    if k in STORED_GLOBAL_CONFIG_KEYS
+                    if k in STORED_GLOBAL_CONFIG_KEYS or k in _EXTRA_STORED_GLOBAL_KEYS
                 }
                 if len(pruned) != len(loaded):
                     _LOGGER.debug(
@@ -293,6 +294,25 @@ async def _async_ensure_global_store(hass: HomeAssistant) -> dict[str, Any]:
                 domain_data.global_config.update(pruned)
 
         global_cfg = domain_data.global_config
+        raw_epoch = global_cfg.get("privacy_subkey_epoch")
+        if isinstance(raw_epoch, int) and not isinstance(raw_epoch, bool) and raw_epoch >= 1:
+            domain_data.privacy_subkey_epoch = raw_epoch
+        else:
+            domain_data.privacy_subkey_epoch = 1
+            global_cfg["privacy_subkey_epoch"] = 1
+            changed = True
+
+        raw_half_step = global_cfg.get("half_step_volume_entities")
+        if isinstance(raw_half_step, list):
+            for ent in raw_half_step[:_MAX_HALF_STEP_ENTITIES]:
+                clean_ent = str(ent or "").strip()
+                if (
+                    clean_ent
+                    and "." in clean_ent
+                    and len(domain_data.half_step_volume_entities) < _MAX_HALF_STEP_ENTITIES
+                ):
+                    domain_data.half_step_volume_entities.add(clean_ent)
+
         secret_hex = str(global_cfg.get("hmac_secret_hex") or "").strip()
         if len(secret_hex) != _SECRET_HEX_LEN:
             secret_hex = secrets.token_hex(32)
@@ -421,6 +441,8 @@ def _handle_entity_registry_updated(hass: HomeAssistant, event: Event[Any]) -> N
         for coord in iter_coordinators(hass):
             if not coord.is_ble_tag:
                 bind_coordinator_doorbell_listener(coord)
+    if action == "remove":
+        async_audit_all_health(hass)
 
 
 @callback
@@ -716,6 +738,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: LatterConfigEntry) -> bo
 
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
+        async_audit_system_health(hass)
         probe_ma_capabilities(hass)
         async_heal_coordinator_ma_links(hass)
         for coordinator in list(sys_obj.coordinators.values()):
@@ -775,8 +798,106 @@ async def _async_ping_bound_devices(
         _LOGGER.debug("Asked %d Device(s) to resend latter.device_hello", len(pinged))
 
 
+async def _async_detach_removed_subentries(
+    hass: HomeAssistant, sys_obj: LatterSystemHub, removed_ids: set[str]
+) -> None:
+    """Tear down removed subentry coordinators, entities, and runtime stores incrementally."""
+    domain_data = get_domain_data(hass)
+    domain_data.bound_esphome_ids_cache = None
+    for removed_id in sorted(removed_ids):
+        async_delete_device_issues(hass, removed_id)
+        for detach_cb in list(sys_obj.subentry_detach_callbacks):
+            detach_cb(removed_id)
+        for ent in sys_obj.subentry_entities.pop(removed_id, ()):
+            if getattr(ent, "hass", None) is not None:
+                await ent.async_remove()
+        removed_coord = sys_obj.coordinators.pop(removed_id, None)
+        if removed_coord is not None:
+            if removed_coord.esphome_device_id and removed_coord.hardware_manifest:
+                cache_unbound_hello_manifest(
+                    hass,
+                    removed_coord.esphome_device_id,
+                    removed_coord.hardware_manifest,
+                )
+            removed_coord.async_cleanup()
+            await removed_coord.async_remove_runtime_store()
+        else:
+            await Store[dict[str, Any]](
+                hass, STORAGE_VERSION, f"{STORAGE_KEY_PREFIX}.{removed_id}"
+            ).async_remove()
+    get_ble_fabric(hass).notify_occupancy_listeners()
+    notify_studio_subscribers(hass)
+
+
+async def _async_attach_added_subentries(
+    hass: HomeAssistant,
+    entry: LatterConfigEntry,
+    sys_obj: LatterSystemHub,
+    added_ids: set[str],
+) -> None:
+    """Initialize newly added subentries and register their platform entities incrementally."""
+    domain_data = get_domain_data(hass)
+    domain_data.bound_esphome_ids_cache = None
+    container = LatterAppContainer.ensure(hass)
+    added_coords: list[LatterCoordinator] = []
+    for added_id in sorted(added_ids):
+        sub = entry.subentries.get(added_id)
+        if sub is None or sub.subentry_type not in DEVICE_SUBENTRY_TYPES:
+            continue
+        coordinator = container.create_coordinator(
+            entry, sub, domain_data.hmac_secret
+        )
+        sys_obj.coordinators[coordinator.subentry_id] = coordinator
+        try:
+            await coordinator.async_setup()
+        except Exception:
+            coordinator.async_cleanup()
+            sys_obj.coordinators.pop(coordinator.subentry_id, None)
+            raise
+        site_audit = get_audit_store(hass, coordinator.site_id)
+        if not site_audit.loaded:
+            await site_audit.async_load()
+        for adder in list(sys_obj.subentry_entity_adders):
+            adder(coordinator)
+        added_coords.append(coordinator)
+        _LOGGER.info(
+            "Latter v%s attached device subentry '%s' (%s, active_speaker: %s)",
+            INTEGRATION_VERSION,
+            coordinator.device_slug,
+            coordinator.subentry_id,
+            coordinator.media.active_speaker,
+        )
+    if not added_coords:
+        return
+    seed_bedtime_schedule_trackers(sys_obj)
+    async_heal_coordinator_ma_links(hass)
+    for coordinator in added_coords:
+        coordinator.async_sync_ha_device_name()
+        coordinator.async_sync_ha_device_areas()
+        coordinator.async_notify_listeners()
+    get_ble_fabric(hass).notify_occupancy_listeners()
+    notify_studio_subscribers(hass)
+    esp_ids = [c.esphome_device_id for c in added_coords if c.esphome_device_id]
+    if esp_ids:
+        async def _call_ping(service: str) -> None:
+            await hass.services.async_call("esphome", service, {}, blocking=True)
+
+        entry.async_create_background_task(
+            hass,
+            async_ping_bound_devices(
+                esp_ids,
+                lambda dev_id, action: esphome_service(hass, dev_id, action),
+                _call_ping,
+                lambda service, err: _LOGGER.debug(
+                    "esphome.%s failed: %s", service, err
+                ),
+            ),
+            name="latter_ping_added_subentries",
+        )
+
+
 async def _async_update_listener(hass: HomeAssistant, entry: LatterConfigEntry) -> None:
-    """Reload when device subentries are added/removed or structural keys change; otherwise apply options in-place."""
+    """Attach/detach device subentries incrementally; reload only on structural slug/device_id rewrites."""
     sys_obj: LatterSystemHub = entry.runtime_data
     current_sub_ids = {
         sub.subentry_id
@@ -784,23 +905,12 @@ async def _async_update_listener(hass: HomeAssistant, entry: LatterConfigEntry) 
         if sub.subentry_type in DEVICE_SUBENTRY_TYPES
     }
     loaded_sub_ids = set(sys_obj.coordinators.keys())
-    if current_sub_ids != loaded_sub_ids:
-        for removed_id in loaded_sub_ids - current_sub_ids:
-            async_delete_device_issues(hass, removed_id)
-            if (removed_coord := sys_obj.coordinators.get(removed_id)) is not None:
-                if removed_coord.esphome_device_id and removed_coord.hardware_manifest:
-                    cache_unbound_hello_manifest(
-                        hass,
-                        removed_coord.esphome_device_id,
-                        removed_coord.hardware_manifest,
-                    )
-                await removed_coord.async_remove_runtime_store()
-            else:
-                await Store[dict[str, Any]](
-                    hass, STORAGE_VERSION, f"{STORAGE_KEY_PREFIX}.{removed_id}"
-                ).async_remove()
-        hass.config_entries.async_schedule_reload(entry.entry_id)
-        return
+    removed_ids = loaded_sub_ids - current_sub_ids
+    added_ids = current_sub_ids - loaded_sub_ids
+    if removed_ids:
+        await _async_detach_removed_subentries(hass, sys_obj, removed_ids)
+    if added_ids:
+        await _async_attach_added_subentries(hass, entry, sys_obj, added_ids)
 
     for coord in list(sys_obj.coordinators.values()):
         live_sub = entry.subentries.get(coord.subentry_id)
@@ -829,6 +939,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: LatterConfigEntry) -> b
         runtime = getattr(entry, "runtime_data", None)
         sys_obj = runtime if isinstance(runtime, LatterSystemHub) else get_latter_system(hass)
         if sys_obj is not None:
+            sys_obj.subentry_entity_adders.clear()
+            sys_obj.subentry_detach_callbacks.clear()
+            sys_obj.subentry_entities.clear()
             sys_obj.async_cleanup_feeds()
             entry_coords = [
                 (sub_id, coord)

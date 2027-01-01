@@ -4,12 +4,12 @@
  *
  * Orchestrates `tsc --noEmit`, stock `esbuild` code-splitting (`latter-studio.js` + lazy
  * `latter-studio-chunk-*.js` feature islands + lazy `latter-studio-mdi.js`), deterministic
- * `.gz`/`.br` precompression (`build/assets.mjs`), `studio/locales/en.json` emission,
- * V8 ESM syntax verification, and TypeScript AST guardrails (`build/guardrails.mjs`):
+ * `.gz`/`.br` precompression (`build/assets.mjs`), V8 ESM syntax verification, and TypeScript
+ * AST guardrails (`build/guardrails.mjs`):
  *
- *   node build.mjs              -> Build bundles + chunks + `.gz`/`.br` + `en.json` and run guardrails
+ *   node build.mjs              -> Build bundles + chunks + `.gz`/`.br` and run guardrails
  *   node build.mjs --typecheck  -> Run `tsc --noEmit` + in-memory esbuild + V8 syntax + guardrails
- *   node build.mjs --check      -> Run `--typecheck` + verify committed bundles, chunks, `.gz`/`.br`, and `en.json`
+ *   node build.mjs --check      -> Run `--typecheck` + verify committed bundles, chunks, and `.gz`/`.br`
  *   node build.mjs --watch      -> Watch `src/` and rebuild incrementally on every save
  */
 
@@ -41,15 +41,6 @@ const FRONTEND_OUT_DIR = path.resolve(
 const OUT_FILE = path.join(FRONTEND_OUT_DIR, "latter-studio.js");
 const OUT_MDI_FILE = path.join(FRONTEND_OUT_DIR, "latter-studio-mdi.js");
 const OUT_ICONS_FILE = path.join(FRONTEND_OUT_DIR, "latter-icons.js");
-const OUT_EN_JSON_FILE = path.resolve(
-  FRONTEND_DIR,
-  "..",
-  "custom_components",
-  "latter",
-  "studio",
-  "locales",
-  "en.json",
-);
 
 const AUTO_GEN_BANNER = "// AUTO-GENERATED FILE — DO NOT EDIT DIRECTLY.";
 
@@ -88,22 +79,17 @@ function verifyEsmSyntax(code, label) {
   }
 }
 
-async function buildEnLocaleJson(frontendDir) {
+async function loadEnLocaleData(frontendDir) {
   const enI18nFile = path.join(frontendDir, "src", "i18n", "en.ts");
   if (!fs.existsSync(enI18nFile)) {
     throw new Error("Missing src/i18n/en.ts");
   }
   const bust = `?t=${Date.now()}_${Math.random().toString(36).slice(2)}`;
   const mod = await import(`${pathToFileURL(enI18nFile).href}${bust}`);
-  if (typeof mod.buildStudioEnLocaleCatalog !== "function" || !mod.EN_STRINGS) {
-    throw new Error("src/i18n/en.ts must export EN_STRINGS and buildStudioEnLocaleCatalog()");
-  }
-  const catalog = mod.buildStudioEnLocaleCatalog();
-  if (!catalog || typeof catalog !== "object") {
-    throw new Error("buildStudioEnLocaleCatalog() did not return a valid catalog object");
+  if (!mod.EN_STRINGS || typeof mod.EN_STRINGS !== "object") {
+    throw new Error("src/i18n/en.ts must export EN_STRINGS");
   }
   return {
-    enLocaleJson: JSON.stringify(catalog, null, 2) + "\n",
     enStrings: mod.EN_STRINGS,
     prefLabels: mod.PREF_LABELS ?? null,
     prefOptionLabels: mod.PREF_OPTION_LABELS ?? null,
@@ -285,8 +271,7 @@ export async function buildBundles(frontendDir, { skipTsc = false } = {}) {
     verifyEsmSyntax(f.text, f.name);
   }
   verifyEsmSyntax(mdiBundle, "latter-studio-mdi.js");
-  const { enLocaleJson, enStrings, prefLabels, prefOptionLabels } =
-    await buildEnLocaleJson(frontendDir);
+  const { enStrings, prefLabels, prefOptionLabels } = await loadEnLocaleData(frontendDir);
 
   return {
     bundle: entryFile.text,
@@ -296,7 +281,6 @@ export async function buildBundles(frontendDir, { skipTsc = false } = {}) {
     mdiBundle,
     mdiBuf,
     mdiDigest,
-    enLocaleJson,
     enStrings,
     prefLabels,
     prefOptionLabels,
@@ -307,7 +291,6 @@ export async function buildBundles(frontendDir, { skipTsc = false } = {}) {
 
 export function writeBuildOutputs(built) {
   fs.mkdirSync(FRONTEND_OUT_DIR, { recursive: true });
-  fs.mkdirSync(path.dirname(OUT_EN_JSON_FILE), { recursive: true });
 
   const emittedChunkNames = new Set(built.chunkFiles.map((f) => f.name));
   for (const existing of listExistingSplitChunks(FRONTEND_OUT_DIR)) {
@@ -330,7 +313,6 @@ export function writeBuildOutputs(built) {
   if (fs.existsSync(OUT_ICONS_FILE)) {
     writeCompressedAssets(OUT_ICONS_FILE, fs.readFileSync(OUT_ICONS_FILE));
   }
-  fs.writeFileSync(OUT_EN_JSON_FILE, Buffer.from(built.enLocaleJson, "utf8"));
 }
 
 async function runWatchMode(frontendDir) {
@@ -400,7 +382,6 @@ if (isMainCli) {
         mdiBundle,
         mdiBuf,
         mdiDigest,
-        enLocaleJson,
         enStrings,
         prefLabels,
         prefOptionLabels,
@@ -446,16 +427,11 @@ if (isMainCli) {
           mdiBundle,
           "custom_components/latter/frontend/latter-studio-mdi.js",
         );
-        assertExactUtf8File(
-          OUT_EN_JSON_FILE,
-          enLocaleJson,
-          "custom_components/latter/studio/locales/en.json",
-        );
         verifyCompressedAssets(OUT_MDI_FILE, mdiBuf, "latter-studio-mdi.js");
         verifyCompressedAssets(OUT_ICONS_FILE, fs.readFileSync(OUT_ICONS_FILE), "latter-icons.js");
         runStaticGuardrails(FRONTEND_DIR, metafile, bundle, mdiBundle, i18nData, allBuiltBundles);
         process.stdout.write(
-          `Studio check PASSED (${srcModuleCount} src modules, ${bundleBuf.length} B core + ${chunkFiles.length} lazy chunks + ${mdiBuf.length} B lazy MDI [v=${mdiDigest}], .gz/.br + locales/en.json in sync, 0 DAG/AST guardrail issues).\n`,
+          `Studio check PASSED (${srcModuleCount} src modules, ${bundleBuf.length} B core + ${chunkFiles.length} lazy chunks + ${mdiBuf.length} B lazy MDI [v=${mdiDigest}], .gz/.br in sync, 0 DAG/AST guardrail issues).\n`,
         );
         process.exit(0);
       }
@@ -463,7 +439,7 @@ if (isMainCli) {
       writeBuildOutputs(built);
       runStaticGuardrails(FRONTEND_DIR, metafile, bundle, mdiBundle, i18nData, allBuiltBundles);
       process.stdout.write(
-        `Built Latter Studio (${srcModuleCount} src modules: ${bundleBuf.length} B core + ${chunkFiles.length} lazy chunks + ${mdiBuf.length} B lazy MDI [v=${mdiDigest}], .gz/.br + studio/locales/en.json synced).\n`,
+        `Built Latter Studio (${srcModuleCount} src modules: ${bundleBuf.length} B core + ${chunkFiles.length} lazy chunks + ${mdiBuf.length} B lazy MDI [v=${mdiDigest}], .gz/.br synced).\n`,
       );
     } catch (err) {
       process.stderr.write(

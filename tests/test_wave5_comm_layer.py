@@ -60,21 +60,33 @@ async def test_wave5_b1_rpc_event_keys_unbound_lru_and_fallback_availability(
     assert ensure_rpc_event_excluded_from_recorder(hass) is True
     assert "esphome.latter_rpc" in fake_rec.exclude_event_types
 
-    # Spoofed extra keys on `esphome.latter_rpc` must be silently ignored
+    # Events missing required `device_id` or `p` keys are silently ignored; extra HA metadata keys remain forward-compatible
     orig_area = coord.presence.active_area_id
     spoof_body = json.dumps(
         {"s": "set_active_area", "d": {"area_id": "kitchen"}}, separators=(",", ":")
     )
     hass.bus.async_fire(
         "esphome.latter_rpc",
-        {
-            "device_id": str(coord.esphome_device_id),
-            "p": f"abcd0001:1|{spoof_body}",
-            "extra_injected": "bad",
-        },
+        {"device_id": str(coord.esphome_device_id)},
+    )
+    hass.bus.async_fire(
+        "esphome.latter_rpc",
+        {"p": f"abcd0001:1|{spoof_body}"},
     )
     await hass.async_block_till_done()
     assert coord.presence.active_area_id == orig_area
+
+    hass.bus.async_fire(
+        "esphome.latter_rpc",
+        {
+            "device_id": str(coord.esphome_device_id),
+            "p": f"abcd0001:1|{spoof_body}",
+            "device_name": "pocket_assistant",
+        },
+    )
+    await hass.async_block_till_done()
+    assert coord.presence.active_area_id == "kitchen"
+    coord.async_set_active_area(orig_area, sync_device_registry=False)
 
     # Unbound `device_hello` LRU cache stays bounded to 32 entries
     for idx in range(36):

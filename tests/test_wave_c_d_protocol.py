@@ -37,7 +37,10 @@ from custom_components.latter.protocol_codec import (
     DomainPayloadPacker,
 )
 from custom_components.latter.protocol_policy import hash_security_pin, wrap_pin_code
-from custom_components.latter.repairs import async_audit_coordinator_health
+from custom_components.latter.repairs import (
+    async_audit_coordinator_health,
+    async_audit_system_health,
+)
 from custom_components.latter.repairs_keys import missing_mapped_entity_issue_id
 from custom_components.latter.studio.settings_cleaners import (
     SettingsScopeError,
@@ -233,12 +236,12 @@ async def test_multi_panel_alarms_studio_backup_repairs_and_per_panel_pin(
             "alarm_control_panel.guest_house",
         ]
 
-        # Repairs audit flags missing panel in CONF_ALARM_ENTITIES and clears once removed
+        # Repairs audit flags missing panel in System CONF_ALARM_ENTITIES and clears once removed
         get_global_config(hass)[CONF_ALARM_ENTITIES] = [
             "alarm_control_panel.main_house",
             "alarm_control_panel.deleted_panel",
         ]
-        warnings = async_audit_coordinator_health(hass, coord)
+        warnings = async_audit_system_health(hass)
         assert any(
             w.get("code") == "missing_entity"
             and "alarm_control_panel.deleted_panel" in str(w.get("message") or "")
@@ -246,7 +249,7 @@ async def test_multi_panel_alarms_studio_backup_repairs_and_per_panel_pin(
         )
         iss_reg = ir.async_get(hass)
         missing_issue = iss_reg.async_get_issue(
-            DOMAIN, missing_mapped_entity_issue_id(coord.subentry_id)
+            DOMAIN, missing_mapped_entity_issue_id("system")
         )
         assert missing_issue is not None
         assert "alarm_control_panel.deleted_panel" in str(
@@ -256,17 +259,18 @@ async def test_multi_panel_alarms_studio_backup_repairs_and_per_panel_pin(
         get_global_config(hass)[CONF_ALARM_ENTITIES] = [
             "alarm_control_panel.main_house"
         ]
-        warnings_after = async_audit_coordinator_health(hass, coord)
+        warnings_after = async_audit_system_health(hass)
         assert not any(
             "alarm_control_panel.deleted_panel" in str(w.get("message") or "")
             for w in warnings_after
         )
         assert (
             iss_reg.async_get_issue(
-                DOMAIN, missing_mapped_entity_issue_id(coord.subentry_id)
+                DOMAIN, missing_mapped_entity_issue_id("system")
             )
             is None
         )
+        assert async_audit_coordinator_health(hass, coord) == []
     finally:
         assert await hass.config_entries.async_unload(entry.entry_id) is True
 

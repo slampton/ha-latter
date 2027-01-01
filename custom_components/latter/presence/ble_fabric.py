@@ -24,12 +24,14 @@ from homeassistant.helpers.event import (
 from ..areas.registry import (
     area_climate_sensor_choices,
     area_illuminance_sensor_choices,
+    latter_bound_esphome_device_ids,
     resolve_area_ambient_light,
     resolve_area_climate_telemetry,
     resolve_person_primary_coordinator,
 )
 from ..const import CONF_AREA_CLIMATE_CONFIG, CONF_AREA_ILLUMINANCE_CONFIG
 from ..hub_registry import (
+    get_area_state_index,
     get_domain_data,
     is_irrelevant_registry_update,
     is_own_area_write_event,
@@ -62,6 +64,7 @@ from .ble_registry import (
     resolve_floor_info,
     set_scanner_area_cache_active,
 )
+from .ble_scoring import register_ble_fabric_factory
 from .ble_tracker import LatterNativeBleTracker
 
 __all__ = [
@@ -572,6 +575,68 @@ class LatterBleFabric:
         return result
 
     @callback
+    def resolve_nearest_person_for_scanner(
+        self,
+        panel_bt_mac: str,
+        enter_m: float = 1.2,
+        exit_m: float = 1.6,
+        *,
+        current_person_id: str | None = None,
+        now: float | None = None,
+    ) -> dict[str, Any] | None:
+        """Resolve nearest person within `< enter_m` (or `< exit_m` hysteresis) of a stationary panel's BLE scanner."""
+        norm_mac = str(panel_bt_mac or "").strip().upper()
+        if not norm_mac:
+            return None
+        eval_now = time.monotonic() if now is None else float(now)
+        eff_enter = max(0.05, float(enter_m))
+        eff_exit = max(eff_enter, float(exit_m))
+        cur_person = str(current_person_id or "").strip()
+
+        coord_by_slug = (
+            self._batch_coord_map
+            if self._batch_coord_map is not None
+            else {
+                coord.device_slug: coord
+                for coord in iter_coordinators(self.hass)
+                if coord.device_slug
+            }
+        )
+        best_by_person: dict[str, tuple[float, str]] = {}
+        for tracker in self._trackers:
+            if tracker.is_away:
+                continue
+            coord = coord_by_slug.get(tracker.raw_slug)
+            if coord is None or coord.is_device_away():
+                continue
+            p_ent = str(
+                getattr(getattr(coord, "presence", coord), "assigned_person", "") or ""
+            ).strip()
+            if not p_ent.startswith("person."):
+                continue
+            dist_m = tracker.filtered_distance_for_scanner(norm_mac, eval_now)
+            if dist_m is None:
+                continue
+            threshold_m = eff_exit if (cur_person and p_ent == cur_person) else eff_enter
+            if dist_m >= threshold_m:
+                continue
+            prev = best_by_person.get(p_ent)
+            if prev is None or dist_m < prev[0]:
+                best_by_person[p_ent] = (dist_m, tracker.raw_slug)
+
+        if not best_by_person:
+            return None
+        winner_person, (winner_dist, winner_slug) = min(
+            best_by_person.items(),
+            key=lambda item: (round(item[1][0], 3), item[0] != cur_person, item[0]),
+        )
+        return {
+            "person_id": winner_person,
+            "distance_m": round(winner_dist, 2),
+            "device_slug": winner_slug,
+        }
+
+    @callback
     def _rebuild_tracker_index(self) -> None:
         """Rebuild O(1) lookup indices from active trackers."""
         by_mac: dict[int, list[LatterNativeBleTracker]] = {}
@@ -1058,6 +1123,9 @@ def get_ble_fabric(hass: HomeAssistant) -> LatterBleFabric:
     return fabric
 
 
+register_ble_fabric_factory(get_ble_fabric)
+
+
 def get_all_areas_presence_summary(hass: HomeAssistant) -> list[dict[str, Any]]:
     """Build live per-Area presence, occupant names, confidence score, and fusion/lux settings."""
     area_reg = ar.async_get(hass)
@@ -1083,6 +1151,8 @@ def get_all_areas_presence_summary(hass: HomeAssistant) -> list[dict[str, Any]]:
         else set()
     )
 
+    idx = get_area_state_index(hass)
+    latter_dev_ids = latter_bound_esphome_device_ids(hass)
     rows: list[dict[str, Any]] = []
     for area_entry in sorted(area_reg.async_list_areas(), key=lambda a: a.name.lower()):
         occ = fabric.get_area_occupancy(area_entry.id, coord_by_slug=coord_by_slug)
@@ -1091,8 +1161,16 @@ def get_all_areas_presence_summary(hass: HomeAssistant) -> list[dict[str, Any]]:
         has_sensors = len(occ["available_sensors"]) > 0
         has_lux_cfg = area_entry.id in explicit_lux_areas
         has_climate_cfg = area_entry.id in explicit_climate_areas
-        lux_choices = area_illuminance_sensor_choices(hass, area_entry.id)
-        temp_choices, hum_choices = area_climate_sensor_choices(hass, area_entry.id)
+        area_sensor_states = idx.entities_in_area(area_entry.id, ("sensor",))
+        lux_choices = area_illuminance_sensor_choices(
+            hass, area_entry.id, sensor_states=area_sensor_states
+        )
+        temp_choices, hum_choices = area_climate_sensor_choices(
+            hass,
+            area_entry.id,
+            sensor_states=area_sensor_states,
+            latter_dev_ids=latter_dev_ids,
+        )
         if (
             not has_proxy
             and not has_sig
@@ -1121,7 +1199,12 @@ def get_all_areas_presence_summary(hass: HomeAssistant) -> list[dict[str, Any]]:
             area_entry.id,
             lux_choices=lux_choices,
         )
-        climate_info = resolve_area_climate_telemetry(hass, area_entry.id)
+        climate_info = resolve_area_climate_telemetry(
+            hass,
+            area_entry.id,
+            sensor_states=area_sensor_states,
+            latter_dev_ids=latter_dev_ids,
+        )
         rows.append(
             {
                 "area_id": area_entry.id,

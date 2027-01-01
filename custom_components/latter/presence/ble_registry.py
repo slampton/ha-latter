@@ -18,7 +18,12 @@ from homeassistant.helpers import (
 
 from ..const import CONF_BLE_AREA_SIGNATURES
 from ..hub_registry import get_domain_data, peek_domain_data, peek_global_config
-from ..identity import iter_devices
+from ..identity import (
+    int_to_mac as int_to_mac,
+    iter_devices,
+    mac_to_int as mac_to_int,
+    match_device_by_bt_mac,
+)
 from .ble_math import (
     BLE_REF_MAX_DBM as _MAX_REF_DBM,
     BLE_REF_MIN_DBM as _MIN_REF_DBM,
@@ -42,12 +47,11 @@ AWAY_CHECK_INTERVAL_SECONDS: Final = 15.0
 MATCHED_BLE_ADDRESS_TTL_SECONDS: Final = 900.0
 
 _UNMAPPED: Final = "__unmapped__"
+MAX_BLE_SCANNER_CACHE_ENTRIES: Final = 256
 _UUID_HEX_LEN: Final = 32
 _UUID16_HEX_LEN: Final = 4
 _UUID32_PREFIX_LEN: Final = 8
-_MAC_HEX_LEN: Final = 12
 _MAX_UINT16: Final = 65535
-_ESP_MAC_ADJACENT_DELTA: Final = 2
 _APPLE_AIRPODS_TYPE: Final = 0x07
 _IBEACON_TX_MIN_LEN: Final = 23
 _EDDYSTONE_TX_MIN_LEN: Final = 2
@@ -98,23 +102,6 @@ def coerce_uint16(val: object) -> int | None:
     except (TypeError, ValueError):
         return None
     return parsed if 0 <= parsed <= _MAX_UINT16 else None
-
-
-def mac_to_int(mac_str: str) -> int | None:
-    """Convert a 12-hex-char MAC address into an integer for ESP32 Wi-Fi/BLE `+/-2` comparison."""
-    clean = mac_str.strip().lower().replace(":", "").replace("-", "").replace("_", "")
-    if len(clean) != _MAC_HEX_LEN:
-        return None
-    try:
-        return int(clean, 16)
-    except ValueError:
-        return None
-
-
-def int_to_mac(mac_int: int) -> str:
-    """Format a 48-bit integer as an uppercase colon-delimited MAC string."""
-    hex_str = f"{mac_int:012X}"
-    return ":".join(hex_str[i : i + 2] for i in range(0, _MAC_HEX_LEN, 2))
 
 
 def has_configured_floors(hass: HomeAssistant) -> bool:
@@ -409,9 +396,8 @@ def _lookup_scanner_metadata(
 def _resolve_device_area_or_entity_area(
     dev: dr.DeviceEntry,
     ent_reg: er.EntityRegistry,
-    areas_sorted: list[ar.AreaEntry],
 ) -> str | None:
-    """Return a device's `area_id`, falling back to its entities' `area_id` or Area name in device label."""
+    """Return a device's `area_id`, falling back strictly to its bound entities' `area_id` (zero substring guessing)."""
     if dev.area_id:
         return str(dev.area_id)
 
@@ -419,26 +405,7 @@ def _resolve_device_area_or_entity_area(
         if entry.area_id:
             return str(entry.area_id)
 
-    for raw_label in (dev.name_by_user, dev.name):
-        if not raw_label:
-            continue
-        dev_label = str(raw_label).lower().replace("-", " ").replace("_", " ")
-        for area in areas_sorted:
-            a_norm = area.name.lower().replace("-", " ").replace("_", " ").strip()
-            if a_norm and a_norm in dev_label:
-                return str(area.id)
     return None
-
-
-def _device_mac_candidates(device: dr.DeviceEntry) -> list[tuple[str, int | None]]:
-    pairs: list[tuple[str, int | None]] = []
-    for _conn_type, conn_val in device.connections:
-        c_low = str(conn_val).lower()
-        pairs.append((c_low, mac_to_int(c_low)))
-    for _domain, ident_val in device.identifiers:
-        i_low = str(ident_val).lower()
-        pairs.append((i_low, mac_to_int(i_low)))
-    return pairs
 
 
 def _match_device_by_exact_or_adjacent_mac(
@@ -446,31 +413,12 @@ def _match_device_by_exact_or_adjacent_mac(
     src_low: str,
     src_int: int | None,
     ent_reg: er.EntityRegistry,
-    areas_sorted: list[ar.AreaEntry],
-) -> str | None:
-    for device in all_devices:
-        for val_low, val_int in _device_mac_candidates(device):
-            if val_low == src_low or (
-                src_int is not None and val_int is not None and src_int == val_int
-            ):
-                resolved = _resolve_device_area_or_entity_area(
-                    device, ent_reg, areas_sorted
-                )
-                if resolved:
-                    return resolved
-
-    if src_int is None:
-        return None
-
-    for device in all_devices:
-        for _val_low, val_int in _device_mac_candidates(device):
-            if val_int is not None and 0 < abs(src_int - val_int) <= _ESP_MAC_ADJACENT_DELTA:
-                resolved = _resolve_device_area_or_entity_area(
-                    device, ent_reg, areas_sorted
-                )
-                if resolved:
-                    return resolved
-    return None
+) -> tuple[bool, str | None]:
+    """Match BLE scanner MAC to a DeviceEntry (stopping on exact match even if `area_id` is None)."""
+    matched_dev = match_device_by_bt_mac(all_devices, src_low, src_int)
+    if matched_dev is None:
+        return False, None
+    return True, _resolve_device_area_or_entity_area(matched_dev, ent_reg)
 
 
 def _match_device_or_area_by_name(
@@ -478,8 +426,9 @@ def _match_device_or_area_by_name(
     src_low: str,
     scanner_name: str,
     ent_reg: er.EntityRegistry,
-    areas_sorted: list[ar.AreaEntry],
+    areas: Iterable[ar.AreaEntry],
 ) -> str | None:
+    """Match a non-MAC scanner identifier by exact device name/slug or exact Area ID/name (never by substring)."""
     for device in all_devices:
         for candidate_name in (device.name_by_user, device.name):
             if not candidate_name:
@@ -491,19 +440,19 @@ def _match_device_or_area_by_name(
                     continue
                 t_slug = target_n.replace(" ", "-").replace("_", "-")
                 if d_low == target_n or d_slug == t_slug:
-                    resolved = _resolve_device_area_or_entity_area(
-                        device, ent_reg, areas_sorted
-                    )
-                    if resolved:
-                        return resolved
+                    return _resolve_device_area_or_entity_area(device, ent_reg)
 
+    area_list = list(areas)
     for raw_text in (scanner_name, src_low):
-        if not raw_text:
+        clean_raw = raw_text.strip().lower()
+        if not clean_raw:
             continue
-        scan_norm = raw_text.replace("-", " ").replace("_", " ")
-        for area in areas_sorted:
-            a_norm = area.name.lower().replace("-", " ").replace("_", " ").strip()
-            if a_norm and a_norm in scan_norm:
+        scan_norm = " ".join(clean_raw.replace("-", " ").replace("_", " ").split())
+        for area in area_list:
+            if clean_raw == area.id.lower():
+                return str(area.id)
+            a_norm = " ".join(area.name.lower().replace("-", " ").replace("_", " ").split())
+            if a_norm and scan_norm == a_norm:
                 return str(area.id)
     return None
 
@@ -518,11 +467,6 @@ def _resolve_scanner_area_id_uncached(
     dev_reg = dr.async_get(hass)
     ent_reg = er.async_get(hass)
     area_reg = ar.async_get(hass)
-    areas_sorted = sorted(
-        area_reg.async_list_areas(),
-        key=lambda a: len(a.name),
-        reverse=True,
-    )
     entries_mgr = getattr(hass, "config_entries", None)
     by_uid = getattr(entries_mgr, "async_entry_for_domain_unique_id", None)
     if callable(by_uid):
@@ -532,9 +476,7 @@ def _resolve_scanner_area_id_uncached(
                 continue
             src_dev_id = str(getattr(bt_entry, "data", {}).get("source_device_id") or "").strip()
             if src_dev_id and isinstance(src_dev := dev_reg.async_get(src_dev_id), dr.DeviceEntry):
-                resolved = _resolve_device_area_or_entity_area(src_dev, ent_reg, areas_sorted)
-                if resolved:
-                    return resolved
+                return _resolve_device_area_or_entity_area(src_dev, ent_reg)
             break
     src_low = scanner_source.strip().lower()
     scanner_name, src_int = _lookup_scanner_metadata(
@@ -542,13 +484,13 @@ def _resolve_scanner_area_id_uncached(
     )
     all_devices = list(iter_devices(dev_reg))
 
-    by_mac = _match_device_by_exact_or_adjacent_mac(
-        all_devices, src_low, src_int, ent_reg, areas_sorted
+    matched_mac_dev, by_mac_area = _match_device_by_exact_or_adjacent_mac(
+        all_devices, src_low, src_int, ent_reg
     )
-    if by_mac:
-        return by_mac
+    if matched_mac_dev:
+        return by_mac_area
     return _match_device_or_area_by_name(
-        all_devices, src_low, scanner_name, ent_reg, areas_sorted
+        all_devices, src_low, scanner_name, ent_reg, area_reg.async_list_areas()
     )
 
 
@@ -568,7 +510,7 @@ def clear_scanner_area_cache(hass: HomeAssistant) -> None:
 
 
 def resolve_scanner_area_id(hass: HomeAssistant, scanner_source: str) -> str | None:
-    """Resolve an ESPHome BLE Proxy source to its Home Assistant `area_id` (cached when active)."""
+    """Resolve an ESPHome BLE Proxy source to its Home Assistant `area_id` (256-entry LRU cached when active)."""
     if not scanner_source:
         return None
     domain_data = peek_domain_data(hass)
@@ -581,11 +523,14 @@ def resolve_scanner_area_id(hass: HomeAssistant, scanner_source: str) -> str | N
     )
     if cache_enabled and domain_data is not None:
         cache = domain_data.ble_scanner_cache
-        cached = cache.get(scanner_source)
+        cached = cache.pop(scanner_source, None)
         if cached is not None:
+            cache[scanner_source] = cached
             return None if cached == _UNMAPPED else cached
         resolved = _resolve_scanner_area_id_uncached(hass, scanner_source)
         cache[scanner_source] = resolved if resolved else _UNMAPPED
+        while len(cache) > MAX_BLE_SCANNER_CACHE_ENTRIES:
+            cache.pop(next(iter(cache)))
         return resolved
     return _resolve_scanner_area_id_uncached(hass, scanner_source)
 

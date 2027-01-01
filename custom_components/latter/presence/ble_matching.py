@@ -15,7 +15,7 @@ from homeassistant.helpers import (
 )
 
 from ..hub_registry import peek_domain_data
-from ..identity import iter_devices
+from ..identity import device_mac_candidates, iter_devices, mac_to_int, match_device_by_bt_mac
 from .ble_math import (
     EDDYSTONE_UUID_PREFIX,
     SIGNATURE_CAPTURE_WINDOW_SECONDS,
@@ -28,7 +28,6 @@ from .ble_math import (
 from .ble_registry import (
     SURVEY_RETENTION_SECONDS,
     extract_ibeacon_entity_identity,
-    mac_to_int,
     normalize_uuid_hex,
     parse_ibeacon_identity,
     resolve_scanner_area_id,
@@ -43,7 +42,6 @@ _IBEACON_FULL_BYTES: Final = 22
 _EDDYSTONE_MIN_SVC_BYTES: Final = 12
 _EDDYSTONE_UID_MIN_BYTES: Final = 18
 _EDDYSTONE_FRAME_MASK: Final = 0xF0
-_ESP_ADJACENT_MAC_DELTA: Final = 2
 _MIN_PAIR_SCANNERS: Final = 2
 
 
@@ -95,13 +93,8 @@ def fallback_device_mac_for_entity(
     dev_entry = dr.async_get(hass).async_get(ent_entry.device_id)
     if not isinstance(dev_entry, dr.DeviceEntry):
         return ""
-    for _ct, cv in dev_entry.connections:
-        if mac_to_int(str(cv)) is not None:
-            return str(cv)
-    for _dom, iv in dev_entry.identifiers:
-        if mac_to_int(str(iv)) is not None:
-            return str(iv)
-    return ""
+    candidates = device_mac_candidates(dev_entry)
+    return candidates[0][0] if candidates else ""
 
 
 def parse_explicit_non_entity_target(
@@ -222,18 +215,13 @@ def resolve_scanner_display_name(
         return cached[1]
     resolved = norm
     if (src_int := mac_to_int(norm)) is not None:
-        for dev in iter_devices(dr.async_get(tracker.hass)):
-            for _ct, cv in dev.connections:
-                c_int = mac_to_int(str(cv))
-                if (
-                    c_int is not None
-                    and abs(src_int - c_int) <= _ESP_ADJACENT_MAC_DELTA
-                    and (lbl := str(dev.name_by_user or dev.name or "").strip())
-                ):
-                    resolved = lbl
-                    break
-            if resolved != norm:
-                break
+        matched_dev = match_device_by_bt_mac(
+            iter_devices(dr.async_get(tracker.hass)), norm, src_int
+        )
+        if matched_dev is not None and (
+            lbl := str(matched_dev.name_by_user or matched_dev.name or "").strip()
+        ):
+            resolved = lbl
     if reg_rev >= 0:
         if len(tracker._scanner_name_cache) >= 64:
             tracker._scanner_name_cache.clear()

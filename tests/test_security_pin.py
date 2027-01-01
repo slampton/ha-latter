@@ -11,9 +11,12 @@ import pytest
 
 from custom_components.latter.config_flow import _apply_onboarding_profile_and_defaults
 from custom_components.latter.const import (
+    CONF_ALARM_ENTITIES,
     CONF_DEFAULT_AREA,
     CONF_DEVICE_SLUG,
     CONF_ESPHOME_DEVICE_ID,
+    CONF_GARAGE_ENTITIES,
+    CONF_LOCK_ENTITIES,
     CONF_MA_PLAYER_ENTITY,
     CONF_SECURITY_PIN_HASH,
     CONF_SECURITY_PIN_POLICY,
@@ -39,6 +42,7 @@ from custom_components.latter.protocol_policy import (
     wrap_pin_code,
 )
 from tests.helpers import (
+    TEST_CORE_REV,
     add_mock_entry,
     get_service_calls,
     make_subentry,
@@ -70,8 +74,12 @@ async def test_three_tier_security_pin_policy_and_pbkdf2_verification(
     with pytest.raises(ValueError):
         hash_security_pin("12")  # <4 digits rejected
 
-    # Store system PIN hash in global config
-    get_global_config(hass)[CONF_SECURITY_PIN_HASH] = pin_hash
+    # Store system PIN hash and authorize perimeter entities in Home Hub
+    global_cfg = get_global_config(hass)
+    global_cfg[CONF_SECURITY_PIN_HASH] = pin_hash
+    global_cfg[CONF_LOCK_ENTITIES] = ["lock.front_door"]
+    global_cfg[CONF_ALARM_ENTITIES] = ["alarm_control_panel.home_alarm"]
+    global_cfg[CONF_GARAGE_ENTITIES] = ["cover.garage_door"]
 
     # Stationary hardware manifest with "auto" -> requires PIN on unlock/disarm/open_cover(garage)
     coord.runtime.hello_manifest = {**coord.hardware_manifest, "stationary": 1}
@@ -922,7 +930,7 @@ async def test_hkdf_pin_derivation_persistent_lockout_and_protocol_skew(
                     "w": 466,
                     "h": 466,
                     "shape": "circle",
-                    "core_rev": 2026122803,
+                    "core_rev": TEST_CORE_REV,
                     "proto_rev": SUPPORTED_PROTOCOL_REV + 1,
                     "proto_caps": 3,
                 }
@@ -939,7 +947,7 @@ async def test_hkdf_pin_derivation_persistent_lockout_and_protocol_skew(
                     "w": 466,
                     "h": 466,
                     "shape": "circle",
-                    "core_rev": 2026122803,
+                    "core_rev": TEST_CORE_REV,
                     "proto_rev": SUPPORTED_PROTOCOL_REV,
                     "proto_caps": 3,
                 }

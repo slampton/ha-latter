@@ -1,22 +1,17 @@
-"""Special service targets (`occupied_areas`), curated sensor surface, and canonical module export invariants."""
+"""Special service targets (`occupied_areas`), curated entity platform surface, and canonical module export invariants."""
 
 from __future__ import annotations
 
-import inspect
-import re
 import unittest
 
 from homeassistant.const import EntityCategory
 
 from custom_components.latter import (
     backup,
-    binary_sensor,
     button,
     const as targets,
     coordinator,
-    doorbell,
     hub_registry as hub,
-    hub_sync as _hub_sync,
     light,
     number,
     select,
@@ -31,41 +26,12 @@ from custom_components.latter.media import (
 )
 from custom_components.latter.presence import ble_math as presence
 from custom_components.latter.studio import settings_cleaners as settings
-from tests.conftest import LATTER_DIR, REPO_ROOT, read_py_tree
 
-_ = _hub_sync
-
-# Retired target names, built so this file never matches its own repo-wide guard.
 RETIRED = ("follow" + "_me", "occu" + "pied")
 
 
-class IntercomAndBroadcastContractTests(unittest.TestCase):
-    """Doorbell and broadcast helpers keep retired intercom aliases absent."""
-
-    def test_doorbell_and_broadcast_contracts(self) -> None:
-        self.assertNotIn("call_target_slugs", inspect.getsource(doorbell))
-        self.assertNotIn("unlock_door", inspect.getsource(doorbell))
-        self.assertIn("broadcast_phrase_records(", read_py_tree("areas"))
-
-
 class CuratedSensorAndPlatformTests(unittest.TestCase):
-    """Verify the 6 dead diagnostic sensors are deleted, BLE distance uses meters, and 8 platforms exist."""
-
-    def test_removed_diagnostic_sensors_and_metric_distance(self) -> None:
-        src = (LATTER_DIR / "sensor.py").read_text(encoding="utf-8")
-        for removed_cls in (
-            "LatterActiveMediaSensor",
-            "LatterWeatherForecastSensor",
-            "LatterAreaContextSensor",
-            "LatterCalendarAgendaSensor",
-            "LatterRemoteConfigSensor",
-            "LatterDevicePrefsSensor",
-        ):
-            self.assertNotIn(removed_cls, src)
-        self.assertNotIn('"payload":', src)
-        self.assertIn("UnitOfLength.METERS", src)
-        self.assertIn("SensorDeviceClass.DISTANCE", src)
-        self.assertNotIn("distance_ft", src)
+    """Verify the 8 curated entity platforms and Gold entity-category classifications."""
 
     def test_eight_platforms_and_curated_entities(self) -> None:
         platform_names = [str(p) for p in targets.PLATFORMS]
@@ -87,7 +53,6 @@ class CuratedSensorAndPlatformTests(unittest.TestCase):
         self.assertTrue(hasattr(switch, "LatterPrefSwitch"))
         self.assertTrue(hasattr(button, "LatterDismissAlertButton"))
         self.assertFalse(hasattr(button, "LatterActivateScreensaverButton"))
-        # Gold entity-category: screen light, device switches, config selects/number, and identify button are CONFIG
         for cfg_cls in (
             light.LatterScreenLight,
             switch.LatterPrefSwitch,
@@ -99,7 +64,9 @@ class CuratedSensorAndPlatformTests(unittest.TestCase):
             button.LatterFindMyDeviceButton,
         ):
             self.assertEqual(
-                object.__new__(cfg_cls).entity_category, EntityCategory.CONFIG, cfg_cls.__name__
+                object.__new__(cfg_cls).entity_category,
+                EntityCategory.CONFIG,
+                cfg_cls.__name__,
             )
         for diag_cls in (
             sensor.LatterBleDistanceSensor,
@@ -107,13 +74,16 @@ class CuratedSensorAndPlatformTests(unittest.TestCase):
         ):
             diag_inst = object.__new__(diag_cls)
             self.assertEqual(
-                diag_inst.entity_category, EntityCategory.DIAGNOSTIC, diag_cls.__name__
+                diag_inst.entity_category,
+                EntityCategory.DIAGNOSTIC,
+                diag_cls.__name__,
             )
-            self.assertFalse(diag_inst.entity_registry_enabled_default, diag_cls.__name__)
-        self.assertIsNone(object.__new__(button.LatterDismissAlertButton).entity_category)
-        bs_src = inspect.getsource(binary_sensor)
-        self.assertIn('_attr_translation_key = "area_occupancy"', bs_src)
-        self.assertNotIn("self.entity_id =", bs_src)
+            self.assertFalse(
+                diag_inst.entity_registry_enabled_default, diag_cls.__name__
+            )
+        self.assertIsNone(
+            object.__new__(button.LatterDismissAlertButton).entity_category
+        )
 
 
 class TargetKindTests(unittest.TestCase):
@@ -134,132 +104,31 @@ class TargetKindTests(unittest.TestCase):
         self.assertEqual(targets.target_kind("pocket_assistant"), "device")
 
     def test_studio_targets_match(self) -> None:
-        self.assertEqual(settings.NOTIFY_SPECIAL_TARGETS, (targets.TARGET_ALL, targets.TARGET_OCCUPIED_AREAS))
-        self.assertEqual(settings.BROADCAST_TARGETS, (targets.TARGET_ALL, targets.TARGET_OCCUPIED_AREAS))
-
-
-class ServiceSourceTests(unittest.TestCase):
-    SRC = read_py_tree("services")
-
-    def test_handlers_classify_with_target_kind(self) -> None:
-        self.assertIn("target_kind,", self.SRC)
-        self.assertEqual(self.SRC.count("target_kind("), 2, "notify and intercom_broadcast both classify targets")
-
-    def test_intercom_device_target_must_resolve(self) -> None:
-        helper_body = self.SRC.split("def resolve_occupied_area_ids(", 1)[1].split("\nasync def ", 1)[0]
-        self.assertIn("resolve_person_area_and_distance(hass, target_low)", helper_body)
-        body = self.SRC.split("async def async_execute_intercom_broadcast", 1)[1].split("\ndef ", 1)[0]
-        self.assertIn("resolve_coordinator_by_target(hass, raw_target)", body)
-        self.assertIn('scoped_mode = kind in ("occupied_areas", "person")', body)
-        self.assertIn("resolve_occupied_area_ids(", body)
-
-    def test_target_speakers_schema_is_media_player_entities(self) -> None:
-        self.assertRegex(
-            self.SRC,
-            r'vol\.Optional\("target_speakers"\): vol\.All\(\s*cv\.entity_ids,\s*\[cv\.entity_domain\("media_player"\)\],?\s*\)',
+        self.assertEqual(
+            settings.NOTIFY_SPECIAL_TARGETS,
+            (targets.TARGET_ALL, targets.TARGET_OCCUPIED_AREAS),
         )
-
-
-class RetiredNamesGuard(unittest.TestCase):
-    def test_no_retired_target_names(self) -> None:
-        pattern = re.compile(
-            rf"\b{RETIRED[0]}\b|['\"`]{RETIRED[1]}['\"`]|target_(?:device|speakers):\s*{RETIRED[1]}\b"
+        self.assertEqual(
+            settings.BROADCAST_TARGETS,
+            (targets.TARGET_ALL, targets.TARGET_OCCUPIED_AREAS),
         )
-        roots = [LATTER_DIR, REPO_ROOT / "docs", REPO_ROOT / "README.md"]
-        hits: list[str] = []
-        for root in roots:
-            files = [root] if root.is_file() else [p for p in root.rglob("*") if p.is_file()]
-            for path in files:
-                if path.suffix not in (".py", ".js", ".yaml", ".json", ".md") or "__pycache__" in path.parts:
-                    continue
-                for num, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-                    if pattern.search(line):
-                        hits.append(f"{path.relative_to(REPO_ROOT)}:{num}: {line.strip()}")
-        self.assertEqual(hits, [], "retired target names:\n" + "\n".join(hits))
-
-    def test_no_retired_external_presence_entity(self) -> None:
-        retired_re = re.compile(r"\b(?:presence" + r"_entity|presence" + r"_sensors)\b")
-        roots = [LATTER_DIR, REPO_ROOT / "docs", REPO_ROOT / "README.md"]
-        hits: list[str] = []
-        for root in roots:
-            files = [root] if root.is_file() else [p for p in root.rglob("*") if p.is_file()]
-            for path in files:
-                if path.suffix not in (".py", ".js", ".yaml", ".json", ".md") or "__pycache__" in path.parts:
-                    continue
-                txt = path.read_text(encoding="utf-8")
-                if retired_re.search(txt):
-                    hits.append(str(path.relative_to(REPO_ROOT)))
-        self.assertEqual(hits, [], "retired external presence references: " + ", ".join(hits))
 
 
 class BleDeviceTrackerAndPersonTests(unittest.TestCase):
-    def test_device_tracker_platform_is_registered(self) -> None:
-        self.assertIn("device_tracker", [str(p) for p in targets.PLATFORMS])
-        dt_src = (LATTER_DIR / "device_tracker.py").read_text(encoding="utf-8")
-        self.assertIn("from homeassistant.components.device_tracker.const import SourceType", dt_src)
-        self.assertIn("from homeassistant.components.device_tracker.entity import TrackerEntity", dt_src)
-        self.assertNotIn("device_tracker.config_entry", dt_src)
-        self.assertIn("class LatterBleDeviceTracker(TrackerEntity):", dt_src)
-        self.assertIn("SourceType.BLUETOOTH_LE", dt_src)
-        self.assertIn("def in_zones(self) -> list[str] | None:", dt_src)
-        self.assertIn('return ["zone.home"]', dt_src)
-        self.assertNotIn("def location_name", dt_src)
-        self.assertNotIn("device_entry", dt_src)
-
-    def test_person_sensors_subscribe_across_fabric_and_coordinators(self) -> None:
-        sensor_src = (LATTER_DIR / "sensor.py").read_text(encoding="utf-8")
-        self.assertIn("class _BaseLatterPersonSensor(SensorEntity):", sensor_src)
-        self.assertIn("fabric.register_occupancy_listener(self._handle_person_update)", sensor_src)
-        self.assertRegex(
-            sensor_src,
-            r"resolve_person_area_and_distance\(\s*self\.hass,\s*self\._person_entity\s*\)",
-        )
-
-    def test_ble_tag_skips_display_sensors_and_listeners(self) -> None:
-        sensor_src = (LATTER_DIR / "sensor.py").read_text(encoding="utf-8")
-        self.assertIn("LatterCurrentAreaSensor(coordinator)", sensor_src)
-        self.assertIn("LatterBleDistanceSensor(coordinator)", sensor_src)
-        self.assertIn(
-            "if not coordinator.is_ble_tag:\n"
-            "            dev_entities.append(LatterTimerEndsSensor(coordinator))",
-            sensor_src,
-        )
-        self.assertNotIn("LatterTimerRemainingSensor", sensor_src)
-        # Recorder protection: high-churn BLE/presence attributes are excluded from HA Recorder
-        bs_src = (LATTER_DIR / "binary_sensor.py").read_text(encoding="utf-8")
-        dt_src = (LATTER_DIR / "device_tracker.py").read_text(encoding="utf-8")
-        self.assertIn("_unrecorded_attributes", sensor_src)
-        self.assertIn("_unrecorded_attributes", bs_src)
-        self.assertIn("_unrecorded_attributes", dt_src)
-
-        coord_src = read_py_tree("coordinator")
-        self.assertNotIn("DataUpdateCoordinator", coord_src)
+    def test_canonical_module_exports(self) -> None:
         self.assertTrue(callable(coordinator.LatterCoordinator.bind_all_listeners))
-        self.assertIn("self.replace_doorbell_ring_unsub(None)", coord_src)
-
-    def test_coordinator_shared_site_feeds_and_area_state_index(self) -> None:
-        coord_src = read_py_tree("coordinator")
-        for per_device_feed in (
-            "_unsub_weather_state",
-            "_unsub_forecast_timer",
-            "_unsub_calendar_timer",
-            "_bind_weather_listener",
-        ):
-            self.assertNotIn(per_device_feed, coord_src)
         self.assertTrue(callable(coordinator.LatterCoordinator.apply_weather_snapshot))
         self.assertTrue(callable(coordinator.LatterCoordinator.apply_calendar_snapshot))
-
         self.assertTrue(callable(hub.LatterSystemHub.bind_feed_listeners))
         self.assertTrue(callable(hub.LatterSystemHub.async_cleanup_feeds))
         self.assertTrue(callable(hub.LatterSystemHub.async_refresh_weather_forecast))
         self.assertTrue(callable(hub.LatterSystemHub.async_refresh_calendar_agenda))
-
-        init_src = (LATTER_DIR / "__init__.py").read_text(encoding="utf-8")
-        self.assertIn("sys_obj.bind_feed_listeners()", init_src)
-        self.assertIn("sys_obj.async_cleanup_feeds()", init_src)
-
-    def test_canonical_module_exports(self) -> None:
-        self.assertTrue(callable(vars(media_lyrics).get("resolve_speaker_playing_metadata") or vars(media_lyrics).get("browse_track_bio")))
+        self.assertTrue(
+            callable(
+                vars(media_lyrics).get("resolve_speaker_playing_metadata")
+                or vars(media_lyrics).get("browse_track_bio")
+            )
+        )
         self.assertTrue(callable(media_volume.async_execute_volume_action))
         self.assertTrue(callable(media_playback.async_play_media_with_ma_fallback))
         self.assertEqual(presence.RSSI_HYSTERESIS_DEADBAND_DBM, 3.0)

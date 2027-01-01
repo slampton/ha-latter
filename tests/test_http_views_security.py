@@ -663,7 +663,9 @@ async def test_artwork_camera_map_and_brand_icon_views(
     get_global_config(hass)[CONF_CAMERA_ENTITIES] = ["camera.porch"]
     hass.states.async_set("camera.porch", "streaming", {"friendly_name": "Porch"})
 
-    unlisted_sig = coord.transport.sign_payload_resource("camera:camera.hidden|466|466|circle")
+    unlisted_sig = coord.transport.sign_payload_resource(
+        "camera:camera.hidden|466|466|circle|0|contain"
+    )
     r_unlisted = await cam_view.get(
         _make_get_request(
             f"/api/latter/camera/{coord.device_slug}?entity_id=camera.hidden&w=466&h=466&shape=circle&sig={unlisted_sig}"
@@ -672,7 +674,9 @@ async def test_artwork_camera_map_and_brand_icon_views(
     )
     assert r_unlisted.status == 404
 
-    cam_sig = coord.transport.sign_payload_resource("camera:camera.porch|466|466|circle")
+    cam_sig = coord.transport.sign_payload_resource(
+        "camera:camera.porch|466|466|circle|0|contain"
+    )
     r_bad_rot = await cam_view.get(
         _make_get_request(
             f"/api/latter/camera/{coord.device_slug}?entity_id=camera.porch&w=466&h=466&shape=circle&rot=45&sig={cam_sig}"
@@ -681,9 +685,12 @@ async def test_artwork_camera_map_and_brand_icon_views(
     )
     assert r_bad_rot.status == 400
 
+    cam_rot90_sig = coord.transport.sign_payload_resource(
+        "camera:camera.porch|466|466|circle|90|contain"
+    )
     r_cam_ok = await cam_view.get(
         _make_get_request(
-            f"/api/latter/camera/{coord.device_slug}?entity_id=camera.porch&w=466&h=466&shape=circle&rot=90&sig={cam_sig}"
+            f"/api/latter/camera/{coord.device_slug}?entity_id=camera.porch&w=466&h=466&shape=circle&rot=90&sig={cam_rot90_sig}"
         ),
         coord.device_slug,
     )
@@ -852,7 +859,9 @@ async def test_adversarial_cross_device_replay_query_tamper_and_upload_unauth(
 
     sig_wp_a = coord_a.transport.sign_payload_resource("wallpaper:preset:forest_mountains|466|466|circle|wallpaper")
     sig_art_a = coord_a.transport.sign_payload_resource("artwork|466|466|square")
-    sig_cam_a = coord_a.transport.sign_payload_resource("camera:camera.porch|466|466|circle")
+    sig_cam_a = coord_a.transport.sign_payload_resource(
+        "camera:camera.porch|466|466|circle|0|contain"
+    )
     sig_stream_a = parse_qs(urlsplit(coord_a.transport.build_camera_stream_url()).query)["sig"][0]
     sig_ws_a = coord_a.transport.sign_on_demand_resource("intercom_ws:ic_99")
     sig_tx_a = coord_a.transport.sign_on_demand_resource("intercom_tx:ic_99")

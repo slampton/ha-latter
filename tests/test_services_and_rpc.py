@@ -279,7 +279,7 @@ def test_rpc_slots_parsers_and_receiver_frame_reassembler_edge_cases() -> None:
     assert dedup.feed("a1b2:2|[1,2,3]") is None
     assert dedup.feed('a1b2:3|{"s":""}') is None
     assert dedup.feed('a1b2:4|{"s":"caf\u00e9"}') is None
-    assert dedup.feed('a1b2:5|{"s":"latter.device_hello"}') == (
+    assert dedup.feed('a1b2:5|{"s":"device_hello"}') == (
         "device_hello",
         {},
     )
@@ -1055,8 +1055,9 @@ async def test_rpc_receiver_registry_remove_state_remove_and_dispatch_error(
     entry, _sys_obj, coord = await setup_latter_hub(hass)
     receiver = coord.transport.rpc_receiver
     assert receiver is not None
-    dev_id = receiver.bound_esphome_device_id
-    assert dev_id == coord.esphome_device_id
+    dev_id = coord.esphome_device_id
+    assert dev_id is not None
+    assert get_domain_data(hass).rpc_receivers_by_esphome_id.get(dev_id) is receiver
 
     # 1. Dispatch error inside _async_safe_dispatch logs warning cleanly
     with caplog.at_level(logging.WARNING):
@@ -1079,5 +1080,87 @@ async def test_rpc_receiver_registry_remove_state_remove_and_dispatch_error(
         await hass.async_block_till_done()
     finally:
         esp_entry.runtime_data = orig_rt
+
+    assert await hass.config_entries.async_unload(entry.entry_id) is True
+
+
+async def test_rpc_area_action_device_allowlist_and_kiosk_area_lock(
+    hass: Any, setup_latter_hub: Any
+) -> None:
+    """Verify per-Device entity allowlist branches (shortcuts, camera unlock, Home Hub) and kiosk_area_only lock."""
+    from custom_components.latter.const import (
+        CONF_CAMERA_CONFIGS,
+        CONF_CAMERA_ENTITIES,
+        CONF_DOCK_ITEMS,
+        CONF_HOME_CATEGORIES,
+        CONF_THERMOSTAT_ENTITIES,
+        CONF_VACUUM_ENTITIES,
+    )
+    from tests.helpers import get_service_calls, mock_service, register_entity
+
+    entry, _sys_obj, coord = await setup_latter_hub(hass)
+    dispatcher = get_rpc_dispatcher(hass)
+    calls = get_service_calls(hass)
+    mock_service(hass, "switch", "turn_on", lambda _c: None)
+    mock_service(hass, "climate", "turn_on", lambda _c: None)
+    mock_service(hass, "vacuum", "start", lambda _c: None)
+
+    register_entity(hass, "switch.secret_office", platform="test", area_id="office")
+    hass.states.async_set("switch.secret_office", "off")
+    hass.states.async_set("switch.gate_strike", "off")
+    hass.states.async_set("climate.hall_hvac", "heat")
+    hass.states.async_set("vacuum.downstairs", "docked")
+
+    # Unauthorized cross-Area entity is rejected
+    with pytest.raises(ServiceValidationError):
+        await dispatcher._rpc_area_action(
+            coord, {"entity_id": "switch.secret_office", "action": "turn_on"}
+        )
+
+    # Configured dock entity shortcut, visible camera unlock_entity, and enabled Home Hub tabs are authorized
+    global_cfg = get_global_config(hass)
+    global_cfg[CONF_CAMERA_ENTITIES] = ["camera.gate"]
+    global_cfg[CONF_CAMERA_CONFIGS] = {"camera.gate": {"unlock_entity": "switch.gate_strike"}}
+    global_cfg[CONF_THERMOSTAT_ENTITIES] = ["climate.hall_hvac"]
+    global_cfg[CONF_VACUUM_ENTITIES] = ["vacuum.downstairs"]
+    async with coord.config_lock:
+        coord.update_device_config(
+            {
+                **coord.device_data,
+                "security_pin_policy": "allow",
+                CONF_HOME_CATEGORIES: "thermostat,vacuum",
+                CONF_DOCK_ITEMS: [
+                    {"kind": "entity", "target": "switch.secret_office"},
+                    {"kind": "route", "target": "app:home_hub"},
+                ],
+                "kiosk_area_only": True,
+            },
+            mark_applied=True,
+        )
+
+    await dispatcher._rpc_area_action(
+        coord, {"entity_id": "switch.secret_office", "action": "turn_on"}
+    )
+    await dispatcher._rpc_area_action(
+        coord, {"entity_id": "switch.gate_strike", "action": "turn_on"}
+    )
+    await dispatcher._rpc_area_action(
+        coord, {"entity_id": "climate.hall_hvac", "action": "turn_on"}
+    )
+    await dispatcher._rpc_area_action(
+        coord, {"entity_id": "vacuum.downstairs", "action": "start"}
+    )
+    assert any(c.domain == "vacuum" and c.service == "start" for c in calls)
+
+    # kiosk_area_only blocks set_active_area and area_action Area switching
+    with pytest.raises(ServiceValidationError):
+        await dispatcher._rpc_set_active_area(coord, {"area_id": "kitchen"})
+    with pytest.raises(ServiceValidationError):
+        await dispatcher._rpc_area_action(
+            coord,
+            {"area_id": "kitchen", "entity_id": "switch.secret_office", "action": "turn_on"},
+        )
+    await dispatcher._rpc_area_browse(coord, {"mode": "entities", "area_id": "kitchen"})
+    assert coord.presence.active_area_id != "kitchen"
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True

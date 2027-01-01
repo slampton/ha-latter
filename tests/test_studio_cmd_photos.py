@@ -11,8 +11,13 @@ from custom_components.latter.const import (
     DAY_NIGHT_SKY_PRESET_ID,
     STUDIO_REV,
 )
-from custom_components.latter.wallpapers.store import save_uploaded_photo_bytes
-from tests.helpers import call_ws, ensure_area, make_jpeg_bytes, make_ws_connection
+from tests.helpers import (
+    call_ws,
+    ensure_area,
+    make_jpeg_bytes,
+    make_ws_connection,
+    save_test_photo_bytes,
+)
 
 
 async def test_studio_commands_photo_library_pools_and_media_import(
@@ -95,7 +100,7 @@ async def test_studio_commands_photo_library_pools_and_media_import(
 
     sample_jpg = make_jpeg_bytes(64, 64, (80, 120, 200))
     dev_photo_rec = await hass.async_add_executor_job(
-        lambda: save_uploaded_photo_bytes(
+        lambda: save_test_photo_bytes(
             hass, "dev_bg.jpg", sample_jpg, collection_id=col_id
         )
     )
@@ -396,11 +401,30 @@ async def test_photo_mutations_notify_studio_subscribers_without_waking_occupanc
     assert pushed
     assert any("photo_collections" in ev for ev in pushed)
 
-    # Assigning collection and deleting it acquires `coord.config_lock` while pruning
+    # Assigning collection to both a Device Group baseline and Device, then deleting it, prunes both
     await call_ws(
         hass,
         conn,
         43,
+        "latter/system/command",
+        command="update_group_baseline",
+        payload={
+            "group_id": "wall_panels",
+            "include_display": True,
+            "config": {
+                "wallpaper_mode": "collection",
+                "wallpaper_collection": col_id,
+                "screensaver_photo_mode": "collection",
+                "screensaver_photo_collection": col_id,
+            },
+        },
+        studio_rev=STUDIO_REV,
+    )
+    assert not conn.errors
+    await call_ws(
+        hass,
+        conn,
+        44,
         "latter/device/command",
         subentry_id=coord.subentry_id,
         command="set_device_photo_pool",
@@ -418,7 +442,7 @@ async def test_photo_mutations_notify_studio_subscribers_without_waking_occupanc
         await call_ws(
             hass,
             conn,
-            44,
+            45,
             "latter/system/command",
             command="delete_photo_collection",
             payload={"collection_id": col_id},
@@ -427,6 +451,45 @@ async def test_photo_mutations_notify_studio_subscribers_without_waking_occupanc
     assert not conn.errors
     assert occ_hits == 0
     assert lock_held_on_prune == [True]
+
+    # Deleting a custom photo referenced in a Device Group baseline prunes the baseline too
+    uploaded = await hass.async_add_executor_job(
+        lambda: save_test_photo_bytes(
+            hass, "group_prune.jpg", make_jpeg_bytes(64, 64)
+        )
+    )
+    pid = str(uploaded["id"])
+    await call_ws(
+        hass,
+        conn,
+        46,
+        "latter/system/command",
+        command="update_group_baseline",
+        payload={
+            "group_id": "wall_panels",
+            "include_display": True,
+            "config": {
+                "wallpaper_mode": "single",
+                "wallpaper_source": pid,
+                "wallpaper_favorites": [pid],
+                "screensaver_photo_mode": "single",
+                "screensaver_photo_source": pid,
+                "screensaver_photo_ids": [pid],
+            },
+        },
+        studio_rev=STUDIO_REV,
+    )
+    assert not conn.errors
+    await call_ws(
+        hass,
+        conn,
+        47,
+        "latter/system/command",
+        command="delete_photo",
+        payload={"photo_id": pid},
+        studio_rev=STUDIO_REV,
+    )
+    assert not conn.errors
 
     conn.subscriptions.pop(40)()
     unsub_occ()

@@ -449,20 +449,20 @@ async def test_device_tracker_no_force_update_and_area_index_ignores_non_control
     coord.async_set_active_area("garage", sync_device_registry=False)
     await hass.async_block_till_done()
 
-    # 1) LatterBleDeviceTracker overrides TrackerEntity.force_update -> False and skips identical writes
+    # 1) LatterBleDeviceTracker keeps TrackerEntity.force_update -> False and skips identical writes
     tracker_ent = LatterBleDeviceTracker(coord)
     tracker_ent.hass = hass
-    assert tracker_ent.force_update is False
+    assert not tracker_ent.force_update
     write_calls: list[int] = []
     with patch.object(tracker_ent, "async_write_ha_state", side_effect=lambda: write_calls.append(1)):
-        tracker_ent._handle_tracker_update()
-        tracker_ent._handle_tracker_update()
-        tracker_ent._handle_tracker_update()
+        tracker_ent._handle_coordinator_update()
+        tracker_ent._handle_coordinator_update()
+        tracker_ent._handle_coordinator_update()
         assert len(write_calls) == 1
 
         ensure_area(hass, "Kitchen", area_id="kitchen")
         coord.async_set_active_area("kitchen", sync_device_registry=False)
-        tracker_ent._handle_tracker_update()
+        tracker_ent._handle_coordinator_update()
         assert len(write_calls) == 2
 
     # 2) AreaStateIndex ignores device_tracker.* changes in active Area (preventing 5 Hz feedback loops),

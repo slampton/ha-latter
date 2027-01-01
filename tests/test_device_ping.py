@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
 import unittest
 
 from custom_components.latter import PING_ACTION, async_ping_bound_devices
-
-REPO_ROOT = Path(__file__).resolve().parent.parent
+from custom_components.latter.protocol_specs import PROTOCOL_V1_DATA
 
 
 class TestPingBoundDevices(unittest.TestCase):
@@ -36,19 +34,25 @@ class TestPingBoundDevices(unittest.TestCase):
         return pinged, calls, errors
 
     def test_pings_each_online_device(self) -> None:
-        pinged, calls, errors = self._run(["dev_a", "dev_b"], {"dev_a": "pocket", "dev_b": "desk"})
+        pinged, calls, errors = self._run(
+            ["dev_a", "dev_b"], {"dev_a": "pocket", "dev_b": "desk"}
+        )
         self.assertEqual(pinged, ["pocket_latter_ping", "desk_latter_ping"])
         self.assertEqual(calls, pinged)
         self.assertEqual(errors, [])
 
     def test_skips_offline_unbound_and_duplicate_devices(self) -> None:
-        pinged, calls, _ = self._run(["dev_a", None, "", "dev_offline", "dev_a"], {"dev_a": "pocket"})
+        pinged, calls, _ = self._run(
+            ["dev_a", None, "", "dev_offline", "dev_a"], {"dev_a": "pocket"}
+        )
         self.assertEqual(pinged, ["pocket_latter_ping"])
         self.assertEqual(calls, ["pocket_latter_ping"])
 
     def test_one_failure_does_not_stop_the_rest(self) -> None:
         pinged, calls, errors = self._run(
-            ["dev_a", "dev_b"], {"dev_a": "pocket", "dev_b": "desk"}, failing={"pocket_latter_ping"}
+            ["dev_a", "dev_b"],
+            {"dev_a": "pocket", "dev_b": "desk"},
+            failing={"pocket_latter_ping"},
         )
         self.assertEqual(calls, ["pocket_latter_ping", "desk_latter_ping"])
         self.assertEqual(pinged, ["desk_latter_ping"])
@@ -58,22 +62,10 @@ class TestPingBoundDevices(unittest.TestCase):
         pinged, calls, errors = self._run([], {})
         self.assertEqual((pinged, calls, errors), ([], [], []))
 
-    def test_action_matches_firmware(self) -> None:
-        """The firmware's latter_ping action (id latter_ping_action) is what answers with a hello."""
+    def test_action_matches_protocol_contract(self) -> None:
+        """`PING_ACTION` matches the canonical Protocol v1 `latter_ping` device action."""
         self.assertEqual(PING_ACTION, "latter_ping")
-        core_repo = REPO_ROOT.parent / "esphome-latter-core"
-        core_root = core_repo / "modules"
-        candidate = core_root / "system_core.yaml"
-        if candidate.exists():
-            text = candidate.read_text(encoding="utf-8")
-            self.assertIn("- action: latter_ping", text)
-            block = text.split("- action: latter_ping", 1)[1].split("- action:", 1)[0]
-            self.assertIn("on_api_ping()", block)
-            rt_cpp = core_repo / "components" / "latter_core" / "latter_runtime.cpp"
-            self.assertTrue(rt_cpp.exists())
-            rt_text = rt_cpp.read_text(encoding="utf-8")
-            ping_fn = rt_text.split("void LatterRuntime::on_api_ping()", 1)[1].split("\nvoid ", 1)[0]
-            self.assertIn("send_device_hello_()", ping_fn)
+        self.assertIn(PING_ACTION, PROTOCOL_V1_DATA["device_actions"])
 
 
 if __name__ == "__main__":

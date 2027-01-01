@@ -8,16 +8,22 @@ from homeassistant.components.light import LightEntity
 from homeassistant.components.light.const import ATTR_BRIGHTNESS, ColorMode
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import LatterCoordinator
+from .entity import LatterEntity, register_subentry_platform_entities
 from .hub_registry import LatterSystemHub
 
 PARALLEL_UPDATES = 0
 _MAX_HA_BRIGHTNESS = 255
 _MAX_BRIGHTNESS_PCT = 100
+
+
+def _build_device_lights(coordinator: LatterCoordinator) -> list[LightEntity]:
+    if coordinator.is_ble_tag:
+        return []
+    return [LatterScreenLight(coordinator)]
 
 
 async def async_setup_entry(
@@ -26,36 +32,23 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up `light.<device_slug>_screen` for each display Device subentry."""
-    coordinators: list[LatterCoordinator] = list(entry.runtime_data.coordinators.values())
-
-    for coordinator in coordinators:
-        if coordinator.is_ble_tag:
-            continue
-        async_add_entities(
-            [LatterScreenLight(coordinator)],
-            config_subentry_id=coordinator.subentry_id,
-        )
+    _ = hass
+    register_subentry_platform_entities(entry, async_add_entities, _build_device_lights)
 
 
-class LatterScreenLight(LightEntity):
+class LatterScreenLight(LatterEntity, LightEntity):
     """Exposes `light.<device_slug>_screen` with `1..100%` brightness and radio-honest availability."""
 
-    _attr_has_entity_name = True
-    _attr_should_poll = False
     _attr_entity_category = EntityCategory.CONFIG
-    _attr_translation_key = "screen"
     _attr_color_mode = ColorMode.BRIGHTNESS
 
     def __init__(self, coordinator: LatterCoordinator) -> None:
         """Initialize the Screen light entity."""
-        self.coordinator = coordinator
+        super().__init__(coordinator, "screen")
         self._attr_supported_color_modes = {ColorMode.BRIGHTNESS}
-        self._attr_unique_id = f"{coordinator.subentry_id}_screen"
 
-    @property
-    def device_info(self) -> DeviceInfo:
-        """Return canonical Latter `DeviceInfo`."""
-        return self.coordinator.get_device_info()
+    def _build_state_snapshot(self) -> tuple[Any, ...]:
+        return (self.available, self.is_on, self.brightness)
 
     @property
     def available(self) -> bool:
@@ -81,22 +74,6 @@ class LatterScreenLight(LightEntity):
                 ),
             ),
         )
-
-    async def async_added_to_hass(self) -> None:
-        """Subscribe to coordinator updates."""
-        self.async_on_remove(
-            self.coordinator.async_add_listener(self._handle_coordinator_update)
-        )
-
-    @callback
-    def async_entity_id_changed(self, old_entity_id: str) -> None:
-        """Opt into Home Assistant in-place entity_id rename without platform re-add."""
-        _ = old_entity_id
-
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        """Write updated screen state to Home Assistant."""
-        self.async_write_ha_state()
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Wake the screen and optionally update display brightness."""

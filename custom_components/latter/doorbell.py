@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+from collections import deque
 import contextlib
+from dataclasses import dataclass, field
 import logging
-import math
+import secrets
 import time
 from typing import Any, Final
+from weakref import WeakKeyDictionary
 
 from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
@@ -17,10 +19,13 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import dt as dt_util
 
-from .hub_registry import get_area_state_index, resolve_entity_display_name
+from .cameras.capabilities import (
+    resolve_camera_label,
+    resolve_doorbell_targets as resolve_doorbell_targets,
+)
 from .identity import esphome_service
 from .media.tts_queue import async_announce_on_targets, resolve_default_tts_entity
-from .protocol_codec import utf8_safe_truncate
+from .protocol_codec import parse_opt_float, utf8_safe_truncate
 from .protocol_specs import PROTOCOL_LIMITS
 
 _LOGGER = logging.getLogger(__name__)
@@ -68,54 +73,136 @@ _DOOR_SPK_DONE_STATES: Final[frozenset[str]] = frozenset(
 )
 
 
-def resolve_doorbell_targets(
-    hass: HomeAssistant,
-    camera_entity_id: str | None,
-    volume_overrides: Mapping[str, str] | None = None,
-) -> dict[str, Any]:
-    """Resolve the door speaker `media_player` for a camera strictly by explicit override or exact `device_id`."""
-    info: dict[str, Any] = {
-        "camera_entity": "",
-        "friendly_name": "Camera",
-        "door_speaker": "",
-        "platform": "",
-        "tts_lead_in": False,
-        "area_id": "",
-    }
-    if not camera_entity_id:
-        return info
+@dataclass(slots=True)
+class _SpeakerLeaseState:
+    """Per-entity lock, active lease tokens, and original pre-boost volume."""
 
-    cam_ent = camera_entity_id.strip()
-    info["camera_entity"] = cam_ent
-    cam_state = hass.states.get(cam_ent)
-    if cam_state is not None:
-        info["friendly_name"] = resolve_entity_display_name(hass, cam_ent, cam_state)
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    leases: set[str] = field(default_factory=set)
+    original_vol: float | None = None
+    quick_reply_tokens: deque[str] = field(default_factory=deque)
 
-    if volume_overrides and cam_ent in volume_overrides:
-        mapped_spk = str(volume_overrides[cam_ent]).strip()
-        if mapped_spk.startswith("media_player."):
-            info["door_speaker"] = mapped_spk
 
-    ent_reg = er.async_get(hass)
-    cam_entry = ent_reg.async_get(cam_ent)
-    if cam_entry is not None:
-        info["platform"] = str(cam_entry.platform or "")
-        if cam_entry.device_id and not info["door_speaker"]:
-            for sib in er.async_entries_for_device(ent_reg, cam_entry.device_id):
-                if not sib.disabled_by and sib.domain == "media_player":
-                    info["door_speaker"] = sib.entity_id
-                    break
+class DoorSpeakerVolumeLease:
+    """Refcounted per-speaker volume boost/restore manager preventing Quick Reply vs 2-way races."""
 
-    spk_entry = (
-        ent_reg.async_get(info["door_speaker"]) if info["door_speaker"] else None
-    )
-    info["tts_lead_in"] = info["platform"] == "unifiprotect" or bool(
-        spk_entry is not None and spk_entry.platform == "unifiprotect"
-    )
-    info["area_id"] = (
-        get_area_state_index(hass).resolve_entity_area_id(cam_ent) or ""
-    )
-    return info
+    def __init__(self, hass: HomeAssistant) -> None:
+        """Bind volume lease manager to `hass`."""
+        self._hass = hass
+        self._speakers: dict[str, _SpeakerLeaseState] = {}
+
+    def _state_for(self, door_spk: str) -> _SpeakerLeaseState:
+        st = self._speakers.get(door_spk)
+        if st is None:
+            st = _SpeakerLeaseState()
+            self._speakers[door_spk] = st
+        return st
+
+    async def async_acquire(
+        self, door_spk: str, *, quick_reply: bool = False
+    ) -> tuple[str, float | None]:
+        """Acquire a volume lease on `door_spk`, boosting `< 0.25 -> 0.80` once on first lease."""
+        clean_spk = str(door_spk or "").strip()
+        if not clean_spk:
+            return ("", None)
+        entry = self._state_for(clean_spk)
+        lease_id = f"vol_{secrets.token_hex(6)}"
+        async with entry.lock:
+            if not entry.leases:
+                entry.original_vol = None
+                mp_st = self._hass.states.get(clean_spk)
+                f_vol = (
+                    parse_opt_float(mp_st.attributes.get("volume_level"))
+                    if mp_st is not None
+                    else None
+                )
+                if f_vol is not None and f_vol < _MIN_DOOR_SPEAKER_VOL:
+                    try:
+                        await self._hass.services.async_call(
+                            "media_player",
+                            "volume_set",
+                            {
+                                ATTR_ENTITY_ID: clean_spk,
+                                "volume_level": _BOOSTED_DOOR_SPEAKER_VOL,
+                            },
+                            blocking=True,
+                        )
+                        entry.original_vol = f_vol
+                    except Exception as err:  # noqa: BLE001
+                        _LOGGER.debug(
+                            "Doorbell speaker volume boost on %s skipped: %s",
+                            clean_spk,
+                            err,
+                        )
+            entry.leases.add(lease_id)
+            if quick_reply and entry.original_vol is not None:
+                entry.quick_reply_tokens.append(lease_id)
+            return (lease_id, entry.original_vol)
+
+    async def async_release(
+        self,
+        door_spk: str,
+        lease_id: str | None = None,
+        *,
+        fallback_vol: float | None = None,
+        stop_media: bool = False,
+    ) -> None:
+        """Release one lease on `door_spk`, restoring pre-boost volume when the last lease ends."""
+        clean_spk = str(door_spk or "").strip()
+        if not clean_spk:
+            return
+        entry = self._state_for(clean_spk)
+        async with entry.lock:
+            tok = lease_id
+            if not tok and entry.quick_reply_tokens:
+                tok = entry.quick_reply_tokens.popleft()
+            if tok:
+                entry.leases.discard(tok)
+                with contextlib.suppress(ValueError):
+                    entry.quick_reply_tokens.remove(tok)
+            if stop_media and not entry.leases:
+                with contextlib.suppress(Exception):
+                    await self._hass.services.async_call(
+                        "media_player",
+                        "media_stop",
+                        {ATTR_ENTITY_ID: clean_spk},
+                        blocking=False,
+                    )
+            if entry.leases:
+                return
+            restore_vol = (
+                entry.original_vol if entry.original_vol is not None else fallback_vol
+            )
+            entry.original_vol = None
+            entry.quick_reply_tokens.clear()
+            if restore_vol is not None:
+                try:
+                    await self._hass.services.async_call(
+                        "media_player",
+                        "volume_set",
+                        {ATTR_ENTITY_ID: clean_spk, "volume_level": restore_vol},
+                        blocking=False,
+                    )
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.debug(
+                        "Doorbell speaker volume restore on %s skipped: %s",
+                        clean_spk,
+                        err,
+                    )
+
+
+_VOLUME_LEASES: WeakKeyDictionary[HomeAssistant, DoorSpeakerVolumeLease] = (
+    WeakKeyDictionary()
+)
+
+
+def get_door_speaker_volume_lease(hass: HomeAssistant) -> DoorSpeakerVolumeLease:
+    """Return the per-`HomeAssistant` shared `DoorSpeakerVolumeLease` coordinator."""
+    mgr = _VOLUME_LEASES.get(hass)
+    if mgr is None:
+        mgr = DoorSpeakerVolumeLease(hass)
+        _VOLUME_LEASES[hass] = mgr
+    return mgr
 
 
 def _entry_matches_ring_sensor(reg_ent: er.RegistryEntry) -> bool:
@@ -174,49 +261,6 @@ def resolve_doorbell_ring_entities(
     return ring_to_cam
 
 
-async def _async_boost_door_speaker_if_quiet(
-    hass: HomeAssistant, door_spk: str
-) -> float | None:
-    mp_st = hass.states.get(door_spk)
-    if mp_st is None:
-        return None
-    cur_vol = mp_st.attributes.get("volume_level")
-    if cur_vol is None or isinstance(cur_vol, bool):
-        return None
-    try:
-        f_vol = float(cur_vol)
-    except (TypeError, ValueError):
-        return None
-    if math.isfinite(f_vol) and f_vol < _MIN_DOOR_SPEAKER_VOL:
-        try:
-            await hass.services.async_call(
-                "media_player",
-                "volume_set",
-                {ATTR_ENTITY_ID: door_spk, "volume_level": _BOOSTED_DOOR_SPEAKER_VOL},
-                blocking=True,
-            )
-            return f_vol
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("Doorbell speaker volume boost on %s skipped: %s", door_spk, err)
-    return None
-
-
-async def _async_restore_door_speaker_volume(
-    hass: HomeAssistant, door_spk: str, prev_vol: float | None
-) -> None:
-    if not door_spk or prev_vol is None:
-        return
-    try:
-        await hass.services.async_call(
-            "media_player",
-            "volume_set",
-            {ATTR_ENTITY_ID: door_spk, "volume_level": prev_vol},
-            blocking=False,
-        )
-    except Exception as err:  # noqa: BLE001
-        _LOGGER.debug("Doorbell speaker volume restore on %s skipped: %s", door_spk, err)
-
-
 async def async_speak_to_doorbell_speaker(
     hass: HomeAssistant,
     door_spk: str,
@@ -225,12 +269,16 @@ async def async_speak_to_doorbell_speaker(
     tts_lead_in: bool = False,
     reraise: bool = False,
 ) -> float | None:
-    """Statelessly boost a quiet door speaker, play TTS, and return prior volume if boosted."""
+    """Acquire a refcounted door-speaker volume boost lease, play TTS, and return prior volume if boosted."""
     clean_spk = str(door_spk or "").strip()
     spoken_text = (message or "").strip() or _DEFAULT_QUICK_REPLY
     if not clean_spk:
         return None
-    prev_vol = await _async_boost_door_speaker_if_quiet(hass, clean_spk)
+    lease_mgr = get_door_speaker_volume_lease(hass)
+    lease_id, prev_vol = await lease_mgr.async_acquire(clean_spk, quick_reply=True)
+    if prev_vol is None and lease_id:
+        await lease_mgr.async_release(clean_spk, lease_id)
+        lease_id = ""
     tts_text = f"... {spoken_text}" if tts_lead_in else spoken_text
     tts_ent = resolve_default_tts_entity(hass)
     try:
@@ -243,13 +291,15 @@ async def async_speak_to_doorbell_speaker(
         )
     except (HomeAssistantError, ServiceValidationError) as err:
         _LOGGER.debug("Doorbell TTS announce to %s failed: %s", clean_spk, err)
-        await _async_restore_door_speaker_volume(hass, clean_spk, prev_vol)
+        if lease_id:
+            await lease_mgr.async_release(clean_spk, lease_id)
         if reraise:
             raise
         return None
     except Exception as err:  # noqa: BLE001
         _LOGGER.debug("Doorbell TTS announce to %s failed: %s", clean_spk, err)
-        await _async_restore_door_speaker_volume(hass, clean_spk, prev_vol)
+        if lease_id:
+            await lease_mgr.async_release(clean_spk, lease_id)
         return None
     return prev_vol
 
@@ -261,16 +311,17 @@ def async_schedule_door_speaker_restore(
     message: str,
     prev_vol: float | None,
 ) -> None:
-    """Restore a temporarily boosted door speaker after stateless Studio quick-reply TTS ends."""
+    """Release a quick-reply door-speaker volume lease after TTS playback finishes."""
     clean_spk = str(door_spk or "").strip()
     if not clean_spk or prev_vol is None:
         return
     spoken_text = (message or "").strip() or _DEFAULT_QUICK_REPLY
     max_wait_s = max(2.2, min(12.0, len(spoken_text) * 0.1 + 2.0))
+    lease_mgr = get_door_speaker_volume_lease(hass)
 
     async def _restore_after_tts() -> None:
         await _async_wait_door_speaker_done(hass, clean_spk, max_wait_s)
-        await _async_restore_door_speaker_volume(hass, clean_spk, prev_vol)
+        await lease_mgr.async_release(clean_spk, fallback_vol=prev_vol)
 
     coordinator.create_background_task(
         _restore_after_tts(),
@@ -347,23 +398,6 @@ def _is_valid_ring_transition(event: Event[EventStateChangedData]) -> str | None
     return str(entity_id)
 
 
-def _resolve_doorbell_camera_label(coordinator: Any, cam_ent: str) -> str:
-    cam_configs = coordinator.prefs.camera_configs
-    if isinstance(cam_configs, dict):
-        cfg = cam_configs.get(cam_ent)
-        if isinstance(cfg, dict):
-            custom = str(cfg.get("label") or "").strip()
-            if custom:
-                return custom
-    cam_st = coordinator.hass.states.get(cam_ent)
-    return resolve_entity_display_name(
-        coordinator.hass,
-        cam_ent,
-        cam_st,
-        fallback=cam_ent.split(".", 1)[-1].replace("_", " ").title(),
-    )
-
-
 @callback
 def bind_coordinator_doorbell_listener(coordinator: Any) -> None:
     """Auto-detect sibling doorbell ring / visitor entities on configured cameras and subscribe."""
@@ -406,7 +440,9 @@ def bind_coordinator_doorbell_listener(coordinator: Any) -> None:
             return
         cooldowns[cam_ent] = now_mono + _RING_COOLDOWN_S
 
-        cam_friendly = _resolve_doorbell_camera_label(coordinator, cam_ent)
+        cam_friendly = resolve_camera_label(
+            coordinator.hass, cam_ent, coordinator.prefs.camera_configs
+        )
         title = "Doorbell Ringing"
         message = f"Visitor at {cam_friendly}"
         # D-068: Critical doorbell rings break through Bedtime; explicit DND (D-076) still silences chime.

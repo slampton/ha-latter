@@ -11,9 +11,7 @@ from tests.helpers.paths import (
     LATTER_DIR,
     NODE_BIN,
     REPO_ROOT,
-    read_py_tree,
-    read_studio_js_bundle,
-    read_ts_tree,
+    TEST_CORE_REV,
     run_studio_node_esm,
 )
 
@@ -27,10 +25,10 @@ _LAZY_EXPORTS: dict[str, str] = {
     "make_jpeg_bytes": "tests.helpers.ble_and_ws",
     "make_ws_connection": "tests.helpers.ble_and_ws",
     "mock_clientsession_get": "tests.helpers.ble_and_ws",
+    "save_test_photo_bytes": "tests.helpers.ble_and_ws",
     "seed_ble_proxies": "tests.helpers.ble_and_ws",
     "FakeEspHomeRuntimeData": "tests.helpers.ha_setup",
     "RecordedServiceCall": "tests.helpers.ha_setup",
-    "TEST_CORE_REV": "tests.helpers.ha_setup",
     "TEST_NOISE_PSK": "tests.helpers.ha_setup",
     "TEST_NOISE_PSK_B64": "tests.helpers.ha_setup",
     "add_mock_entry": "tests.helpers.ha_setup",
@@ -74,9 +72,7 @@ __all__ = [
     "LATTER_DIR",
     "NODE_BIN",
     "REPO_ROOT",
+    "TEST_CORE_REV",
     *_LAZY_EXPORTS.keys(),
-    "read_py_tree",
-    "read_studio_js_bundle",
-    "read_ts_tree",
     "run_studio_node_esm",
 ]

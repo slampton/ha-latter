@@ -1293,7 +1293,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
 
         # Device snapshot errors: CameraFetchError (502) and CameraTranscodeError (422)
         broken_sig = coord.transport.sign_payload_resource(
-            "camera:camera.broken|466|466|circle"
+            "camera:camera.broken|466|466|circle|0|contain"
         )
         r_fetch_502 = await snap_view.get(
             _make_get_request(
@@ -1304,7 +1304,7 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
         assert r_fetch_502.status == 502
 
         corrupt_sig = coord.transport.sign_payload_resource(
-            "camera:camera.corrupt|466|466|circle"
+            "camera:camera.corrupt|466|466|circle|0|contain"
         )
         r_trans_422 = await snap_view.get(
             _make_get_request(

@@ -355,6 +355,11 @@ _DEV_KNOWN_OPTION_KEYS: Final[frozenset[str]] = (
 )
 
 
+SUBENTRY_VERSION_META_KEYS: Final[frozenset[str]] = frozenset(
+    {"device_config_rev", "prefs_seq", "prefs_key_seq"}
+)
+
+
 def _parse_nonneg_kb(val: Any) -> int | None:
     parsed = parse_opt_round_int(val)
     return parsed if parsed is not None and parsed >= 0 else None
@@ -370,7 +375,8 @@ def _diff_option_data_keys(
     return {
         k
         for k in (set(prev_data) | set(new_data))
-        if prev_data.get(k) != new_data.get(k)
+        if k not in SUBENTRY_VERSION_META_KEYS
+        and prev_data.get(k) != new_data.get(k)
     }
 
 

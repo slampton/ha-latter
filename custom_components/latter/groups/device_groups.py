@@ -90,6 +90,8 @@ from ..presence.ble_math import (
     DWELL_MAX_S as _DWELL_MAX_S,
     DWELL_MIN_S as _DWELL_MIN_S,
 )
+from ..protocol_codec import parse_bool, parse_int
+from ..protocol_policy import SECURITY_PIN_POLICIES
 from ..protocol_specs import (
     DEVICE_PREF_KEYS,
     DEVICE_PREF_SPEC_MAP,
@@ -304,12 +306,6 @@ def default_group_baseline_config(
     return base
 
 
-def _coerce_bool_field(val: object) -> bool:
-    if isinstance(val, str):
-        return val.strip().lower() in ("1", "true", "on", "yes")
-    return bool(val)
-
-
 def _safe_norm_csv(raw: object, norm_fn: Any, fallback: str) -> str:
     try:
         return str(norm_fn(raw))
@@ -328,6 +324,10 @@ def _dedup_prefixed_list(raw: object, prefix: str, limit: int) -> list[str]:
     return out[:limit]
 
 
+_PHOTO_POOL_MODES: Final[frozenset[str]] = frozenset(
+    {"off", "single", "collection", "custom"}
+)
+
 _CSV_KEY_NORMS: Final[dict[str, tuple[Any, str]]] = {
     CONF_AREA_CATEGORIES: (normalize_area_categories, DEFAULT_AREA_CATEGORIES),
     CONF_HOME_CATEGORIES: (normalize_home_categories, DEFAULT_HOME_CATEGORIES),
@@ -336,98 +336,78 @@ _CSV_KEY_NORMS: Final[dict[str, tuple[Any, str]]] = {
     CONF_ACTIVITY_SOURCES: (normalize_activity_sources, DEFAULT_ACTIVITY_SOURCES),
 }
 
+_ENTITY_LIST_KEY_SPECS: Final[dict[str, tuple[str, int]]] = {
+    CONF_SCREENSAVER_CAMERA_GRID_ENTITIES: ("camera.", MAX_SCREENSAVER_CAMERA_GRID),
+    CONF_BROADCAST_SPEAKER_ENTITIES: ("media_player.", _MAX_BROADCAST_SPKS),
+    CONF_CAMERA_VISIBLE_ENTITIES: ("camera.", _MAX_CAM_LIST),
+    CONF_CAMERA_CAROUSEL_ENTITIES: ("camera.", _MAX_CAM_LIST),
+}
 
-def _resolve_display_key_value(data: Mapping[str, Any], key: str) -> tuple[bool, Any]:
-    matched = True
-    val: Any = None
-    if key == CONF_WALLPAPER_MODE:
-        raw_wm = str(data.get(CONF_WALLPAPER_MODE) or "").strip().lower()
-        val = raw_wm if raw_wm in ("off", "single", "collection", "custom") else DEFAULT_WALLPAPER_MODE
-    elif key in (CONF_WALLPAPER_SOURCE, CONF_SCREENSAVER_PHOTO_SOURCE):
-        val = str(data.get(key) or "").strip()
-    elif key == CONF_WALLPAPER_COLLECTION:
-        val = str(data.get(key) or DEFAULT_WALLPAPER_COLLECTION).strip()
-    elif key == CONF_SCREENSAVER_PHOTO_COLLECTION:
-        val = str(data.get(key, DEFAULT_SCREENSAVER_PHOTO_COLLECTION) or DEFAULT_SCREENSAVER_PHOTO_COLLECTION).strip()
-    elif key in (CONF_WALLPAPER_CYCLE_MINUTES, CONF_SCREENSAVER_CYCLE_MINUTES):
-        dflt = DEFAULT_WALLPAPER_CYCLE_MINUTES if key == CONF_WALLPAPER_CYCLE_MINUTES else DEFAULT_SCREENSAVER_CYCLE_MINUTES
-        try:
-            val = max(0, int(data.get(key, dflt) if key in data else dflt))
-        except (TypeError, ValueError):
-            val = 0 if key == CONF_WALLPAPER_CYCLE_MINUTES else DEFAULT_SCREENSAVER_CYCLE_MINUTES
-    elif key == CONF_SCREENSAVER_PHOTO_MODE:
-        raw_sm = str(data.get(key) or "").strip().lower()
-        val = raw_sm if raw_sm in ("off", "single", "collection", "custom") else DEFAULT_SCREENSAVER_PHOTO_MODE
-    elif key == CONF_SCREENSAVER_SHUFFLE:
-        val = _coerce_bool_field(data.get(key, DEFAULT_SCREENSAVER_SHUFFLE))
-    elif key == CONF_SCREENSAVER_CAMERA_ENTITY:
-        raw_cam = str(data.get(key) or "").strip()
-        val = raw_cam if raw_cam.startswith("camera.") else ""
-    elif key == CONF_SCREENSAVER_CAMERA_GRID_ENTITIES:
-        val = _dedup_prefixed_list(data.get(key), "camera.", MAX_SCREENSAVER_CAMERA_GRID)
-    elif key == CONF_DEVICE_CUSTOM_COLOR:
-        raw_c = str(data.get(key) or "").strip().upper()
-        val = raw_c if HEX_RGB_RE.fullmatch(raw_c) else "#3898FF"
-    else:
-        matched = False
-    return matched, val
+_SINGLE_CAMERA_KEYS: Final[frozenset[str]] = frozenset(
+    {CONF_SCREENSAVER_CAMERA_ENTITY, CONF_CAMERA_PINNED_ENTITY}
+)
 
+_STR_DEFAULT_KEYS: Final[dict[str, str]] = {
+    CONF_WALLPAPER_SOURCE: "",
+    CONF_SCREENSAVER_PHOTO_SOURCE: "",
+    CONF_WALLPAPER_COLLECTION: DEFAULT_WALLPAPER_COLLECTION,
+    CONF_SCREENSAVER_PHOTO_COLLECTION: DEFAULT_SCREENSAVER_PHOTO_COLLECTION,
+    CONF_DEVICE_REMOTE_GROUP: DEFAULT_DEVICE_REMOTE_GROUP,
+}
 
-def _resolve_interface_key_value(data: Mapping[str, Any], key: str) -> tuple[bool, Any]:
-    if key in _CSV_KEY_NORMS:
-        norm_fn, fallback = _CSV_KEY_NORMS[key]
-        return True, _safe_norm_csv(data.get(key, fallback), norm_fn, fallback)
-    matched = True
-    val: Any = None
-    if key == CONF_DOCK_ITEMS:
-        val = normalize_dock_items(data.get(CONF_DOCK_ITEMS), strict=False)
-    elif key == CONF_PINNED_ITEMS:
-        val = normalize_pinned_items(data.get(CONF_PINNED_ITEMS), strict=False)
-    elif key == CONF_PINNED_PAGE_TITLES:
-        val = normalize_pinned_page_titles(
-            data.get(CONF_PINNED_PAGE_TITLES), strict=False
-        )
-    elif key == CONF_BROADCAST_SPEAKER_ENTITIES:
-        val = _dedup_prefixed_list(data.get(key), "media_player.", _MAX_BROADCAST_SPKS)
-    elif key in (CONF_CAMERA_VISIBLE_ENTITIES, CONF_CAMERA_CAROUSEL_ENTITIES):
-        val = _dedup_prefixed_list(data.get(key), "camera.", _MAX_CAM_LIST)
-    elif key == CONF_CAMERA_PINNED_ENTITY:
-        raw_pin = str(data.get(key) or "").strip()
-        val = raw_pin if raw_pin.startswith("camera.") else ""
-    elif key == CONF_ACTIVITY_CARD:
-        val = _coerce_bool_field(data.get(key, DEFAULT_ACTIVITY_CARD))
-    elif key == CONF_DEVICE_REMOTE_GROUP:
-        val = str(data.get(key) or DEFAULT_DEVICE_REMOTE_GROUP).strip() or DEFAULT_DEVICE_REMOTE_GROUP
-    else:
-        matched = False
-    return matched, val
-
-
-def _resolve_core_behavior_key(data: Mapping[str, Any], key: str) -> tuple[bool, Any]:
-    if key in (CONF_NATIVE_BLE_TRACKING, CONF_SYNC_DEVICE_AREA, CONF_AREA_HANDOFF):
-        return True, bool(data.get(key, False))
-    if key == CONF_BLE_AUTO_SWITCH:
-        return True, bool(data.get(CONF_BLE_AUTO_SWITCH, bool(data.get(CONF_NATIVE_BLE_TRACKING, False))))
-    if key == CONF_AREA_FOLLOW_DWELL_S:
-        try:
-            val = int(data.get(CONF_AREA_FOLLOW_DWELL_S, 10))
-        except (TypeError, ValueError):
-            val = 10
-        return True, max(_DWELL_MIN_S, min(_DWELL_MAX_S, val))
-    if key == CONF_SECURITY_PIN_POLICY:
-        pol = str(data.get(CONF_SECURITY_PIN_POLICY) or "auto").strip().lower()
-        return True, (pol if pol in ("auto", "allow", "require_pin", "block") else "auto")
-    return False, None
+_SHORTCUT_NORMALIZERS: Final[dict[str, Any]] = {
+    CONF_DOCK_ITEMS: normalize_dock_items,
+    CONF_PINNED_ITEMS: normalize_pinned_items,
+    CONF_PINNED_PAGE_TITLES: normalize_pinned_page_titles,
+}
 
 
 def resolve_behavior_key_value(data: Mapping[str, Any], key: str) -> Any:
-    """Resolve the effective normalized value for any group/batch `key` from `data`."""
+    """Resolve the effective normalized value for any group/batch `key` via `protocol_specs`."""
     if key in DEVICE_PREF_SPEC_MAP:
         return resolve_device_pref_value(data, key)
-    for resolver in (_resolve_core_behavior_key, _resolve_display_key_value, _resolve_interface_key_value):
-        matched, val = resolver(data, key)
-        if matched:
-            return val
+    if key in _SHORTCUT_NORMALIZERS:
+        return _SHORTCUT_NORMALIZERS[key](data.get(key), strict=False)
+    if key in _CSV_KEY_NORMS:
+        norm_fn, fallback = _CSV_KEY_NORMS[key]
+        return _safe_norm_csv(data.get(key, fallback), norm_fn, fallback)
+    if key in _ENTITY_LIST_KEY_SPECS:
+        prefix, limit = _ENTITY_LIST_KEY_SPECS[key]
+        return _dedup_prefixed_list(data.get(key), prefix, limit)
+    if key in _SINGLE_CAMERA_KEYS:
+        raw_cam = str(data.get(key) or "").strip()
+        return raw_cam if raw_cam.startswith("camera.") else ""
+    if key in _STR_DEFAULT_KEYS:
+        dflt_s = _STR_DEFAULT_KEYS[key]
+        return str(data.get(key, dflt_s) or dflt_s).strip()
+    if key in (CONF_WALLPAPER_MODE, CONF_SCREENSAVER_PHOTO_MODE):
+        dflt_m = (
+            DEFAULT_WALLPAPER_MODE
+            if key == CONF_WALLPAPER_MODE
+            else DEFAULT_SCREENSAVER_PHOTO_MODE
+        )
+        raw_m = str(data.get(key) or "").strip().lower()
+        return raw_m if raw_m in _PHOTO_POOL_MODES else dflt_m
+    if key in (CONF_WALLPAPER_CYCLE_MINUTES, CONF_SCREENSAVER_CYCLE_MINUTES):
+        is_wp = key == CONF_WALLPAPER_CYCLE_MINUTES
+        dflt_c = DEFAULT_WALLPAPER_CYCLE_MINUTES if is_wp else DEFAULT_SCREENSAVER_CYCLE_MINUTES
+        fallback_bad = 0 if is_wp else DEFAULT_SCREENSAVER_CYCLE_MINUTES
+        return max(0, parse_int(data.get(key, dflt_c), fallback_bad))
+    if key in (CONF_SCREENSAVER_SHUFFLE, CONF_ACTIVITY_CARD):
+        dflt_b = DEFAULT_SCREENSAVER_SHUFFLE if key == CONF_SCREENSAVER_SHUFFLE else DEFAULT_ACTIVITY_CARD
+        return parse_bool(data.get(key, dflt_b), dflt_b)
+    if key in (CONF_NATIVE_BLE_TRACKING, CONF_SYNC_DEVICE_AREA, CONF_AREA_HANDOFF):
+        return bool(data.get(key, False))
+    if key == CONF_BLE_AUTO_SWITCH:
+        return bool(data.get(CONF_BLE_AUTO_SWITCH, bool(data.get(CONF_NATIVE_BLE_TRACKING, False))))
+    if key == CONF_AREA_FOLLOW_DWELL_S:
+        return max(_DWELL_MIN_S, min(_DWELL_MAX_S, parse_int(data.get(key, 10), 10)))
+    if key == CONF_DEVICE_CUSTOM_COLOR:
+        raw_c = str(data.get(key) or "").strip().upper()
+        return raw_c if HEX_RGB_RE.fullmatch(raw_c) else "#3898FF"
+    if key == CONF_SECURITY_PIN_POLICY:
+        pol = str(data.get(key) or "auto").strip().lower()
+        return pol if pol in SECURITY_PIN_POLICIES else "auto"
     return data.get(key)
 
 
@@ -449,19 +429,8 @@ def _same_control_val(a: Any, b: Any) -> bool:
 
 
 def _normalize_group_config_value(key: str, val: Any) -> Any:
-    if key == CONF_DOCK_ITEMS:
-        return normalize_dock_items(val, strict=False)
-    if key == CONF_PINNED_ITEMS:
-        return normalize_pinned_items(val, strict=False)
-    if key == CONF_PINNED_PAGE_TITLES:
-        return normalize_pinned_page_titles(val, strict=False)
-    spec = DEVICE_PREF_SPEC_MAP.get(key)
-    if spec is not None and spec.domain == "select" and spec.options:
-        sval = str(val).strip()
-        if sval not in spec.options:
-            return spec.default
-        return sval
-    return val
+    """Normalize any stored group `device_config[key]` entry via canonical `resolve_behavior_key_value`."""
+    return resolve_behavior_key_value({key: val}, key)
 
 
 def _normalize_group_entry(raw: Mapping[str, Any] | dict[str, Any]) -> dict[str, Any]:

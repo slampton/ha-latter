@@ -40,6 +40,7 @@ from custom_components.latter.groups.device_groups import (
 )
 from custom_components.latter.hub_registry import get_domain_data
 from tests.helpers.ha_setup import (
+    TEST_CORE_REV,
     add_mock_entry,
     get_test_manifest,
     make_subentry,
@@ -657,7 +658,7 @@ async def test_fresh_auto_adoption_resolves_desk_wrist_pocket_on_hello(
         h=720,
     )
     compact_manifest = {
-        "core_rev": 2026122803,
+        "core_rev": TEST_CORE_REV,
         "proto_rev": SUPPORTED_PROTOCOL_REV,
         "w": 720,
         "h": 720,

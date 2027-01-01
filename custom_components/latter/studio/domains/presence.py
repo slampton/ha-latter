@@ -46,8 +46,10 @@ from ...const import (
 )
 from ...coordinator import LatterCoordinator
 from ...hub_registry import (
+    async_persist_global_config_snapshot,
     get_global_config,
     get_system_config_lock,
+    get_system_config_rev,
     iter_coordinators,
     mark_studio_ble_dirty,
     peek_global_config,
@@ -890,38 +892,39 @@ async def _cmd_add_ble_device(
 ) -> None:
     async with get_system_config_lock(hass):
         check_expected_system_rev_locked(hass, body)
-    system_entries = hass.config_entries.async_entries(DOMAIN)
-    if not system_entries:
-        raise StudioCommandError("not_found", "Latter System entry is not set up")
-    raw_name = str(body.get("name") or "").strip()
-    target_addr = str(body.get("target_address") or "").strip()
-    raw_person = str(body.get("assigned_person") or "").strip()
-    assigned_person = (
-        clean_entity_id(raw_person, ("person",), strict=False, label="assigned_person")
-        if raw_person
-        else ""
-    )
-    if raw_person and not assigned_person:
-        raise StudioCommandError(
-            "invalid_format",
-            f"Expected a person.* entity for assigned_person, got '{raw_person}'",
+        prev_rev = get_system_config_rev(hass)
+        system_entries = hass.config_entries.async_entries(DOMAIN)
+        if not system_entries:
+            raise StudioCommandError("not_found", "Latter System entry is not set up")
+        raw_name = str(body.get("name") or "").strip()
+        target_addr = str(body.get("target_address") or "").strip()
+        raw_person = str(body.get("assigned_person") or "").strip()
+        assigned_person = (
+            clean_entity_id(raw_person, ("person",), strict=False, label="assigned_person")
+            if raw_person
+            else ""
         )
-    if (
-        assigned_person
-        and hass.states.get(assigned_person) is None
-        and er.async_get(hass).async_get(assigned_person) is None
-    ):
-        raise StudioCommandError(
-            "invalid_format",
-            f"Unknown person entity '{assigned_person}'",
-        )
-    raw_cat = str(body.get(CONF_BLE_CATEGORY) or DEFAULT_BLE_CATEGORY).strip().lower()
-    if raw_cat not in ("auto", "phone", "ble_tag"):
-        raise StudioCommandError("invalid_format", f"Unknown BLE category '{raw_cat}'")
-    target_slug = normalize_device_slug(raw_name) if raw_name else ""
-    if not target_slug or target_slug == "esphome_device" or not target_addr:
-        raise StudioCommandError("invalid_format", "A BLE tag needs a name and a target address")
-    _ensure_ble_target_unique(hass, system_entries[0], target_slug, target_addr)
+        if raw_person and not assigned_person:
+            raise StudioCommandError(
+                "invalid_format",
+                f"Expected a person.* entity for assigned_person, got '{raw_person}'",
+            )
+        if (
+            assigned_person
+            and hass.states.get(assigned_person) is None
+            and er.async_get(hass).async_get(assigned_person) is None
+        ):
+            raise StudioCommandError(
+                "invalid_format",
+                f"Unknown person entity '{assigned_person}'",
+            )
+        raw_cat = str(body.get(CONF_BLE_CATEGORY) or DEFAULT_BLE_CATEGORY).strip().lower()
+        if raw_cat not in ("auto", "phone", "ble_tag"):
+            raise StudioCommandError("invalid_format", f"Unknown BLE category '{raw_cat}'")
+        target_slug = normalize_device_slug(raw_name) if raw_name else ""
+        if not target_slug or target_slug == "esphome_device" or not target_addr:
+            raise StudioCommandError("invalid_format", "A BLE tag needs a name and a target address")
+        _ensure_ble_target_unique(hass, system_entries[0], target_slug, target_addr)
     flow_res = await hass.config_entries.subentries.async_init(
         (system_entries[0].entry_id, SUBENTRY_BLE_TAG),
         context={"source": "user"},
@@ -939,6 +942,10 @@ async def _cmd_add_ble_device(
             or "invalid_format"
         )
         raise StudioCommandError(reason, f"Could not add BLE tag '{raw_name}' ({reason})")
+    async with get_system_config_lock(hass):
+        if get_system_config_rev(hass) <= prev_rev:
+            await async_persist_global_config_snapshot(hass, bump_rev=True)
+        extra["_rev_mutated"] = True
     adopted_ble = next(
         (c for c in iter_coordinators(hass) if c.device_slug == target_slug), None
     )

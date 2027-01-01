@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 import math
-import time
 from typing import Any, Final
 from urllib.parse import quote
 
@@ -13,7 +12,6 @@ from homeassistant.core import HomeAssistant
 from ..const import DEFAULT_DISPLAY_SHAPE, DEFAULT_SITE_ID, normalize_device_slug
 from ..hub_registry import iter_coordinators
 from ..protocol_specs import STUDIO_LIMITS
-from ..site_runtime import get_site_runtime
 from .models import (
     BUILTIN_WALLPAPER_PRESETS,
     PRESET_BY_ID,
@@ -41,52 +39,6 @@ _VIRTUAL_COLLECTION_LABELS: Final[dict[str, str]] = {
     VIRTUAL_COLLECTION_UPLOADS: "My photos",
     VIRTUAL_COLLECTION_UNCATEGORIZED: "Uncategorized",
 }
-
-_MAX_CATALOG_CACHE_ENTRIES: Final = 8
-_SECONDS_PER_DAY: Final = 86400
-
-
-def clear_wallpaper_catalog_cache(
-    hass: HomeAssistant, *, site_id: str = DEFAULT_SITE_ID
-) -> None:
-    """Clear the Site's memoized `list_wallpaper_catalog` LRU cache."""
-    site = get_site_runtime(hass, site_id)
-    with site.wallpaper_catalog_lock:
-        site.wallpaper_catalog_cache.clear()
-
-
-def _signer_cache_identity(
-    sign_resource: Callable[[str], str] | None,
-) -> tuple[bool, tuple[str, bytes] | None]:
-    """Return `(cacheable, (entry_id, hmac_secret) | None)` for a bound `UrlSigner` method."""
-    if sign_resource is None:
-        return True, None
-    owner = getattr(sign_resource, "__self__", None)
-    if owner is None:
-        return False, None
-    secret = getattr(owner, "_hmac_secret", None)
-    entry_id = getattr(owner, "entry_id", None)
-    if isinstance(secret, bytes) and isinstance(entry_id, str):
-        return True, (entry_id, secret)
-    signer = getattr(owner, "url_signer", None)
-    if signer is not None:
-        secret = getattr(signer, "_hmac_secret", None)
-        entry_id = getattr(signer, "entry_id", None)
-        if isinstance(secret, bytes) and isinstance(entry_id, str):
-            return True, (entry_id, secret)
-    return False, None
-
-
-def _clone_catalog_items(items: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Return shallow-copied catalog item dicts with fresh mutable subcontainers."""
-    return [
-        {
-            **item,
-            "crop": dict(item["crop"]),
-            "collections": list(item["collections"]),
-        }
-        for item in items
-    ]
 
 
 def _build_wallpaper_orig_url(
@@ -253,88 +205,6 @@ def rebind_collection_pool_coordinators(hass: HomeAssistant) -> None:
             coord.visuals.bind_wallpaper_cycle_timer()
             coord.visuals.bind_screensaver_cycle_timer()
             coord.invalidate_domains("device_media_urls", persist=True)
-
-
-def list_wallpaper_catalog(
-    hass: HomeAssistant,
-    device_slug: str,
-    *,
-    sign_resource: Callable[[str], str] | None = None,
-    display_shape: str = DEFAULT_DISPLAY_SHAPE,
-    site_id: str = DEFAULT_SITE_ID,
-) -> list[dict[str, Any]]:
-    """Return built-in default presets + shared custom photos with signed Studio URLs & metadata."""
-    site = get_site_runtime(hass, site_id)
-    snap = site.photo_library.snapshot
-    slug = normalize_device_slug(device_slug or "system")
-    wp_shape = "square" if display_shape == "square" else "circle"
-    cacheable, signer_ident = _signer_cache_identity(sign_resource)
-    cache_key: tuple[Any, ...] | None = (
-        (slug, id(snap), signer_ident, int(time.time() // _SECONDS_PER_DAY), wp_shape)
-        if cacheable
-        else None
-    )
-    if cache_key is not None:
-        with site.wallpaper_catalog_lock:
-            cached = site.wallpaper_catalog_cache.get(cache_key)
-            if cached is not None:
-                site.wallpaper_catalog_cache.move_to_end(cache_key)
-                return _clone_catalog_items(cached)
-
-    items: list[dict[str, Any]] = []
-    for preset in BUILTIN_WALLPAPER_PRESETS:
-        pid = preset["id"]
-        thumb_mode = "wallpaper" if preset["kind"] == "dynamic_preset" else "screensaver"
-        items.append(
-            {
-                "id": pid,
-                "name": preset["name"],
-                "kind": preset["kind"],
-                "deletable": False,
-                "thumb_url": build_wallpaper_thumb_url(
-                    slug,
-                    pid,
-                    display_shape=display_shape,
-                    mode=thumb_mode,
-                    sign_resource=sign_resource,
-                ),
-                "orig_url": "",
-                "width": 720,
-                "height": 720,
-                "crop": PhotoCrop().as_dict(),
-                "collections": list(snap.preset_collections.get(pid, ())),
-                "source_kind": preset["kind"],
-                "media_source_path": "",
-            }
-        )
-
-    for pid in snap.photo_order:
-        if (rec := snap.photos.get(pid)) is None:
-            continue
-        items.append(
-            _serialize_photo_item(
-                rec,
-                thumb_url=build_wallpaper_thumb_url(
-                    slug,
-                    pid,
-                    display_shape=display_shape,
-                    mode="screensaver",
-                    sign_resource=sign_resource,
-                    crop_tag=rec.crop.crop_hash(),
-                ),
-                orig_url=_build_wallpaper_orig_url(
-                    slug, pid, sign_resource=sign_resource
-                ),
-            )
-        )
-    if cache_key is not None:
-        frozen_items = tuple(_clone_catalog_items(items))
-        with site.wallpaper_catalog_lock:
-            site.wallpaper_catalog_cache[cache_key] = frozen_items
-            site.wallpaper_catalog_cache.move_to_end(cache_key)
-            while len(site.wallpaper_catalog_cache) > _MAX_CATALOG_CACHE_ENTRIES:
-                site.wallpaper_catalog_cache.popitem(last=False)
-    return items
 
 
 def _resolve_collection_pool(

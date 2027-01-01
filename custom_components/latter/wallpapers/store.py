@@ -20,6 +20,7 @@ from PIL import Image
 
 from ..const import DEFAULT_SITE_ID
 from ..media_cache import (
+    ImageCacheStore,
     MediaBudgetManager,
     exif_transpose_if_needed,
     flatten_image_to_rgb,
@@ -39,6 +40,7 @@ from .models import (
     PHOTO_KEY_RE,
     PHOTO_PREFIX,
     PRESET_BY_ID,
+    RENDERS_SUBDIR,
     PhotoCollectionRecord,
     PhotoCrop,
     PhotoLibrarySnapshot,
@@ -72,6 +74,11 @@ def get_photo_library_runtime(
 def originals_dir(root: Path) -> Path:
     """Return `<root>/originals` directory path."""
     return root / ORIGINALS_SUBDIR
+
+
+def renders_dir(root: Path) -> Path:
+    """Return `<root>/renders` bounded disk-cache directory path."""
+    return root / RENDERS_SUBDIR
 
 
 def _index_path(root: Path) -> Path:
@@ -282,7 +289,7 @@ def _build_snapshot_from_raw(
 
 def _sweep_stale_temp_files(root: Path) -> None:
     """Remove stale `.tmp` and `.staged_*.jpg` files left by crashed writes on cold load."""
-    for folder in (root, originals_dir(root)):
+    for folder in (root, originals_dir(root), renders_dir(root)):
         if not folder.is_dir():
             continue
         for entry in folder.iterdir():
@@ -295,7 +302,9 @@ def _sweep_stale_temp_files(root: Path) -> None:
 
 
 def _load_photo_library_sync(
-    runtime: PhotoLibraryRuntime, root: Path
+    runtime: PhotoLibraryRuntime,
+    root: Path,
+    image_cache: ImageCacheStore | None = None,
 ) -> PhotoLibrarySnapshot:
     with runtime.lock:
         resolved_root = root.resolve()
@@ -317,15 +326,19 @@ def _load_photo_library_sync(
                 _LOGGER.debug("Skipping index write during scan: %s", err)
         runtime.snapshot = snap
         runtime.loaded_root = resolved_root
-        return snap
+    if image_cache is not None:
+        image_cache.bind_disk_renders_dir(renders_dir(root))
+    return snap
 
 
 def ensure_loaded_locked(
-    runtime: PhotoLibraryRuntime, root: Path
+    runtime: PhotoLibraryRuntime,
+    root: Path,
+    image_cache: ImageCacheStore | None = None,
 ) -> PhotoLibrarySnapshot:
     """Load `index.json` from disk when the Site's snapshot doesn't match `root` yet."""
     if root.resolve() != runtime.loaded_root:
-        return _load_photo_library_sync(runtime, root)
+        return _load_photo_library_sync(runtime, root, image_cache=image_cache)
     return runtime.snapshot
 
 
@@ -359,15 +372,6 @@ def _encode_opened_original_image(img: Image.Image) -> tuple[bytes, int, int]:
     out = io.BytesIO()
     rgb.save(out, format="JPEG", quality=_ORIGINAL_JPEG_QUALITY, optimize=True, progressive=False)
     return out.getvalue(), w, h
-
-
-def encode_original_jpeg(
-    raw_bytes: bytes, *, budget: MediaBudgetManager | None = None
-) -> tuple[bytes, int, int]:
-    """Decode, EXIF-transpose, downscale to `<= 1600 px` long edge, and encode Baseline JPEG outside lock."""
-    gate = budget.acquire_pillow_sync() if budget is not None else contextlib.nullcontext()
-    with gate, Image.open(io.BytesIO(raw_bytes)) as img:
-        return _encode_opened_original_image(img)
 
 
 def encode_original_jpeg_file(
@@ -423,10 +427,13 @@ def wallpaper_snapshot_token(
 async def async_refresh_wallpaper_cache(
     hass: HomeAssistant, *, site_id: str = DEFAULT_SITE_ID
 ) -> PhotoLibrarySnapshot:
-    """Populate the Site's immutable Photo Library snapshot via awaited executor load."""
-    runtime = get_photo_library_runtime(hass, site_id=site_id)
+    """Populate the Site's immutable Photo Library snapshot and bind disk render cache via executor."""
+    site = get_site_runtime(hass, site_id)
     snap: PhotoLibrarySnapshot = await hass.async_add_executor_job(
-        _load_photo_library_sync, runtime, get_wallpaper_root(hass)
+        _load_photo_library_sync,
+        site.photo_library,
+        get_wallpaper_root(hass),
+        site.image_cache,
     )
     return snap
 
@@ -438,13 +445,6 @@ def get_photo_crop(
     snap = get_photo_library_snapshot(hass, site_id=site_id)
     rec = snap.photos.get(str(source_id or "").strip())
     return rec.crop if rec is not None else PhotoCrop()
-
-
-def get_photo_crop_hash(
-    hass: HomeAssistant, source_id: str, *, site_id: str = DEFAULT_SITE_ID
-) -> str:
-    """Return a short cache-bust hash reflecting the photo's current non-destructive crop."""
-    return get_photo_crop(hass, source_id, site_id=site_id).crop_hash()
 
 
 def create_collection(hass: HomeAssistant, name: str) -> dict[str, Any]:
@@ -888,7 +888,8 @@ def _commit_encoded_upload(
     }
 
 
-def _sha256_file_stream(file_path: Path) -> str:
+def sha256_file_stream(file_path: Path) -> str:
+    """Compute SHA-256 hex digest of `file_path` in 64 KB chunks without buffering in RAM."""
     hasher = hashlib.sha256()
     with file_path.open("rb") as fh:
         while chunk := fh.read(65536):
@@ -916,49 +917,9 @@ def save_uploaded_photo_file(
         raise ValueError("Empty photo upload")
     if size_bytes > MAX_WALLPAPER_UPLOAD_BYTES:
         raise ValueError("Photo upload exceeds 15 MB limit")
-    content_sha256 = _sha256_file_stream(file_path)
+    content_sha256 = sha256_file_stream(file_path)
     encoded = encode_original_jpeg_file(
         file_path, budget=get_site_runtime(hass, site_id).media_budget
-    )
-    return _commit_encoded_upload(
-        hass,
-        filename,
-        encoded,
-        content_sha256,
-        crop_x=crop_x,
-        crop_y=crop_y,
-        crop_zoom=crop_zoom,
-        name=name,
-        collection_id=collection_id,
-        source_kind=source_kind,
-        media_source_path=media_source_path,
-        site_id=site_id,
-    )
-
-
-def save_uploaded_photo_bytes(
-    hass: HomeAssistant,
-    filename: str,
-    raw_bytes: bytes,
-    *,
-    crop_x: float = 0.5,
-    crop_y: float = 0.5,
-    crop_zoom: float = 1.0,
-    name: str | None = None,
-    collection_id: str | None = None,
-    source_kind: str = "upload",
-    media_source_path: str = "",
-    site_id: str = DEFAULT_SITE_ID,
-) -> dict[str, Any]:
-    """Validate, EXIF-transpose, downscale to `<= 1600 px` outside lock, and save into the Photo Library."""
-    if not raw_bytes:
-        raise ValueError("Empty photo upload")
-    if len(raw_bytes) > MAX_WALLPAPER_UPLOAD_BYTES:
-        raise ValueError("Photo upload exceeds 15 MB limit")
-
-    content_sha256 = hashlib.sha256(raw_bytes).hexdigest()
-    encoded = encode_original_jpeg(
-        raw_bytes, budget=get_site_runtime(hass, site_id).media_budget
     )
     return _commit_encoded_upload(
         hass,

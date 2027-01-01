@@ -21,6 +21,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from ..const import CONF_ALARM_ENTITIES, DOMAIN
 from ..hub_registry import peek_global_config
 from ..media.volume_control import async_execute_volume_action
+from ..protocol_codec import parse_float, parse_opt_float
 from ..protocol_policy import is_valid_pin_digits, normalize_effective_area_action
 from .curation import get_entity_level, get_home_alarms_summary
 
@@ -156,23 +157,11 @@ async def _execute_lock_action(
 
 
 def _safe_finite_float(raw: Any, default: float) -> float:
-    if raw is None or isinstance(raw, bool):
-        return default
-    try:
-        val = float(raw)
-    except (TypeError, ValueError):
-        return default
-    return val if math.isfinite(val) else default
+    return parse_float(raw, default)
 
 
 def _optional_finite_float(raw: Any) -> float | None:
-    if raw is None or isinstance(raw, bool):
-        return None
-    try:
-        val = float(raw)
-    except (TypeError, ValueError):
-        return None
-    return val if math.isfinite(val) else None
+    return parse_opt_float(raw)
 
 
 def _compute_climate_step_level(state_obj: State, action: str) -> int:

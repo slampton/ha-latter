@@ -93,14 +93,22 @@ async def _cmd_send_announcement(
         body, {c.device_slug for c in iter_coordinators(hass) if not c.is_ble_tag}
     )
     data = dict(announcement["data"])
-    if announcement["include_camera"]:
+    raw_cam = str(body.get("camera_entity") or "").strip()
+    if announcement["include_camera"] or raw_cam:
         cameras = system_settings_view(global_cfg)["camera_entities"]
         if not cameras:
             raise StudioCommandError(
                 "invalid_format",
                 "Add a camera in Shared entities first, or turn off the camera snapshot",
             )
-        data["camera_entity"] = cameras[0]
+        if raw_cam:
+            if raw_cam not in cameras:
+                raise StudioCommandError(
+                    "not_allowed", f"'{raw_cam}' isn't one of the System cameras"
+                )
+            data["camera_entity"] = raw_cam
+        else:
+            data["camera_entity"] = cameras[0]
     try:
         await hass.services.async_call(
             DOMAIN, announcement["service"], data, blocking=True
@@ -157,6 +165,7 @@ INTERCOM_COMMAND_SCHEMAS: dict[str, vol.Schema] = {
         vol.Optional("message"): _str_cap(MAX_ANNOUNCE_MESSAGE_LEN),
         vol.Optional("priority"): _str_cap(32),
         vol.Optional("include_camera"): bool,
+        vol.Optional("camera_entity"): _str_cap(_ENTITY_ID_MAX_LEN),
     }),
     "mint_camera_preview_url": _schema({
         vol.Required("camera_entity"): _str_cap(_ENTITY_ID_MAX_LEN),

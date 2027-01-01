@@ -7,6 +7,8 @@ from collections.abc import Callable, Mapping
 import io
 import json
 import logging
+from pathlib import Path
+import tempfile
 import time
 from types import SimpleNamespace
 from typing import Any
@@ -404,3 +406,19 @@ def mock_clientsession_get(
         return SimpleNamespace(get=get_handler)
 
     monkeypatch.setattr(aiohttp_client, "async_get_clientsession", _session_factory)
+
+
+def save_test_photo_bytes(
+    hass: HomeAssistant,
+    filename: str,
+    raw_bytes: bytes,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    """Write `raw_bytes` to a temporary file and invoke canonical `save_uploaded_photo_file`."""
+    from custom_components.latter.wallpapers.store import save_uploaded_photo_file
+
+    suffix = Path(filename).suffix or ".jpg"
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp_file = Path(tmpdir) / f"upload{suffix}"
+        tmp_file.write_bytes(raw_bytes)
+        return save_uploaded_photo_file(hass, filename, tmp_file, **kwargs)

@@ -58,7 +58,6 @@ _NETWORK_KEYWORDS: Final[tuple[str, ...]] = (
 
 UNIVERSAL_SECTION_META: Final[tuple[tuple[str, str], ...]] = (
     ("voice", "Voice assistant"),
-    ("music", "Music & media"),
     ("battery", "Battery & power"),
     ("network", "Network & diagnostics"),
     ("actions", "Device actions"),
@@ -71,7 +70,6 @@ _DOMAIN_SORT_ORDER: Final[dict[str, int]] = {
     "number": 3,
     "light": 4,
     "button": 5,
-    "media_player": 6,
     "binary_sensor": 7,
     "sensor": 8,
     "update": 9,
@@ -89,7 +87,7 @@ def _classify_by_domain_and_keywords(
     if domain == "button" or dev_cls in ("restart", "identify"):
         return "actions"
     if domain == "media_player":
-        return "music"
+        return ""
     if dev_cls in ("battery", "voltage", "current", "power", "energy") or any(
         k in clean_low or k in ent_suffix for k in _BATTERY_KEYWORDS
     ):
@@ -241,7 +239,8 @@ def get_esphome_device_entities(
             slug_words=slug_words,
             object_prefixes=object_prefixes,
         )
-        sections_map.setdefault(sec_id, []).append(item)
+        if sec_id:
+            sections_map.setdefault(sec_id, []).append(item)
 
     sections_list: list[dict[str, Any]] = []
     for sec_id, sec_title in UNIVERSAL_SECTION_META:

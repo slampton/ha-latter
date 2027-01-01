@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import os
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
+from typing import Any
 import unittest
 
 from PIL import Image
@@ -45,11 +47,27 @@ def _make_jpeg(w: int = 120, h: int = 80, color: tuple[int, int, int] = (220, 14
 
 
 def _make_storage_ctx(config_dir: str) -> SimpleNamespace:
+    async def _async_exec(fn: Any, *a: Any) -> Any:
+        return fn(*a)
+
     return SimpleNamespace(
         config=SimpleNamespace(config_dir=config_dir),
         data={},
-        async_add_executor_job=lambda fn, *a: fn(*a),
+        async_add_executor_job=_async_exec,
     )
+
+
+def _save_photo_bytes(
+    ctx: Any,
+    filename: str,
+    raw_bytes: bytes,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    suffix = Path(filename).suffix or ".jpg"
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp_path = Path(tmpdir) / f"upload{suffix}"
+        tmp_path.write_bytes(raw_bytes)
+        return wp.save_uploaded_photo_file(ctx, filename, tmp_path, **kwargs)
 
 
 class TestPhotoLibraryAndCrop(unittest.TestCase):
@@ -208,7 +226,7 @@ class TestPhotoLibraryAndCrop(unittest.TestCase):
 
             # 2) Upload oversized 2400x1200 image -> downscaled to 1600x800 preserving aspect ratio
             big_raw = _make_jpeg(2400, 1200, (190, 120, 80))
-            rec1 = wp.save_uploaded_photo_bytes(
+            rec1 = _save_photo_bytes(
                 ctx,
                 "beach_panorama.jpg",
                 big_raw,
@@ -223,7 +241,7 @@ class TestPhotoLibraryAndCrop(unittest.TestCase):
             self.assertEqual(rec1["crop"], {"x": 0.25, "y": 0.75, "zoom": 1.5})
             self.assertEqual(rec1["collections"], [col_family["id"]])
 
-            rec2 = wp.save_uploaded_photo_bytes(
+            rec2 = _save_photo_bytes(
                 ctx, "mountain.jpg", _make_jpeg(400, 300, (80, 160, 210))
             )
 
@@ -376,19 +394,21 @@ class TestPhotoLibraryAndCrop(unittest.TestCase):
 
             # Batch import with SHA-256 deduplication and collection tagging
             col = wp.create_collection(ctx, "Vacation")
-            res = wp.import_media_photos_sync(
-                ctx,
-                media_dirs,
-                "local",
-                [
-                    "vacation/beach.jpg",
-                    "vacation/beach_dup.jpg",
-                    "vacation/sunset.png",
-                    "../outside_secret/secret.jpg",
-                    "vacation/notes.txt",
-                ],
-                collection_id=col["id"],
-                deduplicate=True,
+            res = asyncio.run(
+                wp.async_import_media_photos(
+                    ctx,
+                    media_dirs,
+                    "local",
+                    [
+                        "vacation/beach.jpg",
+                        "vacation/beach_dup.jpg",
+                        "vacation/sunset.png",
+                        "../outside_secret/secret.jpg",
+                        "vacation/notes.txt",
+                    ],
+                    collection_id=col["id"],
+                    deduplicate=True,
+                )
             )
             self.assertEqual(res["imported"], 2)
             self.assertEqual(res["skipped"], 1)
@@ -398,8 +418,10 @@ class TestPhotoLibraryAndCrop(unittest.TestCase):
 
             # Batch > 100 rejected
             with self.assertRaises(ValueError):
-                wp.import_media_photos_sync(
-                    ctx, media_dirs, "local", [f"vacation/p{i}.jpg" for i in range(101)]
+                asyncio.run(
+                    wp.async_import_media_photos(
+                        ctx, media_dirs, "local", [f"vacation/p{i}.jpg" for i in range(101)]
+                    )
                 )
 
             # Staged atomic writes leave zero leftover temp/staged dotfiles in originals/
@@ -428,7 +450,10 @@ class TestPhotoLibraryAndCrop(unittest.TestCase):
 
         JpegImagePlugin.JpegImageFile.draft = _spy_draft  # type: ignore[method-assign]
         try:
-            encoded, w, h = wp.encode_original_jpeg(raw_rotated)
+            with tempfile.TemporaryDirectory() as tmpdir:
+                rot_path = Path(tmpdir) / "rotated.jpg"
+                rot_path.write_bytes(raw_rotated)
+                encoded, w, h = wp.encode_original_jpeg_file(rot_path)
         finally:
             JpegImagePlugin.JpegImageFile.draft = orig_draft  # type: ignore[method-assign]
 
@@ -451,7 +476,7 @@ class TestPhotoLibraryAndCrop(unittest.TestCase):
             )
             raw = _make_jpeg(200, 150, (30, 60, 90))
             col = wp.create_collection(ctx, "Trips")
-            saved = wp.save_uploaded_photo_bytes(
+            saved = _save_photo_bytes(
                 ctx, "lake.jpg", raw, name="Lake", collection_id=col["id"]
             )
             pid = saved["id"]
@@ -511,12 +536,14 @@ class TestPhotoLibraryAndCrop(unittest.TestCase):
             )
             media_dirs = {"local": str(media_root)}
 
-            res_bad = wp.import_media_photos_sync(
-                ctx,
-                media_dirs,
-                "local",
-                ["corrupt.jpg"],
-                new_collection_name="Never Created",
+            res_bad = asyncio.run(
+                wp.async_import_media_photos(
+                    ctx,
+                    media_dirs,
+                    "local",
+                    ["corrupt.jpg"],
+                    new_collection_name="Never Created",
+                )
             )
             self.assertEqual(res_bad["imported"], 0)
             self.assertEqual(len(res_bad["failed"]), 1)
@@ -532,12 +559,14 @@ class TestPhotoLibraryAndCrop(unittest.TestCase):
                 orig_commit(runtime_arg, root_arg, snap_arg)  # type: ignore[arg-type]
 
             with patch.object(wp_import, "commit_snapshot_locked", side_effect=_count_commit):
-                res_ok = wp.import_media_photos_sync(
-                    ctx,
-                    media_dirs,
-                    "local",
-                    ["good.jpg"],
-                    new_collection_name="Single Commit Album",
+                res_ok = asyncio.run(
+                    wp.async_import_media_photos(
+                        ctx,
+                        media_dirs,
+                        "local",
+                        ["good.jpg"],
+                        new_collection_name="Single Commit Album",
+                    )
                 )
             self.assertEqual(res_ok["imported"], 1)
             self.assertEqual(commit_calls, 1)

@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import ast
 import json
 from types import SimpleNamespace
 from typing import Any, ClassVar
 import unittest
 
 from custom_components.latter import (
+    const as latter_const,
     protocol_codec,
     protocol_policy,
     protocol_shortcuts,
@@ -31,14 +31,12 @@ _PAYLOADS_MOD = SimpleNamespace(
 
 
 def _const_conf_values() -> set[str]:
-    """Return every CONF_* string value defined in const.py."""
-    values: set[str] = set()
-    for node in ast.parse((LATTER_DIR / "const.py").read_text(encoding="utf-8")).body:
-        if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(getattr(node, "value", None), ast.Constant):
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            if any(isinstance(t, ast.Name) and t.id.startswith("CONF_") for t in targets):
-                values.add(str(node.value.value))
-    return values
+    """Return every CONF_* string value defined on custom_components.latter.const."""
+    return {
+        v
+        for k, v in vars(latter_const).items()
+        if k.startswith("CONF_") and isinstance(v, str)
+    }
 
 
 class TestResetPolicy(unittest.TestCase):

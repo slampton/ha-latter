@@ -15,6 +15,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers.event import async_call_later
 
+from ..cameras.capabilities import resolve_camera_label, resolve_doorbell_targets
 from ..const import (
     CONF_DEFAULT_AREA,
     DEFAULT_SITE_ID,
@@ -26,7 +27,6 @@ from ..const import (
 from ..doorbell import (
     async_schedule_door_speaker_restore,
     async_speak_to_doorbell_speaker,
-    resolve_doorbell_targets,
 )
 from ..hub_registry import iter_coordinators
 from ..protocol_codec import (
@@ -36,17 +36,24 @@ from ..protocol_codec import (
 )
 from ..protocol_specs import PROTOCOL_LIMITS, PROTOCOL_V1_DATA, STUDIO_LIMITS
 from ..site_runtime import get_site_runtime, iter_site_runtimes, peek_site_runtime
-from .doorbell_bridge import DoorbellBridge
+from .doorbell_bridge import (
+    DoorbellBridge,
+    async_close_go2rtc_sessions,
+    async_sweep_orphaned_go2rtc_streams,
+)
 from .session import (
     IDLE_CALL_VIEW,
     INTERCOM_FLAG_TALKING,
+    INTERCOM_FRAME_MS,
     INTERCOM_RX_QUEUE_MAX,
     CallParticipant,
     CallSession,
     DeviceCallView,
     DuplexMode,
+    normalize_pcm16_frame,
     pack_audio_frame,
     queue_put_drop_oldest,
+    sum_pcm16_frames,
     unpack_audio_frame,
 )
 
@@ -62,6 +69,11 @@ _INTERCOM_PEERS_MAX_BODY_BYTES: Final[int] = max(
     int(PROTOCOL_V1_DATA["domains"]["intercom_peers"]["max_payload_bytes"]) - 96,
 )
 _WS_DISCONNECT_GRACE_S: Final[float] = 2.0
+_MIXER_TICK_S: Final[float] = INTERCOM_FRAME_MS / 1000.0
+_MIXER_IDLE_TICKS: Final[int] = 5
+_AREA_RESTRICTED_ROLES: Final[frozenset[str]] = frozenset(
+    {"guest", "kiosk_area_only"}
+)
 
 
 def _coord_is_dnd_or_bedtime(coord: Any) -> bool:
@@ -143,21 +155,20 @@ def _select_doorbell_camera(
     return cam_ent
 
 
-def _resolve_camera_label(hass: HomeAssistant, coord: Any, cam_ent: str) -> str:
-    cam_configs = coord.prefs.camera_configs
-    if isinstance(cam_configs, dict):
-        cfg = cam_configs.get(cam_ent)
-        if isinstance(cfg, dict):
-            custom = str(cfg.get("label") or "").strip()
-            if custom:
-                return clean_proto_text(custom, INTERCOM_PEER_NAME_MAX)
-    st = hass.states.get(cam_ent)
-    raw = (
-        str(st.attributes.get("friendly_name") or "").strip()
-        if st is not None
-        else ""
-    ) or cam_ent.split(".", 1)[-1].replace("_", " ").title()
-    return clean_proto_text(raw, INTERCOM_PEER_NAME_MAX)
+def _caller_allowed_area_ids(hass: HomeAssistant, coord: Any) -> set[str] | None:
+    """Return permitted `area_id` set when `coord`'s role restricts cross-Area intercom, else `None`."""
+    explicit = getattr(coord, "intercom_allowed_areas", None)
+    if isinstance(explicit, (set, frozenset, list, tuple)):
+        return {str(a).strip() for a in explicit if str(a).strip()}
+    role = str(getattr(coord, "assigned_role", "") or "").strip().lower()
+    if not role and hasattr(coord, "live_subentry_data"):
+        data = coord.live_subentry_data()
+        if isinstance(data, dict):
+            role = str(data.get("assigned_role") or "").strip().lower()
+    if role in _AREA_RESTRICTED_ROLES:
+        own_area_id, _own_name = _coord_area_info(hass, coord)
+        return {own_area_id} if own_area_id else set()
+    return None
 
 
 class CallHub:
@@ -183,12 +194,6 @@ class CallHub:
             if not getattr(c, "is_ble_tag", False)
             and getattr(c, "site_id", DEFAULT_SITE_ID) == self.site_id
         ]
-
-    def _coord_by_subentry(self, subentry_id: str) -> Any | None:
-        for c in self._site_display_coordinators():
-            if c.subentry_id == subentry_id:
-                return c
-        return None
 
     def _coord_by_slug(self, slug: str) -> Any | None:
         norm = str(slug or "").strip().lower()
@@ -302,6 +307,18 @@ class CallHub:
             peer_name = sess.target_name
             peer_area = sess.target_area
             dev_state = sess.state
+        elif sess.state == "active" and len(sess.participants) > 2:
+            others = [
+                p for sid, p in sess.participants.items() if sid != coord.subentry_id
+            ]
+            lead = others[0]
+            peer_id = sess.target_id or lead.device_slug
+            peer_name = clean_proto_text(
+                f"{lead.device_name} +{len(others) - 1}",
+                INTERCOM_PEER_NAME_MAX,
+            )
+            peer_area = sess.target_area or lead.area_name
+            dev_state = "active"
         elif part.role == "caller":
             peer = next(
                 (p for sid, p in sess.participants.items() if sid != coord.subentry_id),
@@ -347,13 +364,16 @@ class CallHub:
 
     def build_peers_list(self, coord: Any) -> list[dict[str, str]]:
         """Build the callable Latter Devices + Areas list (`[{id, n, a, k, s}]`) for `coord`."""
-        peers: list[dict[str, str]] = []
+        device_peers: list[dict[str, str]] = []
         area_counts: dict[str, tuple[str, int, int]] = {}
+        allowed_areas = _caller_allowed_area_ids(self._hass, coord)
 
         for other in self._site_display_coordinators():
             if other.subentry_id == coord.subentry_id:
                 continue
             area_id, area_name = _coord_area_info(self._hass, other)
+            if allowed_areas is not None and area_id not in allowed_areas:
+                continue
             online = _coord_is_online(other)
             busy = other.subentry_id in self._device_call
             dnd = _coord_is_dnd_or_bedtime(other)
@@ -376,7 +396,7 @@ class CallHub:
                     prev_ready + (1 if status == "r" else 0),
                 )
 
-            peers.append(
+            device_peers.append(
                 {
                     "id": str(other.device_slug),
                     "n": clean_proto_text(other.device_title, INTERCOM_PEER_NAME_MAX),
@@ -386,29 +406,51 @@ class CallHub:
                 }
             )
 
-        # Append callable Areas with >= 1 other Latter display so users can ring an entire Area
-        for area_id, (area_name, total_cnt, ready_cnt) in sorted(
-            area_counts.items(), key=lambda kv: kv[1][0].lower()
-        ):
-            peers.append(
-                {
-                    "id": area_id,
-                    "n": clean_proto_text(area_name, INTERCOM_PEER_NAME_MAX),
-                    "a": f"{total_cnt}",
-                    "k": "a",
-                    "s": "r" if ready_cnt > 0 else "d",
-                }
+        area_peers: list[dict[str, str]] = [
+            {
+                "id": area_id,
+                "n": clean_proto_text(area_name, INTERCOM_PEER_NAME_MAX),
+                "a": f"{total_cnt}",
+                "k": "a",
+                "s": "r" if ready_cnt > 0 else "d",
+            }
+            for area_id, (area_name, total_cnt, ready_cnt) in sorted(
+                area_counts.items(), key=lambda kv: kv[1][0].lower()
             )
+        ]
+
+        # Partition INTERCOM_PEERS_MAX so callable Areas are never starved by Device-first truncation.
+        total_candidates = len(device_peers) + len(area_peers)
         dropped = 0
-        if len(peers) > INTERCOM_PEERS_MAX:
-            dropped += len(peers) - INTERCOM_PEERS_MAX
-            peers = peers[:INTERCOM_PEERS_MAX]
+        if total_candidates > INTERCOM_PEERS_MAX:
+            reserved_areas = min(len(area_peers), INTERCOM_PEERS_MAX // 2)
+            kept_devices = min(
+                len(device_peers), INTERCOM_PEERS_MAX - reserved_areas
+            )
+            kept_areas = min(
+                len(area_peers), INTERCOM_PEERS_MAX - kept_devices
+            )
+            status_rank = {"r": 0, "b": 1, "d": 2, "o": 3}
+            device_peers = sorted(
+                device_peers,
+                key=lambda item: (status_rank.get(item["s"], 4), item["n"].lower()),
+            )[:kept_devices]
+            area_peers = area_peers[:kept_areas]
+            dropped += total_candidates - (len(device_peers) + len(area_peers))
+
+        peers = device_peers + area_peers
         while (
             peers
             and len(encode_proto_json({"peers": peers}).encode("utf-8"))
             > _INTERCOM_PEERS_MAX_BODY_BYTES
         ):
-            peers.pop()
+            if len(device_peers) > len(area_peers) and device_peers:
+                device_peers.pop()
+            elif area_peers:
+                area_peers.pop()
+            else:
+                device_peers.pop()
+            peers = device_peers + area_peers
             dropped += 1
         if dropped > 0:
             record_proto_truncation("intercom_peers.peers", dropped)
@@ -541,6 +583,12 @@ class CallHub:
         target = self._coord_by_slug(target_slug)
         if target is None or target.subentry_id == caller_coord.subentry_id:
             return {"status": "unavailable", "reason": "target_not_found"}
+        allowed_areas = _caller_allowed_area_ids(self._hass, caller_coord)
+        if (
+            allowed_areas is not None
+            and _coord_area_info(self._hass, target)[0] not in allowed_areas
+        ):
+            return {"status": "forbidden", "reason": "role_restricted"}
         if not _coord_is_online(target):
             return {"status": "unavailable", "reason": "offline"}
         if _coord_is_dnd_or_bedtime(target):
@@ -606,6 +654,9 @@ class CallHub:
         clean_area = str(area_id or "").strip()
         if not clean_area:
             return {"status": "unavailable", "reason": "area_not_found"}
+        allowed_areas = _caller_allowed_area_ids(self._hass, caller_coord)
+        if allowed_areas is not None and clean_area not in allowed_areas:
+            return {"status": "forbidden", "reason": "role_restricted"}
 
         candidates = [
             c
@@ -721,10 +772,12 @@ class CallHub:
                         part.aec_available = caller_aec
                         part.muted = False
                         part.talking = desired_duplex == "full"
-                    if not listen_only and isinstance(
-                        existing.doorbell_bridge, DoorbellBridge
-                    ):
-                        upgrade_bridge = existing.doorbell_bridge
+                    if isinstance(existing.doorbell_bridge, DoorbellBridge):
+                        existing.doorbell_bridge.set_talking(
+                            desired_duplex == "full"
+                        )
+                        if not listen_only:
+                            upgrade_bridge = existing.doorbell_bridge
                     upgrade_call_id = existing.call_id
 
         if upgrade_call_id:
@@ -742,6 +795,14 @@ class CallHub:
         if caller_coord.subentry_id in self._device_call:
             await self.async_hangup_call(caller_coord)
 
+        # Sweep any orphaned go2rtc temp streams once per HA session before creating a new bridge
+        active_go2rtc = {
+            f"latter_ic_{cid}"
+            for cid, s in self._sessions.items()
+            if s.kind == "doorbell"
+        }
+        await async_sweep_orphaned_go2rtc_streams(self._hass, active_go2rtc)
+
         async with self._lock:
             if caller_coord.subentry_id in self._device_call:
                 return {"status": "busy", "reason": "busy"}
@@ -749,7 +810,12 @@ class CallHub:
                 return {"status": "busy", "reason": "call_limit"}
 
             call_id = self._new_call_id()
-            cam_label = _resolve_camera_label(self._hass, caller_coord, cam_ent)
+            cam_label = resolve_camera_label(
+                self._hass,
+                cam_ent,
+                caller_coord.prefs.camera_configs,
+                max_bytes=INTERCOM_PEER_NAME_MAX,
+            )
             tx_url = caller_coord.transport.build_intercom_doorbell_tx_url(call_id)
             sess = CallSession(
                 call_id=call_id,
@@ -789,6 +855,7 @@ class CallHub:
                 tx_stream_url=tx_url,
                 media_budget=site.media_budget,
                 volume_overrides=dict(caller_coord.prefs.volume_overrides or {}),
+                talking=(desired_duplex == "full"),
                 on_downlink_pcm=_on_downlink_pcm,
                 on_closed=_on_bridge_closed,
             )
@@ -929,6 +996,8 @@ class CallHub:
                 part.talking = False
             elif part.duplex == "full":
                 part.talking = True
+            if isinstance(sess.doorbell_bridge, DoorbellBridge):
+                sess.doorbell_bridge.set_talking(part.talking)
         self._invalidate_devices_call((coord.subentry_id,))
         return {"status": "ok", "call_id": eff_id, "muted": bool(muted)}
 
@@ -945,6 +1014,8 @@ class CallHub:
             if part is None or part.duplex == "listen":
                 return {"status": "idle"}
             part.talking = bool(talking) and not part.muted
+            if isinstance(sess.doorbell_bridge, DoorbellBridge):
+                sess.doorbell_bridge.set_talking(part.talking)
         self._invalidate_devices_call((coord.subentry_id,))
         return {"status": "ok", "call_id": eff_id, "talking": part.talking}
 
@@ -1010,22 +1081,32 @@ class CallHub:
 
     async def async_handle_device_disconnect(self, subentry_id: str) -> None:
         """Cleanly terminate or remove `subentry_id` from any call when a Device disconnects."""
-        call_id = self._device_call.get(subentry_id)
-        if not call_id:
-            return
-        sess = self._sessions.get(call_id)
-        if sess is None:
-            self._device_call.pop(subentry_id, None)
-            return
-        if subentry_id in sess.ringing_subentries and len(sess.ringing_subentries) > 1:
-            async with self._lock:
+        end_call_id = ""
+        pruned_ringer = False
+        async with self._lock:
+            call_id = self._device_call.get(subentry_id)
+            if not call_id:
+                return
+            sess = self._sessions.get(call_id)
+            if sess is None:
+                self._device_call.pop(subentry_id, None)
+                return
+            if (
+                subentry_id in sess.ringing_subentries
+                and len(sess.ringing_subentries) > 1
+            ):
                 sess.ringing_subentries.discard(subentry_id)
                 sess.participants.pop(subentry_id, None)
                 if self._device_call.get(subentry_id) == call_id:
                     self._device_call.pop(subentry_id, None)
+                pruned_ringer = True
+            else:
+                end_call_id = call_id
+        if pruned_ringer:
             self._invalidate_site_peers()
             return
-        await self._async_end_session(call_id, reason="device_disconnect")
+        if end_call_id:
+            await self._async_end_session(end_call_id, reason="device_disconnect")
 
     def validate_ws_participant(
         self, call_id: str, subentry_id: str
@@ -1119,10 +1200,67 @@ class CallHub:
                 bridge.push_uplink_pcm(pcm)
             return
 
-        # Device-to-Device / Area call: O(1) validated raw-bytes forward with zero Python DSP!
-        for sid, peer in sess.participants.items():
-            if sid != sender_subentry_id and peer.connected:
-                queue_put_drop_oldest(peer.rx_queue, frame)
+        # 2-party call: O(1) validated raw-bytes forward with zero Python DSP!
+        if len(sess.participants) <= 2:
+            for sid, peer in sess.participants.items():
+                if sid != sender_subentry_id and peer.connected:
+                    queue_put_drop_oldest(peer.rx_queue, frame)
+            return
+
+        # Multi-party call (`N > 2`): 20 ms `array('h')` saturating PCM summer per recipient!
+        sess.mix_buffers[sender_subentry_id] = normalize_pcm16_frame(pcm)
+        if sess.mixer_task is None or sess.mixer_task.done():
+            sess.mixer_task = self._hass.async_create_background_task(
+                self._async_run_multiparty_mixer(call_id),
+                f"latter_ic_mixer_{call_id}",
+            )
+
+    async def _async_run_multiparty_mixer(self, call_id: str) -> None:
+        """Pace and sum active multi-party (`N > 2`) 20 ms PCM16 frames without overflowing `rx_queue`."""
+        idle_ticks = 0
+        next_tick = time.monotonic()
+        try:
+            while True:
+                next_tick += _MIXER_TICK_S
+                sleep_s = next_tick - time.monotonic()
+                if sleep_s > 0.001:
+                    await asyncio.sleep(sleep_s)
+                else:
+                    next_tick = time.monotonic()
+                sess = self._sessions.get(call_id)
+                if sess is None or sess.state != "active" or len(sess.participants) <= 2:
+                    return
+                if not sess.mix_buffers:
+                    idle_ticks += 1
+                    if idle_ticks >= _MIXER_IDLE_TICKS:
+                        return
+                    continue
+                idle_ticks = 0
+                batch = dict(sess.mix_buffers)
+                sess.mix_buffers.clear()
+                sess.tx_seq = (sess.tx_seq + 1) & 0xFFFF
+                ts_ms = (
+                    int((time.monotonic() - sess.created_at_mono) * 1000.0)
+                    & 0xFFFFFFFF
+                )
+                for sid, peer in sess.participants.items():
+                    if not peer.connected:
+                        continue
+                    peer_sources = [
+                        pcm_b for src_sid, pcm_b in batch.items() if src_sid != sid
+                    ]
+                    if not peer_sources:
+                        continue
+                    mixed_pcm = sum_pcm16_frames(peer_sources)
+                    mixed_frame = pack_audio_frame(
+                        mixed_pcm,
+                        seq=sess.tx_seq,
+                        ts_ms=ts_ms,
+                        flags=INTERCOM_FLAG_TALKING,
+                    )
+                    queue_put_drop_oldest(peer.rx_queue, mixed_frame)
+        except asyncio.CancelledError:
+            return
 
     @callback
     def _push_doorbell_downlink(self, call_id: str, pcm: bytes) -> None:
@@ -1197,7 +1335,7 @@ def peek_call_hub(
 
 
 async def async_shutdown_call_hubs(hass: HomeAssistant | None = None) -> None:
-    """Shut down every Site `CallHub` on integration unload or HA stop."""
+    """Shut down every Site `CallHub` and cached go2rtc Unix sessions on integration unload."""
     if hass is None:
         return
     for site in iter_site_runtimes(hass):
@@ -1205,3 +1343,4 @@ async def async_shutdown_call_hubs(hass: HomeAssistant | None = None) -> None:
         site.call_hub = None
         if isinstance(hub, CallHub):
             await hub.async_shutdown()
+    await async_close_go2rtc_sessions(hass)

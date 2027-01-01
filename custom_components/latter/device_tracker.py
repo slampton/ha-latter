@@ -9,11 +9,11 @@ from homeassistant.components.device_tracker.entity import TrackerEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import PRESENCE_UNRECORDED_ATTRS
 from .coordinator import LatterCoordinator
+from .entity import LatterEntity, register_subentry_platform_entities
 from .hub_registry import LatterSystemHub
 from .presence.ble_fabric import get_ble_fabric
 
@@ -26,44 +26,28 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up `device_tracker.<device_slug>` entities for each Latter device and BLE tag subentry."""
-    coordinators: list[LatterCoordinator] = list(entry.runtime_data.coordinators.values())
+    _ = hass
+    register_subentry_platform_entities(
+        entry,
+        async_add_entities,
+        lambda coordinator: [LatterBleDeviceTracker(coordinator)],
+    )
 
-    for coordinator in coordinators:
-        async_add_entities(
-            [LatterBleDeviceTracker(coordinator)],
-            config_subentry_id=coordinator.subentry_id,
-        )
 
-
-class LatterBleDeviceTracker(TrackerEntity):
+class LatterBleDeviceTracker(LatterEntity, TrackerEntity):
     """Exposes `device_tracker.<device_slug>` (`home` / `not_home`) for Home Assistant `person` entities."""
 
-    _attr_has_entity_name = True
     _attr_name = None
-    _attr_should_poll = False
-    _attr_translation_key = "ble_tracker"
     _unrecorded_attributes = PRESENCE_UNRECORDED_ATTRS
 
     def __init__(self, coordinator: LatterCoordinator) -> None:
         """Initialize the BLE device tracker under its Latter `DeviceEntry`."""
-        self.coordinator = coordinator
-        self._attr_unique_id = f"{coordinator.subentry_id}_ble_tracker"
-        self._last_written_snapshot: tuple[Any, ...] | None = None
+        super().__init__(coordinator, "ble_tracker")
 
     @property
     def force_update(self) -> bool:
-        """Only write state changes when tracker state or attributes actually change."""
+        """Override `TrackerEntity.force_update` (`not should_poll`) to prevent duplicate Recorder rows."""
         return False
-
-    @property
-    def device_info(self) -> DeviceInfo:
-        """Attach to the canonical Latter `DeviceEntry` for this subentry."""
-        return self.coordinator.get_device_info()
-
-    @callback
-    def async_entity_id_changed(self, old_entity_id: str) -> None:
-        """Opt into Home Assistant in-place entity_id rename without platform re-add."""
-        _ = old_entity_id
 
     @property
     def source_type(self) -> SourceType:
@@ -117,15 +101,12 @@ class LatterBleDeviceTracker(TrackerEntity):
             "area_last_seen": attrs["area_last_seen"],
         }
 
-    async def async_added_to_hass(self) -> None:
-        """Subscribe to coordinator and BLE fabric updates."""
-        await super().async_added_to_hass()
-        self.async_on_remove(
-            self.coordinator.async_add_listener(self._handle_tracker_update)
-        )
+    @callback
+    def _on_added_to_hass(self) -> None:
+        """Subscribe to shared BLE fabric occupancy updates alongside coordinator updates."""
         self.async_on_remove(
             get_ble_fabric(self.hass).register_occupancy_listener(
-                self._handle_tracker_update
+                self._handle_coordinator_update
             )
         )
 
@@ -141,12 +122,3 @@ class LatterBleDeviceTracker(TrackerEntity):
             attrs["floor_name"],
             attrs["assigned_person"],
         )
-
-    @callback
-    def _handle_tracker_update(self) -> None:
-        """Write updated tracker state to Home Assistant only when tracker data changed."""
-        snap = self._build_state_snapshot()
-        if snap == self._last_written_snapshot:
-            return
-        self._last_written_snapshot = snap
-        self.async_write_ha_state()

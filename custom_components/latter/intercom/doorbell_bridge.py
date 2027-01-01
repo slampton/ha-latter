@@ -6,10 +6,10 @@ import asyncio
 from collections.abc import AsyncIterator, Callable, Mapping
 import contextlib
 import logging
-import math
 import time
 from typing import Any, Final
 from urllib.parse import quote
+from weakref import WeakKeyDictionary
 
 import aiohttp
 from homeassistant.const import ATTR_ENTITY_ID
@@ -17,6 +17,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+from ..cameras.capabilities import resolve_doorbell_targets
 from ..cameras.transcode import (
     FFMPEG_PROTOCOL_WHITELIST,
     async_resolve_ffmpeg_binary,
@@ -24,7 +25,10 @@ from ..cameras.transcode import (
     is_allowed_stream_url,
 )
 from ..const import normalize_noise_reduction
-from ..doorbell import resolve_doorbell_targets
+from ..doorbell import (
+    DoorSpeakerVolumeLease as DoorSpeakerVolumeLease,
+    get_door_speaker_volume_lease,
+)
 from ..media_cache import MediaBudgetManager
 from .session import (
     INTERCOM_FRAME_MS,
@@ -32,6 +36,7 @@ from .session import (
     INTERCOM_SAMPLE_RATE,
     INTERCOM_SILENCE_PCM,
     INTERCOM_TX_QUEUE_MAX,
+    normalize_pcm16_frame,
     queue_put_drop_oldest,
 )
 
@@ -40,11 +45,15 @@ _LOGGER = logging.getLogger(__name__)
 _AUDIO_SEM_ACQUIRE_TIMEOUT_S: Final[float] = 0.5
 _FFMPEG_READ_TIMEOUT_S: Final[float] = 15.0
 _FFMPEG_TERM_TIMEOUT_S: Final[float] = 2.0
-_MIN_DOOR_SPEAKER_VOL: Final[float] = 0.25
-_BOOSTED_DOOR_SPEAKER_VOL: Final[float] = 0.80
+_FFMPEG_STDERR_TAIL_BYTES: Final[int] = 512
 _GO2RTC_TIMEOUT_S: Final[float] = 4.0
 _GO2RTC_STREAM_PREFIX: Final[str] = "latter_ic_"
 _TX_KEEPALIVE_INTERVAL_S: Final[float] = INTERCOM_FRAME_MS / 1000.0
+
+_GO2RTC_UNIX_SESSIONS: WeakKeyDictionary[
+    HomeAssistant, tuple[str, aiohttp.ClientSession]
+] = WeakKeyDictionary()
+_GO2RTC_STARTUP_SWEPT: WeakKeyDictionary[HomeAssistant, bool] = WeakKeyDictionary()
 
 
 def build_noise_reduction_filter(level: str) -> str:
@@ -160,6 +169,52 @@ def _camera_supports_native_two_way(hass: HomeAssistant, camera_entity: str) -> 
     return False
 
 
+def _get_or_create_go2rtc_unix_session(
+    hass: HomeAssistant, sock_path: str
+) -> aiohttp.ClientSession:
+    """Return a shared Unix-socket `aiohttp.ClientSession` for `sock_path` on `hass`."""
+    cached = _GO2RTC_UNIX_SESSIONS.get(hass)
+    if cached is not None:
+        cached_path, sess = cached
+        if cached_path == sock_path and not sess.closed:
+            return sess
+    connector = aiohttp.UnixConnector(path=sock_path)
+    timeout = aiohttp.ClientTimeout(total=_GO2RTC_TIMEOUT_S)
+    sess = aiohttp.ClientSession(connector=connector, timeout=timeout)
+    _GO2RTC_UNIX_SESSIONS[hass] = (sock_path, sess)
+    return sess
+
+
+async def async_close_go2rtc_sessions(hass: HomeAssistant) -> None:
+    """Close any cached go2rtc Unix-socket `aiohttp.ClientSession` on integration unload."""
+    _GO2RTC_STARTUP_SWEPT.pop(hass, None)
+    cached = _GO2RTC_UNIX_SESSIONS.pop(hass, None)
+    if cached is not None and not cached[1].closed:
+        with contextlib.suppress(Exception):
+            await cached[1].close()
+
+
+async def _async_go2rtc_json_get(
+    hass: HomeAssistant, path_and_query: str
+) -> Any | None:
+    base_url, sock_path = _detect_go2rtc_base_url(hass)
+    if not base_url:
+        return None
+    url = f"{base_url}{path_and_query}"
+    try:
+        session = (
+            _get_or_create_go2rtc_unix_session(hass, sock_path)
+            if sock_path
+            else async_get_clientsession(hass)
+        )
+        async with asyncio.timeout(_GO2RTC_TIMEOUT_S), session.get(url) as resp:
+            if 200 <= resp.status < 300:
+                return await resp.json(content_type=None)
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug("go2rtc GET %s failed: %s", path_and_query, err)
+    return None
+
+
 async def _async_go2rtc_request(
     hass: HomeAssistant,
     method: str,
@@ -171,15 +226,11 @@ async def _async_go2rtc_request(
         return False
     url = f"{base_url}{path_and_query}"
     try:
-        if sock_path:
-            connector = aiohttp.UnixConnector(path=sock_path)
-            timeout = aiohttp.ClientTimeout(total=_GO2RTC_TIMEOUT_S)
-            async with (
-                aiohttp.ClientSession(connector=connector, timeout=timeout) as sess,
-                sess.request(method, url) as resp,
-            ):
-                return 200 <= resp.status < 300
-        session = async_get_clientsession(hass)
+        session = (
+            _get_or_create_go2rtc_unix_session(hass, sock_path)
+            if sock_path
+            else async_get_clientsession(hass)
+        )
         async with asyncio.timeout(_GO2RTC_TIMEOUT_S), session.request(
             method, url
         ) as resp:
@@ -188,6 +239,50 @@ async def _async_go2rtc_request(
         safe_path = path_and_query.split("?", 1)[0]
         _LOGGER.debug("go2rtc %s %s failed: %s", method, safe_path, err)
         return False
+
+
+async def async_sweep_orphaned_go2rtc_streams(
+    hass: HomeAssistant,
+    active_stream_names: set[str] | None = None,
+    *,
+    once: bool = True,
+) -> int:
+    """Remove stale `latter_ic_*` streams left in go2rtc from prior crashed sessions."""
+    if once and _GO2RTC_STARTUP_SWEPT.get(hass):
+        return 0
+    base_url, _sock = _detect_go2rtc_base_url(hass)
+    if not base_url:
+        return 0
+    _GO2RTC_STARTUP_SWEPT[hass] = True
+    payload = await _async_go2rtc_json_get(hass, "/api/streams")
+    if not isinstance(payload, Mapping):
+        return 0
+    keep = active_stream_names or set()
+    removed = 0
+    for raw_name in list(payload.keys()):
+        name = str(raw_name or "").strip()
+        if (
+            name.startswith(_GO2RTC_STREAM_PREFIX)
+            and name not in keep
+            and await _async_go2rtc_request(
+                hass, "DELETE", f"/api/streams?src={quote(name, safe='')}"
+            )
+        ):
+            removed += 1
+    return removed
+
+
+async def _async_drain_stderr_tail(
+    stderr: asyncio.StreamReader, max_bytes: int = _FFMPEG_STDERR_TAIL_BYTES
+) -> str:
+    """Drain FFmpeg `stderr` without blocking pipes, returning the final `max_bytes` UTF-8 text."""
+    tail = bytearray()
+    with contextlib.suppress(Exception):
+        while chunk := await stderr.read(256):
+            tail.extend(chunk)
+            if len(tail) > max_bytes:
+                del tail[: len(tail) - max_bytes]
+    return tail.decode("utf-8", errors="replace").strip()
 
 
 class DoorbellBridge:
@@ -204,6 +299,7 @@ class DoorbellBridge:
         tx_stream_url: str,
         media_budget: MediaBudgetManager,
         volume_overrides: dict[str, str] | None = None,
+        talking: bool = True,
         on_downlink_pcm: Callable[[bytes], None],
         on_closed: Callable[[], None] | None = None,
     ) -> None:
@@ -223,12 +319,16 @@ class DoorbellBridge:
             maxsize=INTERCOM_TX_QUEUE_MAX
         )
         self._stop_event = asyncio.Event()
+        self._talk_wake = asyncio.Event()
+        self._talking: bool = bool(talking)
+        if self._talking:
+            self._talk_wake.set()
         self._rx_proc: asyncio.subprocess.Process | None = None
         self._rx_task: asyncio.Task[None] | None = None
         self._budget_held: bool = False
         self._uplink_mode: str = "none"
         self._door_speaker: str = ""
-        self._saved_door_speaker_vol: float | None = None
+        self._door_speaker_lease_id: str = ""
         self._go2rtc_stream_name: str = ""
         self._tx_consumer_gen: int = 0
         self._start_failure_reason: str = ""
@@ -244,30 +344,46 @@ class DoorbellBridge:
         """Return the failure reason if `async_start()` returned False."""
         return self._start_failure_reason
 
+    def set_talking(self, talking: bool) -> None:
+        """Update active speech/PTT gate so idle half-duplex `ptt` sessions do not stream silence."""
+        self._talking = bool(talking)
+        if self._talking:
+            self._talk_wake.set()
+        elif self.tx_queue.empty():
+            self._talk_wake.clear()
+
     def push_uplink_pcm(self, pcm: bytes) -> None:
         """Enqueue a 16 kHz mono PCM16 uplink frame from the calling Latter Device."""
         if not self.two_way or self._closed or not pcm:
             return
         queue_put_drop_oldest(self.tx_queue, pcm)
+        self._talk_wake.set()
 
     async def iter_tx_pcm(self) -> AsyncIterator[bytes]:
-        """Yield continuous 20 ms 16 kHz PCM16 frames (silence keepalive when idle/muted)."""
+        """Yield 20 ms 16 kHz PCM16 frames, pausing TX output when `ptt` is idle and queue is empty."""
         self._tx_consumer_gen += 1
         my_gen = self._tx_consumer_gen
         next_tick = time.monotonic()
         while not self._stop_event.is_set() and self._tx_consumer_gen == my_gen:
+            if not self._talking and self.tx_queue.empty():
+                self._talk_wake.clear()
+                if not self.tx_queue.empty() or self._talking:
+                    self._talk_wake.set()
+                else:
+                    try:
+                        await self._talk_wake.wait()
+                    except asyncio.CancelledError:
+                        break
+                    next_tick = time.monotonic()
+                    continue
             next_tick += _TX_KEEPALIVE_INTERVAL_S
             wait_s = max(0.002, next_tick - time.monotonic())
             try:
                 chunk = await asyncio.wait_for(self.tx_queue.get(), timeout=wait_s)
-                if len(chunk) == INTERCOM_FRAME_PCM_BYTES:
-                    yield chunk
-                elif len(chunk) > INTERCOM_FRAME_PCM_BYTES:
-                    yield chunk[:INTERCOM_FRAME_PCM_BYTES]
-                else:
-                    yield chunk + b"\x00" * (INTERCOM_FRAME_PCM_BYTES - len(chunk))
+                yield normalize_pcm16_frame(chunk)
             except TimeoutError:
-                yield INTERCOM_SILENCE_PCM
+                if self._talking:
+                    yield INTERCOM_SILENCE_PCM
             except asyncio.CancelledError:
                 break
             now = time.monotonic()
@@ -407,28 +523,11 @@ class DoorbellBridge:
         return True
 
     async def _async_start_media_player_talkback(self, door_spk: str) -> bool:
-        """Boost a quiet doorbell speaker and point it at our live streaming HTTP WAV TX view."""
+        """Acquire refcounted door-speaker volume boost lease and point it at our streaming WAV TX view."""
         self._door_speaker = door_spk
-        mp_st = self._hass.states.get(door_spk)
-        if mp_st is not None:
-            cur_vol = mp_st.attributes.get("volume_level")
-            if cur_vol is not None and not isinstance(cur_vol, bool):
-                try:
-                    f_vol = float(cur_vol)
-                except (TypeError, ValueError):
-                    f_vol = 1.0
-                if math.isfinite(f_vol) and f_vol < _MIN_DOOR_SPEAKER_VOL:
-                    with contextlib.suppress(Exception):
-                        await self._hass.services.async_call(
-                            "media_player",
-                            "volume_set",
-                            {
-                                ATTR_ENTITY_ID: door_spk,
-                                "volume_level": _BOOSTED_DOOR_SPEAKER_VOL,
-                            },
-                            blocking=True,
-                        )
-                        self._saved_door_speaker_vol = f_vol
+        lease_mgr = get_door_speaker_volume_lease(self._hass)
+        lease_id, _orig_vol = await lease_mgr.async_acquire(door_spk)
+        self._door_speaker_lease_id = lease_id
         try:
             await self._hass.services.async_call(
                 "media_player",
@@ -450,38 +549,32 @@ class DoorbellBridge:
 
     async def _async_restore_door_speaker(self) -> None:
         spk = self._door_speaker
-        prev_vol = self._saved_door_speaker_vol
-        self._saved_door_speaker_vol = None
+        lease_id = self._door_speaker_lease_id
+        self._door_speaker = ""
+        self._door_speaker_lease_id = ""
         if not spk:
             return
-        with contextlib.suppress(Exception):
-            await self._hass.services.async_call(
-                "media_player",
-                "media_stop",
-                {ATTR_ENTITY_ID: spk},
-                blocking=False,
-            )
-        if prev_vol is not None:
-            with contextlib.suppress(Exception):
-                await self._hass.services.async_call(
-                    "media_player",
-                    "volume_set",
-                    {ATTR_ENTITY_ID: spk, "volume_level": prev_vol},
-                    blocking=False,
-                )
-        self._door_speaker = ""
+        await get_door_speaker_volume_lease(self._hass).async_release(
+            spk, lease_id or None, stop_media=True
+        )
 
     async def _async_rx_loop(self, cmd: list[str]) -> None:
         proc: asyncio.subprocess.Process | None = None
+        stderr_task: asyncio.Task[str] | None = None
         buf = bytearray()
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE,
             )
             self._rx_proc = proc
+            stderr_stream = getattr(proc, "stderr", None)
+            if stderr_stream is not None:
+                stderr_task = asyncio.create_task(
+                    _async_drain_stderr_tail(stderr_stream)
+                )
             if proc.stdout is None:
                 return
             while not self._stop_event.is_set():
@@ -504,6 +597,27 @@ class DoorbellBridge:
             self._rx_proc = None
             if proc is not None:
                 await async_terminate_ffmpeg_process(proc, _FFMPEG_TERM_TIMEOUT_S)
+            stderr_tail = ""
+            if stderr_task is not None:
+                if not stderr_task.done():
+                    with contextlib.suppress(TimeoutError, asyncio.CancelledError, Exception):
+                        stderr_tail = await asyncio.wait_for(stderr_task, timeout=0.2)
+                elif not stderr_task.cancelled() and stderr_task.exception() is None:
+                    stderr_tail = stderr_task.result()
+                if not stderr_task.done():
+                    stderr_task.cancel()
+            if (
+                proc is not None
+                and proc.returncode not in (None, 0)
+                and not self._stop_event.is_set()
+                and stderr_tail
+            ):
+                _LOGGER.debug(
+                    "Doorbell RX FFmpeg exited (%s) for %s: %s",
+                    proc.returncode,
+                    self.camera_entity,
+                    stderr_tail,
+                )
             if not self._closed and self._on_closed is not None:
                 self._on_closed()
 
@@ -513,6 +627,7 @@ class DoorbellBridge:
             return
         self._closed = True
         self._stop_event.set()
+        self._talk_wake.set()
 
         rx_task = self._rx_task
         self._rx_task = None

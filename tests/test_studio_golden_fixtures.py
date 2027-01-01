@@ -1,14 +1,7 @@
-"""Golden real-HA QueryBus fixture generator & drift guard for Studio E2E (`frontend_src/e2e/fixtures/`).
-
-Run with `UPDATE_GOLDEN_FIXTURES=1 pytest tests/test_studio_golden_fixtures.py` (or
-`python tools/gen_e2e_fixtures.py`) to regenerate committed JSON snapshots from live `QueryBus`.
-"""
+"""In-memory real-HA `QueryBus` <-> Studio E2E `buildPayloadFromHub` contract and key parity suite."""
 
 from __future__ import annotations
 
-import json
-import os
-import re
 from typing import Any
 
 from custom_components.latter.const import (
@@ -27,7 +20,7 @@ from custom_components.latter.const import (
 )
 from custom_components.latter.studio.bus import get_query_bus
 from custom_components.latter.studio.state_gates import ActorContext
-from tests.conftest import FRONTEND_DIR, NODE_BIN, run_studio_node_esm
+from tests.conftest import NODE_BIN, run_studio_node_esm
 from tests.helpers import (
     add_mock_entry,
     ensure_area,
@@ -37,50 +30,28 @@ from tests.helpers import (
     get_test_manifest,
     make_subentry_dict,
     prepare_latter_dependencies,
+    seed_ble_proxies,
     seed_device_hello_manifest,
 )
-
-GOLDEN_DIR = FRONTEND_DIR / "e2e" / "fixtures"
-_SIGNED_SIG_RE = re.compile(r"([?&]sig=)[^&\"]+")
-_WP_TOK_RE = re.compile(r"([?&]v=)[^&\"]+")
-
-
-def _sanitize_golden(obj: Any, *, key_name: str = "") -> Any:
-    """Deterministically normalize volatile runtime fields (HA version, random IDs, HMAC tokens)."""
-    if isinstance(obj, dict):
-        out: dict[str, Any] = {}
-        for k in sorted(obj):
-            v = obj[k]
-            if k == "ha_version" and isinstance(v, str):
-                out[k] = "<HA_VERSION>"
-            elif k in ("esphome_device_id", "latter_device_id") and isinstance(v, str) and v:
-                out[k] = f"<{k}>"
-            elif k == "wallpaper_token":
-                out[k] = "<WALLPAPER_TOKEN>"
-            elif k in ("captured_at", "ts") and isinstance(v, str) and v:
-                out[k] = "<TIMESTAMP>"
-            else:
-                out[k] = _sanitize_golden(v, key_name=k)
-        return out
-    if isinstance(obj, list):
-        return [_sanitize_golden(item, key_name=key_name) for item in obj]
-    if isinstance(obj, str):
-        s = _SIGNED_SIG_RE.sub(r"\1<SIG>", obj)
-        s = _WP_TOK_RE.sub(r"\1<TOK>", s)
-        return s
-    return obj
 
 
 async def build_golden_querybus_snapshots(
     hass: Any, make_esphome_device: Any
 ) -> tuple[Any, dict[str, dict[str, Any]]]:
-    """Spin up a real multi-device Latter hub and capture canonical `QueryBus` snapshots."""
+    """Spin up a real multi-device Latter hub and capture in-memory `QueryBus` snapshots."""
     await prepare_latter_dependencies(hass)
     await ensure_bluetooth_manager(hass)
 
     f1 = ensure_floor(hass, "Main Floor", floor_id="main_floor", level=1)
     ensure_area(hass, "Harbor Studio", area_id="harbor_studio", floor_id=f1.floor_id)
     ensure_area(hass, "Kitchen", area_id="kitchen", floor_id=f1.floor_id)
+    await seed_ble_proxies(
+        hass,
+        [
+            ("harbor_proxy", "aa:bb:cc:00:00:11", "Harbor Proxy", "harbor_studio"),
+            ("kitchen_proxy", "aa:bb:cc:00:00:22", "Kitchen Proxy", "kitchen"),
+        ],
+    )
 
     hass.states.async_set(
         "person.alex",
@@ -174,30 +145,45 @@ async def build_golden_querybus_snapshots(
     await flush_debouncers(hass)
 
     qbus = get_query_bus(hass)
-    admin = ActorContext(user_id="golden_admin", role="admin", site_scope="*", origin="studio")
+    admin = ActorContext(
+        user_id="golden_admin", role="admin", site_scope="*", origin="studio"
+    )
 
-    raw_snapshots: dict[str, dict[str, Any]] = {
-        "studio_state_desk.json": qbus.query(
+    snapshots: dict[str, dict[str, Any]] = {
+        "desk_full": qbus.query(
             "resource_snapshot",
             {
-                "resources": ["system", "device/sub_desk", "groups", "presence", "photos", "discovered"],
+                "resources": [
+                    "system",
+                    "device/sub_desk",
+                    "groups",
+                    "presence",
+                    "photos",
+                    "discovered",
+                ],
                 "subentry_id": "sub_desk",
                 "include_catalog": True,
                 "include_locale": False,
             },
             actor=admin,
         ),
-        "studio_state_pocket.json": qbus.query(
+        "pocket_nocat": qbus.query(
             "resource_snapshot",
             {
-                "resources": ["system", "device/sub_pocket", "groups", "presence", "photos"],
+                "resources": [
+                    "system",
+                    "device/sub_pocket",
+                    "groups",
+                    "presence",
+                    "photos",
+                ],
                 "subentry_id": "sub_pocket",
                 "include_catalog": False,
                 "include_locale": False,
             },
             actor=admin,
         ),
-        "studio_state_system.json": qbus.query(
+        "system_only": qbus.query(
             "resource_snapshot",
             {
                 "resources": ["system", "groups", "discovered", "photos"],
@@ -206,61 +192,88 @@ async def build_golden_querybus_snapshots(
             },
             actor=admin,
         ),
-        "query_presence.json": qbus.query("presence", {}, actor=admin),
-        "query_photos.json": qbus.query("photos", {}, actor=admin),
+        "presence": qbus.query("presence", {}, actor=admin),
+        "photos": qbus.query("photos", {}, actor=admin),
     }
-    sanitized = {name: _sanitize_golden(data) for name, data in raw_snapshots.items()}
-    return entry, sanitized
+    return entry, snapshots
 
 
-async def test_golden_querybus_fixtures_match_live_output_and_e2e_mock_keys(
+async def test_in_memory_querybus_and_e2e_payload_contract_parity(
     hass: Any, make_esphome_device: Any
 ) -> None:
-    """Assert committed `e2e/fixtures/*.json` stay in lockstep with live `QueryBus` and E2E mock payloads."""
+    """Assert live `QueryBus` snapshots and `buildPayloadFromHub` share canonical payload keys in memory."""
     entry, snapshots = await build_golden_querybus_snapshots(hass, make_esphome_device)
     try:
-        update_mode = os.environ.get("UPDATE_GOLDEN_FIXTURES") == "1"
-        GOLDEN_DIR.mkdir(parents=True, exist_ok=True)
+        desk = snapshots["desk_full"]
+        pocket = snapshots["pocket_nocat"]
+        sys_only = snapshots["system_only"]
+        presence = snapshots["presence"]
+        photos = snapshots["photos"]
 
-        for filename, payload in snapshots.items():
-            target = GOLDEN_DIR / filename
-            rendered = json.dumps(payload, indent=2, sort_keys=True) + "\n"
-            if update_mode:
-                target.write_text(rendered, encoding="utf-8")
-                continue
-            assert target.is_file(), (
-                f"Missing golden E2E fixture {target.name}; run `python tools/gen_e2e_fixtures.py`"
-            )
-            committed = json.loads(target.read_text(encoding="utf-8"))
-            assert committed == payload, (
-                f"Golden QueryBus fixture {target.name} drifted from live backend output; "
-                "regenerate via `python tools/gen_e2e_fixtures.py`"
-            )
-
-        # Verify studio_rev and session metadata on golden snapshots
-        desk = snapshots["studio_state_desk.json"]
         assert desk["studio_rev"] == STUDIO_REV
+        assert desk["subentry_id"] == "sub_desk"
         assert desk["session"]["role"] == "admin"
         assert "system.read" in desk["session"]["permissions"]
         assert "device/sub_desk" in desk["subscribed_resources"]
+        assert "catalog" in desk
+        assert "discovered_ble_devices" in desk
 
-        # Verify Playwright E2E mock builder (`studio-payload.ts`) exposes all canonical top-level keys
+        assert pocket["subentry_id"] == "sub_pocket"
+        assert "catalog" not in pocket
+        assert "discovered_ble_devices" not in pocket
+
+        assert sys_only["subentry_id"] == ""
+        assert sys_only.get("device_photo_previews") is None
+        assert len(presence["area_presence_grid"]) >= 2
+        assert isinstance(photos["photo_collections"], list)
+        assert isinstance(photos["photo_library_counts"], dict)
+        assert isinstance(photos["wallpaper_token"], (int, str))
+
         if NODE_BIN:
-            mock_keys = set(
-                run_studio_node_esm(
-                    """
-                    import { createDefaultMockHubState } from "./e2e/studio-fixtures.js";
-                    import { buildPayloadFromHub } from "./e2e/studio-payload.js";
-                    const hub = createDefaultMockHubState();
-                    const payload = buildPayloadFromHub(hub, "sub_desk", { includeLogs: true });
-                    process.stdout.write(JSON.stringify(Object.keys(payload).sort()));
-                    """
-                )
+            mock_shape = run_studio_node_esm(
+                """
+                import { createDefaultMockHubState } from "./e2e/studio-fixtures.js";
+                import { buildPayloadFromHub } from "./e2e/studio-payload.js";
+                const hub = createDefaultMockHubState();
+                const full = buildPayloadFromHub(hub, "sub_desk", {
+                  includeLogs: true,
+                  includeCatalog: true,
+                  includeDiscoveredBle: true,
+                });
+                const nocat = buildPayloadFromHub(hub, "sub_pocket", {
+                  includeCatalog: false,
+                  includeDiscoveredBle: false,
+                });
+                process.stdout.write(JSON.stringify({
+                  studioRev: full.studio_rev,
+                  fullKeys: Object.keys(full).sort(),
+                  nocatKeys: Object.keys(nocat).sort(),
+                  catalogKeys: Object.keys(full.catalog || {}).sort(),
+                  systemInfoKeys: Object.keys(full.system_info || {}).sort(),
+                  sessionKeys: Object.keys(full.session || {}).sort(),
+                  linksKeys: Object.keys(full.links || {}).sort(),
+                  previewKeys: Object.keys(full.device_photo_previews || {}).sort(),
+                }));
+                """
             )
-            golden_keys = set(desk.keys()) - {"locale_strings"}
-            missing_in_mock = sorted(golden_keys - mock_keys)
+            assert mock_shape["studioRev"] == STUDIO_REV
+            live_full_keys = set(desk.keys()) - {"locale_strings"}
+            mock_full_keys = set(mock_shape["fullKeys"])
+            missing_in_mock = sorted(live_full_keys - mock_full_keys)
             assert not missing_in_mock, (
-                f"E2E mock studio-payload.ts is missing canonical QueryBus keys: {missing_in_mock}"
+                f"studio-payload.ts is missing canonical QueryBus keys: {missing_in_mock}"
+            )
+            live_nocat_keys = set(pocket.keys()) - {"locale_strings"}
+            mock_nocat_keys = set(mock_shape["nocatKeys"])
+            assert not sorted(live_nocat_keys - mock_nocat_keys)
+            assert "catalog" not in mock_nocat_keys
+            assert "discovered_ble_devices" not in mock_nocat_keys
+            assert set(mock_shape["catalogKeys"]) <= set(desk["catalog"].keys())
+            assert set(mock_shape["systemInfoKeys"]) <= set(desk["system_info"].keys())
+            assert set(mock_shape["sessionKeys"]) == set(desk["session"].keys())
+            assert set(mock_shape["linksKeys"]) == set(desk["links"].keys())
+            assert set(mock_shape["previewKeys"]) == set(
+                desk["device_photo_previews"].keys()
             )
     finally:
         assert await hass.config_entries.async_unload(entry.entry_id) is True

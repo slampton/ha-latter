@@ -68,6 +68,7 @@ from .hello_manifest import (
     _GLOBAL_REMOTE_DOMAIN_KEYS,
     _GLOBAL_SPEAKER_LISTENER_KEYS,
     _PRESENCE_OPTION_KEY_SET,
+    SUBENTRY_VERSION_META_KEYS,
     _apply_pending_hardware_autodetect,
     _async_apply_hello_manifest,
     _async_refresh_global_feeds,
@@ -135,9 +136,29 @@ class CoordinatorPrefs:
         """Initialize config lock, preference tracking, telemetry, timers, and snapshots."""
         self._coord = coord
         self.config_lock: asyncio.Lock = asyncio.Lock()
-        self.device_config_rev: int = 1
-        self.prefs_seq: int = 0
-        self.prefs_key_seq: dict[str, int] = {}
+        initial_sub = coord.live_subentry_data()
+        raw_rev = initial_sub.get("device_config_rev")
+        self.device_config_rev: int = (
+            max(1, int(raw_rev))
+            if isinstance(raw_rev, (int, float)) and not isinstance(raw_rev, bool)
+            else 1
+        )
+        raw_seq = initial_sub.get("prefs_seq")
+        self.prefs_seq: int = (
+            max(0, int(raw_seq))
+            if isinstance(raw_seq, (int, float)) and not isinstance(raw_seq, bool)
+            else 0
+        )
+        raw_kseq = initial_sub.get("prefs_key_seq")
+        self.prefs_key_seq: dict[str, int] = (
+            {
+                str(k): max(0, int(v))
+                for k, v in raw_kseq.items()
+                if isinstance(v, (int, float)) and not isinstance(v, bool)
+            }
+            if isinstance(raw_kseq, Mapping)
+            else {}
+        )
         self.acked_boot_id: int = 0
         self.acked_client_seq: int = 0
         self.last_sent_prefs_map: dict[str, str] | None = None
@@ -229,7 +250,11 @@ class CoordinatorPrefs:
         live_sub = self._coord.live_subentry()
         return {
             "title": str(live_sub.title or ""),
-            "data": dict(live_sub.data),
+            "data": {
+                k: v
+                for k, v in live_sub.data.items()
+                if k not in SUBENTRY_VERSION_META_KEYS
+            },
         }
 
     def has_option_changes(self) -> bool:
@@ -496,6 +521,30 @@ class CoordinatorPrefs:
     # Subentry Mutation, `device_hello`, Prefs Convergence & Option Application
     # -----------------------------------------------------------------------
 
+    def _build_persisted_subentry_data(
+        self, clean_data: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        return {
+            **{
+                k: v
+                for k, v in clean_data.items()
+                if k not in SUBENTRY_VERSION_META_KEYS
+            },
+            "device_config_rev": self.device_config_rev,
+            "prefs_seq": self.prefs_seq,
+            "prefs_key_seq": dict(self.prefs_key_seq),
+        }
+
+    def _persist_subentry_version_metadata(self) -> None:
+        """Atomically persist `device_config_rev`, `prefs_seq`, and `prefs_key_seq` in `ConfigSubentry.data`."""
+        self.update_device_config({}, sync_version_meta_only=True)
+
+    def bump_device_config_rev_locked(self) -> int:
+        """Advance and persist `device_config_rev` assuming caller holds `self.config_lock`."""
+        self.device_config_rev = max(1, self.device_config_rev + 1)
+        self._persist_subentry_version_metadata()
+        return self.device_config_rev
+
     def update_device_config(
         self,
         merged_data: dict[str, Any],
@@ -503,20 +552,38 @@ class CoordinatorPrefs:
         bump_prefs_seq: bool = True,
         preserve_group: bool = False,
         mark_applied: bool = False,
+        sync_version_meta_only: bool = False,
     ) -> None:
-        """Persist updated subentry data and advance `prefs_seq` / `device_config_rev`."""
+        """Persist updated subentry data and advance `prefs_seq` / `device_config_rev` atomically."""
         live_sub = self._coord.live_subentry()
-        prev = live_sub.data
+        if sync_version_meta_only:
+            persisted_meta = self._build_persisted_subentry_data(live_sub.data)
+            if dict(live_sub.data) != persisted_meta:
+                self._coord.hass.config_entries.async_update_subentry(
+                    self._coord.entry, live_sub, data=persisted_meta
+                )
+                self._coord.live_subentry()
+            return
+        prev_clean = {
+            k: v
+            for k, v in live_sub.data.items()
+            if k not in SUBENTRY_VERSION_META_KEYS
+        }
+        clean_merged = {
+            k: v
+            for k, v in merged_data.items()
+            if k not in SUBENTRY_VERSION_META_KEYS
+        }
         if not self._coord.is_ble_tag and not preserve_group:
             eff_grp = resolve_effective_device_group(
-                self._coord.hass, self._coord, candidate_data=merged_data
+                self._coord.hass, self._coord, candidate_data=clean_merged
             )
-            if merged_data.get(CONF_DEVICE_GROUP) != eff_grp:
-                merged_data = {**merged_data, CONF_DEVICE_GROUP: eff_grp}
-        if dict(prev) == merged_data:
+            if clean_merged.get(CONF_DEVICE_GROUP) != eff_grp:
+                clean_merged = {**clean_merged, CONF_DEVICE_GROUP: eff_grp}
+        if prev_clean == clean_merged:
             return
         if bump_prefs_seq:
-            changed_pref_keys = compute_changed_pref_keys(prev, merged_data)
+            changed_pref_keys = compute_changed_pref_keys(prev_clean, clean_merged)
             if changed_pref_keys:
                 self.prefs_seq = max(1, self.prefs_seq + 1)
                 for key in changed_pref_keys:
@@ -524,25 +591,27 @@ class CoordinatorPrefs:
                 self._coord.domain_cache.clear("device_prefs")
                 if "world_clocks" in changed_pref_keys:
                     self._coord.domain_cache.clear("device_runtime_config")
+        self.device_config_rev = max(1, self.device_config_rev + 1)
         if mark_applied:
             self.applied_options_snapshot = {
                 "title": str(live_sub.title or ""),
-                "data": dict(merged_data),
+                "data": dict(clean_merged),
             }
         self._coord.hass.config_entries.async_update_subentry(
-            self._coord.entry, live_sub, data=merged_data
+            self._coord.entry,
+            live_sub,
+            data=self._build_persisted_subentry_data(clean_merged),
         )
         if (
-            prev.get(CONF_DOCK_ITEMS) != merged_data.get(CONF_DOCK_ITEMS)
-            or prev.get(CONF_PINNED_ITEMS) != merged_data.get(CONF_PINNED_ITEMS)
-            or prev.get(CONF_PINNED_PAGE_TITLES)
-            != merged_data.get(CONF_PINNED_PAGE_TITLES)
+            prev_clean.get(CONF_DOCK_ITEMS) != clean_merged.get(CONF_DOCK_ITEMS)
+            or prev_clean.get(CONF_PINNED_ITEMS)
+            != clean_merged.get(CONF_PINNED_ITEMS)
+            or prev_clean.get(CONF_PINNED_PAGE_TITLES)
+            != clean_merged.get(CONF_PINNED_PAGE_TITLES)
         ):
             self._coord.domain_cache.clear("shortcuts")
         self._coord.presence.cached_effective_ble_category = None
         self._coord.live_subentry()
-        self.device_config_rev = max(1, self.device_config_rev + 1)
-        self._coord.schedule_persist_runtime_state()
 
     async def async_mutate_device_config_locked(
         self,
@@ -601,6 +670,7 @@ class CoordinatorPrefs:
         self.device_config_rev = int(snap["device_config_rev"])
         self.prefs_seq = int(snap["prefs_seq"])
         self.prefs_key_seq = dict(snap["prefs_key_seq"])
+        self._persist_subentry_version_metadata()
         self._coord.presence.active_area_id = snap["active_area_id"]
         self._coord.media.active_remote_slot = int(snap["active_remote_slot"])
         try:
@@ -693,12 +763,15 @@ class CoordinatorPrefs:
             ):
                 if key in cur_sub:
                     self.prefs_key_seq.setdefault(key, self.prefs_seq)
+            self._persist_subentry_version_metadata()
             return ble_tracking_changed
 
         if dev_seq <= 0 and not incoming_prefs:
             return False
         if not incoming_prefs:
-            self.prefs_seq = max(self.prefs_seq, dev_seq)
+            if dev_seq > self.prefs_seq:
+                self.prefs_seq = dev_seq
+                self._persist_subentry_version_metadata()
             return False
 
         accepted = {
@@ -716,17 +789,20 @@ class CoordinatorPrefs:
                 supports_hw_jpeg=self._coord.supports_hw_jpeg,
             )
             if cleaned:
+                for key in cleaned:
+                    self.prefs_key_seq[key] = new_seq
+                self.prefs_seq = new_seq
                 self.update_device_config(
                     {**self._coord.device_data, **cleaned},
                     bump_prefs_seq=False,
                     mark_applied=True,
                 )
-                for key in cleaned:
-                    self.prefs_key_seq[key] = new_seq
                 ble_tracking_changed = CONF_NATIVE_BLE_TRACKING in cleaned
                 if not ble_tracking_changed:
                     self.mark_options_applied()
-        self.prefs_seq = new_seq
+        if self.prefs_seq != new_seq:
+            self.prefs_seq = new_seq
+            self._persist_subentry_version_metadata()
         return ble_tracking_changed
 
     async def async_handle_device_hello(
@@ -854,8 +930,8 @@ class CoordinatorPrefs:
                 self.prefs_seq = max(1, target_seq)
                 for key in cleaned:
                     self.prefs_key_seq[key] = self.prefs_seq
+                self._persist_subentry_version_metadata()
                 self._coord.domain_cache.clear("device_prefs")
-                self._coord.schedule_persist_runtime_state()
             self._coord.domain_cache.clear("device_prefs")
             if ack_echo:
                 self.last_sent_prefs_ack = (-1, -1)

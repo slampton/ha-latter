@@ -10,6 +10,7 @@ from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
 )
+from homeassistant.util import dt as dt_util
 
 from ..const import CONF_AREA_FUSION_CONFIG, DOMAIN
 from ..hub_registry import (
@@ -38,6 +39,7 @@ _BLE_ONLY_MIN_CONFIDENCE: Final = 85
 _ANY_OR_LOW_CONFIDENCE: Final = 60
 _ANY_OR_BOOSTED_CONFIDENCE: Final = 75
 _PERCENT_SCALE: Final = 100
+_RECENT_DOOR_CLOSED_WINDOW_S: Final = 900.0
 
 
 def invalidate_area_fusion_index(hass: HomeAssistant) -> None:
@@ -186,11 +188,27 @@ def get_tracked_fusion_entity_ids(hass: HomeAssistant) -> set[str]:
     return tracked
 
 
+def _is_recent_door_close(st: State | None, now_utc: Any) -> bool:
+    """Return True when `st.last_changed` transitioned within `_RECENT_DOOR_CLOSED_WINDOW_S` (15 min)."""
+    if st is None:
+        return False
+    last_changed = getattr(st, "last_changed", None)
+    if last_changed is None:
+        return False
+    try:
+        age_s = float((now_utc - last_changed).total_seconds())
+    except (TypeError, ValueError):
+        return False
+    return 0.0 <= age_s <= _RECENT_DOOR_CLOSED_WINDOW_S
+
+
 def _classify_active_fusion_sensor(
     eid: str,
     dclass: str,
     state_str: str,
+    st: State | None,
     explicit_set: set[str],
+    now_utc: Any,
     buckets: tuple[list[str], list[str], list[str], list[str]],
 ) -> None:
     occ_on, occ_off, motion_on, door_closed = buckets
@@ -204,7 +222,11 @@ def _classify_active_fusion_sensor(
     elif dclass in ("motion", "moving"):
         if state_str == "on":
             motion_on.append(eid)
-    elif dclass in ("door", "opening") and state_str == "off":
+    elif (
+        dclass in ("door", "opening")
+        and state_str == "off"
+        and (eid in explicit_set or _is_recent_door_close(st, now_utc))
+    ):
         door_closed.append(eid)
 
 
@@ -233,6 +255,7 @@ def discover_area_fusion_sensors(
     door_closed: list[str] = []
     available: list[dict[str, str]] = []
     buckets = (occ_on, occ_off, motion_on, door_closed)
+    now_utc = dt_util.utcnow()
 
     for eid in candidate_eids:
         entry = ent_reg.async_get(eid)
@@ -257,7 +280,9 @@ def discover_area_fusion_sensors(
         )
         if explicit_set and eid not in explicit_set:
             continue
-        _classify_active_fusion_sensor(eid, dclass, state_str, explicit_set, buckets)
+        _classify_active_fusion_sensor(
+            eid, dclass, state_str, st, explicit_set, now_utc, buckets
+        )
 
     return occ_on, occ_off, motion_on, door_closed, available
 

@@ -382,7 +382,7 @@ async def test_ble_registry_parsing_classification_and_scanner_resolution(
     assert resolve_scanner_area_id(hass, "AA:BB:CC:00:00:40") == "kitchen"
     assert resolve_scanner_area_id(hass, "AA:BB:CC:00:00:42") == "kitchen"
 
-    # Device 2: no device or entity area_id, but name contains Area name "Hallway"
+    # Device 2: no device or entity area_id (substring Area guessing is forbidden) -> returns None
     register_device(
         hass,
         config_entry_id="esp_name_area",
@@ -391,7 +391,7 @@ async def test_ble_registry_parsing_classification_and_scanner_resolution(
         name="Hallway Wall Proxy",
         area_id=None,
     )
-    assert resolve_scanner_area_id(hass, "AA:BB:CC:00:00:50") == "hallway"
+    assert resolve_scanner_area_id(hass, "AA:BB:CC:00:00:50") is None
 
     # Device 3: no area anywhere and unrelated name -> returns None
     register_device(
@@ -414,8 +414,8 @@ async def test_ble_registry_parsing_classification_and_scanner_resolution(
     )
     assert resolve_scanner_area_id(hass, "garage-sensor") == "garage"
 
-    # Area name directly embedded in scanner source text
-    assert resolve_scanner_area_id(hass, "proxy-kitchen-north") == "kitchen"
+    # Area name embedded only in raw scanner source text does not guess without registry Area binding
+    assert resolve_scanner_area_id(hass, "proxy-kitchen-north") is None
 
     # Scanner metadata lookup: alternate MAC in scanner.details["source"] and exception resilience
     alt_scanner = MagicMock()
@@ -427,7 +427,7 @@ async def test_ble_registry_parsing_classification_and_scanner_resolution(
     with patch.object(
         bluetooth, "async_scanner_by_source", side_effect=RuntimeError("bt down")
     ):
-        assert resolve_scanner_area_id(hass, "proxy-garage-east") == "garage"
+        assert resolve_scanner_area_id(hass, "proxy-garage-east") is None
 
 
 async def test_ble_discovery_eddystone_bthome_ibeacon_and_edge_paths(hass: Any) -> None:

@@ -298,7 +298,7 @@ async def async_push_browse_slots(
     if is_area_slots:
         slot_icons = [str(r["i"]) for r in packed_rows if r.get("i")]
         if slot_icons:
-            await transport.async_push_non_core_icons(slot_icons)
+            await transport.async_push_non_core_icons(slot_icons, ephemeral=True)
 
     push_seq = transport.next_slots_push_seq()
     payload: dict[str, object] = {

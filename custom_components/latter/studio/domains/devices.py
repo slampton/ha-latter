@@ -50,8 +50,10 @@ from ...groups.device_groups import (
     get_device_groups_readonly,
 )
 from ...hub_registry import (
+    async_persist_global_config_snapshot,
     get_global_config,
     get_system_config_lock,
+    get_system_config_rev,
     iter_coordinators,
 )
 from ...hub_sync import (
@@ -77,6 +79,7 @@ from ...protocol_specs import (
     normalize_pinned_items,
     normalize_pinned_page_titles,
 )
+from ...repairs import async_audit_coordinator_health
 from ...wallpapers.models import VIRTUAL_COLLECTION_IDS
 from ...wallpapers.pools import known_collection_ids, known_wallpaper_ids
 from ..schema_helpers import (
@@ -270,7 +273,7 @@ async def _cmd_save_device_config(
     coordinator: LatterCoordinator | None,
     body: dict[str, Any],
     global_cfg: dict[str, Any],
-    _extra: dict[str, Any],
+    extra: dict[str, Any],
     actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> None:
     if coordinator is None:
@@ -337,7 +340,12 @@ async def _cmd_save_device_config(
             did_save = True
     if not did_save:
         return
-    await evaluate_bedtime_if_ready(hass)
+    async_audit_coordinator_health(hass, coordinator)
+    post_commit = extra.get("_post_commit")
+    if isinstance(post_commit, list):
+        post_commit.append(lambda: evaluate_bedtime_if_ready(hass))
+    else:
+        await evaluate_bedtime_if_ready(hass)
     log_studio_event(
         hass,
         "INFO",
@@ -819,17 +827,22 @@ async def _cmd_remove_device(
 ) -> None:
     async with get_system_config_lock(hass):
         check_expected_system_rev_locked(hass, body)
-    target_coord = find_by_subentry_id(
-        iter_coordinators(hass), str(body.get("subentry_id") or "")
-    )
-    if target_coord is None:
-        raise StudioCommandError(
-            "not_found", "subentry_id of the Device to remove is missing or unknown"
+        prev_rev = get_system_config_rev(hass)
+        target_coord = find_by_subentry_id(
+            iter_coordinators(hass), str(body.get("subentry_id") or "")
         )
-    removed_slug = target_coord.device_slug
-    hass.config_entries.async_remove_subentry(target_coord.entry, target_coord.subentry_id)
+        if target_coord is None:
+            raise StudioCommandError(
+                "not_found", "subentry_id of the Device to remove is missing or unknown"
+            )
+        removed_slug = target_coord.device_slug
+        removed_sub_id = target_coord.subentry_id
+        hass.config_entries.async_remove_subentry(target_coord.entry, removed_sub_id)
+        if get_system_config_rev(hass) <= prev_rev:
+            await async_persist_global_config_snapshot(hass, bump_rev=True)
+        extra["_rev_mutated"] = True
     log_studio_event(hass, "INFO", "studio", f"Removed device '{removed_slug}' from Latter")
-    extra["removed_subentry_id"] = target_coord.subentry_id
+    extra["removed_subentry_id"] = removed_sub_id
 
 
 def _validate_add_latter_device_request(
@@ -884,12 +897,14 @@ async def _cmd_add_latter_device(
     extra: dict[str, Any],
     _actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> None:
+    changed_keys: set[str] = set()
     async with get_system_config_lock(hass):
         check_expected_system_rev_locked(hass, body)
-    system_entries = hass.config_entries.async_entries(DOMAIN)
-    if not system_entries:
-        raise StudioCommandError("not_found", "Latter System entry is not set up")
-    dev, init_data = _validate_add_latter_device_request(hass, system_entries[0], body)
+        prev_rev = get_system_config_rev(hass)
+        system_entries = hass.config_entries.async_entries(DOMAIN)
+        if not system_entries:
+            raise StudioCommandError("not_found", "Latter System entry is not set up")
+        dev, init_data = _validate_add_latter_device_request(hass, system_entries[0], body)
     flow_res = await hass.config_entries.subentries.async_init(
         (system_entries[0].entry_id, SUBENTRY_DEVICE),
         context={"source": "user"},
@@ -902,7 +917,6 @@ async def _cmd_add_latter_device(
             or "invalid_format"
         )
         raise StudioCommandError(reason, f"Could not add '{device_title(dev)}' ({reason})")
-    changed_keys: set[str] = set()
     async with get_system_config_lock(hass):
         live_cfg = get_global_config(hass)
         raw_ignored = live_cfg.get(CONF_IGNORED_DISCOVERED_DEVICES) or []
@@ -915,6 +929,9 @@ async def _cmd_add_latter_device(
             _, changed_keys = await async_save_global_config(
                 hass, {CONF_IGNORED_DISCOVERED_DEVICES: cleaned_ignored}
             )
+        if get_system_config_rev(hass) <= prev_rev:
+            await async_persist_global_config_snapshot(hass, bump_rev=True)
+        extra["_rev_mutated"] = True
     if changed_keys:
         await async_broadcast_global_config(hass, changed_keys)
     adopted_coord = next(

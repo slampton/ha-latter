@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import array
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 import struct
+import sys
 from typing import Any, Final, Literal
 
 CallState = Literal["idle", "ringing_in", "ringing_out", "active"]
@@ -108,6 +110,41 @@ def build_streaming_wav_header(
     )
 
 
+def normalize_pcm16_frame(pcm: bytes) -> bytes:
+    """Normalize `pcm` to exact `INTERCOM_FRAME_PCM_BYTES` (640 B = 20 ms @ 16 kHz mono int16)."""
+    if len(pcm) == INTERCOM_FRAME_PCM_BYTES:
+        return pcm
+    if len(pcm) > INTERCOM_FRAME_PCM_BYTES:
+        return pcm[:INTERCOM_FRAME_PCM_BYTES]
+    return pcm + (b"\x00" * (INTERCOM_FRAME_PCM_BYTES - len(pcm)))
+
+
+def sum_pcm16_frames(frames: Sequence[bytes]) -> bytes:
+    """Saturating `int16` LE sum across `frames` (`array('h')`) for `N > 2` multi-party intercom mixing."""
+    if not frames:
+        return INTERCOM_SILENCE_PCM
+    if len(frames) == 1:
+        return normalize_pcm16_frame(frames[0])
+    decoded: list[array.array[int]] = []
+    for raw in frames:
+        arr = array.array("h")
+        arr.frombytes(normalize_pcm16_frame(raw))
+        if sys.byteorder != "little":
+            arr.byteswap()
+        decoded.append(arr)
+    acc = [0] * INTERCOM_FRAME_SAMPLES
+    for arr in decoded:
+        for idx, sample in enumerate(arr):
+            acc[idx] += sample
+    out = array.array(
+        "h",
+        (-32768 if val < -32768 else (32767 if val > 32767 else val) for val in acc),
+    )
+    if sys.byteorder != "little":
+        out.byteswap()
+    return out.tobytes()
+
+
 def queue_put_drop_oldest(queue: asyncio.Queue[bytes], item: bytes) -> None:
     """Enqueue `item`, dropping the oldest frame when full so live audio latency never accumulates."""
     while queue.full():
@@ -165,6 +202,8 @@ class CallSession:
     ws_grace_unsubs: dict[str, Callable[[], None]] = field(default_factory=dict)
     doorbell_bridge: Any = None
     tx_seq: int = 0
+    mix_buffers: dict[str, bytes] = field(default_factory=dict)
+    mixer_task: asyncio.Task[None] | None = None
 
     def cancel_ws_grace(self, subentry_id: str) -> None:
         """Cancel a pending WS-disconnect grace timer for `subentry_id`."""
@@ -173,13 +212,17 @@ class CallSession:
             unsub()
 
     def cancel_timers(self) -> None:
-        """Cancel any active ring, max-duration, or WS-disconnect grace watchdogs."""
+        """Cancel any active ring, max-duration, multi-party mixer, or WS-disconnect grace watchdogs."""
         if self.ring_timer_unsub is not None:
             self.ring_timer_unsub()
             self.ring_timer_unsub = None
         if self.max_duration_unsub is not None:
             self.max_duration_unsub()
             self.max_duration_unsub = None
+        if self.mixer_task is not None and not self.mixer_task.done():
+            self.mixer_task.cancel()
+        self.mixer_task = None
+        self.mix_buffers.clear()
         for unsub in self.ws_grace_unsubs.values():
             unsub()
         self.ws_grace_unsubs.clear()
