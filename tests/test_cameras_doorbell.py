@@ -260,8 +260,8 @@ async def test_stage2_manifest_video_caps_studio_and_http_streaming(
                         "camera.backyard",
                     ],
                     CONF_CAMERA_CAROUSEL_ENTITIES: ["camera.front_door"],
-                    "camera_default_view": "Single",
-                    "camera_doorbell_popup": "Live Video",
+                    "camera_default_view": "single",
+                    "camera_doorbell_popup": "live_video",
                 },
                 "studio_rev": STUDIO_REV,
             },
@@ -412,6 +412,7 @@ async def test_stage2_manifest_video_caps_studio_and_http_streaming(
         assert b"Content-Length: " in s_resp.body
 
         g_view = LatterCameraGridView(hass)
+        grid_sig = parse_qs(urlsplit(cam_d["camera_grid_url"]).query)["sig"][0]
         g_resp = await g_view.get(
             SimpleNamespace(
                 query={
@@ -419,7 +420,7 @@ async def test_stage2_manifest_video_caps_studio_and_http_streaming(
                     "w": "800",
                     "h": "480",
                     "fps": "8",
-                    "sig": stream_sig,
+                    "sig": grid_sig,
                 },
                 headers={},
                 remote="127.0.0.1",
@@ -516,7 +517,7 @@ async def test_stage2_manifest_video_caps_studio_and_http_streaming(
             },
         }
         s3_payload = build_studio_state_payload(hass, coord, include_catalog=False)
-        assert s3_payload["config"]["camera_doorbell_popup"] == "Snapshot"
+        assert s3_payload["config"]["camera_doorbell_popup"] == "snapshot"
         assert {d["subentry_id"]: d for d in s3_payload["system_devices"]}[
             coord.subentry_id
         ]["hw_jpeg"] is False
@@ -525,7 +526,7 @@ async def test_stage2_manifest_video_caps_studio_and_http_streaming(
                 hass,
                 coord,
                 {
-                    "config": {"camera_doorbell_popup": "Live Video"},
+                    "config": {"camera_doorbell_popup": "live_video"},
                     "studio_rev": STUDIO_REV,
                 },
                 global_cfg,
@@ -645,7 +646,7 @@ async def test_pinned_camera_config_group_backup_and_doorbell_scoping(
                 "config": {
                     CONF_CAMERA_VISIBLE_ENTITIES: ["camera.front_door"],
                     CONF_CAMERA_PINNED_ENTITY: "camera.front_door",
-                    "camera_default_view": "Pinned",
+                    "camera_default_view": "pinned",
                 },
                 "studio_rev": STUDIO_REV,
             },
@@ -654,7 +655,7 @@ async def test_pinned_camera_config_group_backup_and_doorbell_scoping(
         )
         payload = build_studio_state_payload(hass, coord, include_catalog=False)
         assert payload["config"][CONF_CAMERA_PINNED_ENTITY] == "camera.front_door"
-        assert payload["config"]["camera_default_view"] == "Pinned"
+        assert payload["config"]["camera_default_view"] == "pinned"
 
         # Verify bit 0x40 (CAMERA_CAP_PINNED) is emitted in cameras_summary
         caps_pinned = resolve_camera_capabilities(

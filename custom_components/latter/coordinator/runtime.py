@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-import json
+from collections.abc import Callable, Mapping
 import logging
 from typing import TYPE_CHECKING, Any, Final
 
@@ -135,18 +134,13 @@ class LatterDeviceRuntime:
         self._urgent_pending = False
 
     def apply_device_hello(
-        self, boot_id: str, manifest_raw: str
+        self, boot_id: str, manifest_raw: Mapping[str, Any] | None
     ) -> tuple[bool, dict[str, Any] | None]:
         """Parse `device_hello` handshake and return `(is_new_boot, parsed_manifest_or_none)`."""
         parsed_manifest: dict[str, Any] | None = None
-        if manifest_raw and manifest_raw.strip().startswith("{"):
-            try:
-                parsed = json.loads(manifest_raw)
-                if is_valid_hardware_manifest(parsed):
-                    self.hello_manifest = dict(parsed)
-                    parsed_manifest = self.hello_manifest
-            except (ValueError, TypeError):
-                pass
+        if isinstance(manifest_raw, Mapping) and is_valid_hardware_manifest(manifest_raw):
+            self.hello_manifest = dict(manifest_raw)
+            parsed_manifest = self.hello_manifest
 
         clean_boot_id = str(boot_id or "").strip()
         is_new_boot = bool(clean_boot_id and clean_boot_id != self.last_boot_id)

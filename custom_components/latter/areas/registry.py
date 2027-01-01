@@ -563,7 +563,7 @@ def _resolve_average_ambient_light(
             "dark_lux": p_lo,
             "bright_lux": p_hi,
             "mode_average_active": True,
-            "wire": f"{ambient_pct}|{lux_disp}",
+            "wire": {"pct": ambient_pct, "lux": lux_disp},
         }
     )
     return out
@@ -617,7 +617,7 @@ def _resolve_auto_ambient_light(
     out["lux"] = lux_val
     out["lux_display"] = lux_disp
     out["ambient_pct"] = ambient_pct
-    out["wire"] = f"{ambient_pct}|{lux_disp}"
+    out["wire"] = {"pct": ambient_pct, "lux": lux_disp}
     return out
 
 
@@ -653,7 +653,7 @@ def _resolve_explicit_ambient_light(
     out["lux"] = lux_val
     out["lux_display"] = lux_disp
     out["ambient_pct"] = ambient_pct
-    out["wire"] = f"{ambient_pct}|{lux_disp}"
+    out["wire"] = {"pct": ambient_pct, "lux": lux_disp}
     return out
 
 
@@ -679,7 +679,7 @@ def resolve_area_ambient_light(
         "calibrated_entity_id": str(cfg["calibrated_entity_id"]),
         "is_calibrated": False,
         "mode_average_active": False,
-        "wire": "",
+        "wire": None,
     }
     if not area_id or configured_ent == "disabled":
         return out
@@ -1192,13 +1192,13 @@ def resolve_area_climate_telemetry(
 
 
 def apply_ambient_light_deadband(
-    prev: tuple[str, int | None, str],
+    prev: tuple[str, int | None, dict[str, Any] | None],
     area_id: str,
     ambient_pct: int | None,
-    wire: str,
+    wire: dict[str, Any] | None,
     *,
     deadband_pct: int = AMBIENT_LIGHT_DEADBAND_PCT,
-) -> tuple[str, int | None, str]:
+) -> tuple[str, int | None, dict[str, Any] | None]:
     """Suppress minor ambient-lux jitter within the same Area to keep Protocol v1 quiet."""
     prev_area, prev_pct, _prev_wire = prev
     if (

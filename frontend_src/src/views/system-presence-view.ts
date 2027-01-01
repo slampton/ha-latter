@@ -111,7 +111,7 @@ export function resolveBleCalibrationQuietNotice(
   }
 
   const rawMode = String(dev?.ble_beacon_mode || "").trim();
-  const isAlwaysMode = rawMode === "Always";
+  const isAlwaysMode = rawMode === "always";
   const isBatteryRoaming = Boolean(dev && dev.has_battery && dev.is_roaming);
   const isPluggedIn = Boolean(dev && (dev.is_usb_connected || dev.is_charging));
 
@@ -119,14 +119,14 @@ export function resolveBleCalibrationQuietNotice(
     return {
       message: store.t("presence_sys.quiet_plugged_in", {
         device: deviceLabel,
-        mode: store.tPrefOption("ble_beacon_mode", rawMode || "Handheld Only"),
+        mode: store.tPrefOption("ble_beacon_mode", rawMode || "handheld_only"),
       }),
       isWarning: true,
     };
   }
 
   if (!isPluggedIn && isBatteryRoaming && dev?.display_power_state === 2) {
-    if (rawMode === "Handheld Only") {
+    if (rawMode === "handheld_only") {
       return {
         message: store.t("presence_sys.quiet_screen_off_handheld", {
           device: deviceLabel,
@@ -135,7 +135,7 @@ export function resolveBleCalibrationQuietNotice(
         isWarning: true,
       };
     }
-    if (rawMode === "Handheld + Screen Off") {
+    if (rawMode === "handheld_screen_off") {
       return {
         message: store.t("presence_sys.quiet_screen_off_burst", {
           device: deviceLabel,

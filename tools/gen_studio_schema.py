@@ -14,11 +14,9 @@ _REQUIRED_STUDIO_TOP_KEYS: Final[frozenset[str]] = frozenset(
     {
         "studio_contract",
         "limits",
-        "ha_services",
         "catalog_ui",
         "shortcut_domain_actions",
         "world_clock_zones",
-        "world_clock_aliases",
         "device_pref_ui",
         "group_archetypes",
     }
@@ -317,9 +315,11 @@ _REQUIRED_COMMAND_POLICY_KEYS: Final[frozenset[str]] = frozenset(
 _VALID_POLICY_DOMAINS: Final[frozenset[str]] = frozenset(
     {"system", "devices", "groups", "presence", "photos", "security", "intercom", "backup"}
 )
-_VALID_POLICY_ROLES: Final[frozenset[str]] = frozenset({"admin", "operator", "viewer"})
+_VALID_POLICY_ROLES: Final[frozenset[str]] = frozenset(
+    {"msp_admin", "admin", "member", "guest"}
+)
 _VALID_PRIVACY_SCOPES: Final[frozenset[str]] = frozenset(
-    {"standard", "perimeter_checked", "sensitive_admin"}
+    {"standard", "perimeter_checked", "sensitive_admin", "privacy_shielded"}
 )
 
 
@@ -357,8 +357,14 @@ def _validate_command_policies(studio_contract: dict[str, Any]) -> None:
         for bkey in ("requires_rev", "audit", "mcp_exposed", "read_only"):
             if not isinstance(pol[bkey], bool):
                 raise ValueError(f"command_policies[{cmd!r}].{bkey} must be bool")
-        if cmd in admin_only and (pol["privacy_scope"] != "sensitive_admin" or pol["mcp_exposed"]):
-            raise ValueError(f"command_policies[{cmd!r}] is in admin_ui_only_commands so must have privacy_scope='sensitive_admin' and mcp_exposed=false")
+        if cmd in admin_only and (
+            pol["privacy_scope"] not in ("sensitive_admin", "privacy_shielded")
+            or pol["mcp_exposed"]
+        ):
+            raise ValueError(
+                f"command_policies[{cmd!r}] is in admin_ui_only_commands so must have "
+                "privacy_scope in ('sensitive_admin', 'privacy_shielded') and mcp_exposed=false"
+            )
 
 
 def validate_contracts(
@@ -405,12 +411,8 @@ def validate_contracts(
         )
 
     _validate_command_policies(studio_contract)
-    if not isinstance(studio_data["ha_services"], dict) or not studio_data["ha_services"]:
-        raise ValueError("studio_contract.json['ha_services'] must be a non-empty object")
     if not isinstance(studio_data["world_clock_zones"], list) or not studio_data["world_clock_zones"]:
         raise ValueError("studio_contract.json['world_clock_zones'] must be a non-empty list")
-    if not isinstance(studio_data["world_clock_aliases"], list):
-        raise ValueError("studio_contract.json['world_clock_aliases'] must be a list")
 
     _validate_catalog_ui_coverage(
         protocol_schema.get("catalogs", {}),
@@ -605,14 +607,14 @@ def _append_limits_and_wake_words_ts(
             "  readonly sensKey: string;",
             "  readonly cutoffKey: string;",
             "  readonly presets: Readonly<{",
-            '    "Slightly sensitive": number;',
-            '    "Moderately sensitive": number;',
-            '    "Very sensitive": number;',
+            "    slightly_sensitive: number;",
+            "    moderately_sensitive: number;",
+            "    very_sensitive: number;",
             "  }>;",
             "  readonly verifiedPresets: Readonly<{",
-            '    "Slightly sensitive": number;',
-            '    "Moderately sensitive": number;',
-            '    "Very sensitive": number;',
+            "    slightly_sensitive: number;",
+            "    moderately_sensitive: number;",
+            "    very_sensitive: number;",
             "  }>;",
             "}",
             "",

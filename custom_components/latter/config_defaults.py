@@ -11,6 +11,7 @@ from .const import (
     CONF_AREA_HANDOFF,
     CONF_ASSIGNED_PERSON,
     CONF_BLE_AUTO_SWITCH,
+    CONF_BLE_BEACON_ENABLED,
     CONF_BLE_CATEGORY,
     CONF_BLE_TARGET_ADDRESS,
     CONF_DEFAULT_AREA,
@@ -21,7 +22,6 @@ from .const import (
     CONF_GAMES_ITEMS,
     CONF_HOME_CATEGORIES,
     CONF_MA_PLAYER_ENTITY,
-    CONF_NATIVE_BLE_TRACKING,
     CONF_PINNED_ITEMS,
     CONF_PINNED_PAGE_TITLES,
     CONF_SYNC_DEVICE_AREA,
@@ -35,81 +35,19 @@ from .const import (
     DEFAULT_TOOLS_ITEMS,
     normalize_device_slug,
 )
-from .protocol_specs import ShortcutItemDict, default_dock_items
+from .protocol_specs import PROTOCOL_V1_DATA, ShortcutItemDict, default_dock_items
 
 DEFAULT_DEVICE_GROUPS: Final[list[dict[str, Any]]] = [
     {
-        "id": "pocket_carry",
-        "name": "Pocket Carry",
-        "description": "Compact pocket-carried displays with docked-only tap/wake-word, pickup wake disabled, and 15 min battery hibernate",
+        "id": str(arch["id"]),
+        "name": str(arch["name"]),
+        "description": str(arch["description"]),
         "builtin": True,
         "include_display": False,
         "include_interface": False,
-        "device_config": {
-            "tap_to_wake": "Docked Only",
-            "pickup_to_wake": "Disabled",
-            "battery_screen_timeout": "30s",
-            "docked_idle_timeout": "1 min",
-            "battery_hibernate_timeout": "15 min",
-            "screensaver_mode": "Docked Only",
-            "wake_word_mode": "Docked Only",
-            "ble_beacon_mode": "Handheld + Screen Off",
-        },
-    },
-    {
-        "id": "handhelds",
-        "name": "Handhelds",
-        "description": "Battery-powered roaming displays with pickup and single-tap wake",
-        "builtin": True,
-        "include_display": False,
-        "include_interface": False,
-        "device_config": {
-            "tap_to_wake": "Single Tap",
-            "pickup_to_wake": "Always On",
-            "battery_screen_timeout": "30s",
-            "docked_idle_timeout": "1 min",
-            "battery_hibernate_timeout": "30 min",
-            "screensaver_mode": "Docked Only",
-            "wake_word_mode": "Docked Only",
-            "ble_beacon_mode": "Handheld + Screen Off",
-        },
-    },
-    {
-        "id": "wearables",
-        "name": "Wearables",
-        "description": "Compact wearable displays with double-tap wake on battery and 15s screen timeout",
-        "builtin": True,
-        "include_display": False,
-        "include_interface": False,
-        "device_config": {
-            "tap_to_wake": "Double Tap",
-            "pickup_to_wake": "Always On",
-            "battery_screen_timeout": "15s",
-            "docked_idle_timeout": "1 min",
-            "battery_hibernate_timeout": "15 min",
-            "screensaver_mode": "Docked Only",
-            "wake_word_mode": "Docked Only",
-            "ble_beacon_mode": "Handheld + Screen Off",
-        },
-    },
-    {
-        "id": "wall_panels",
-        "name": "Wall & Desk Panels",
-        "description": "Stationary plugged-in panels with screen sleep off, wake word always on, and no hibernate.",
-        "builtin": True,
-        "include_display": False,
-        "include_interface": False,
-        "device_config": {
-            "tap_to_wake": "Single Tap",
-            "pickup_to_wake": "Disabled",
-            "battery_screen_timeout": "Never",
-            "docked_idle_timeout": "Never",
-            "battery_hibernate_timeout": "Disabled",
-            "screensaver_mode": "Never",
-            "wake_word_mode": "Always On",
-            "ble_beacon_mode": "Handheld Only",
-        },
-    },
+        "device_config": dict(arch["prefs"]),
+    }
+    for arch in PROTOCOL_V1_DATA["archetype_defaults"]
 ]
 
 _ALNUM_RE: Final = re.compile(r"[A-Za-z0-9]")
@@ -154,7 +92,7 @@ def compute_hardware_defaults(
         default_roaming = not is_stationary
         return {
             CONF_DEVICE_GROUP: default_grp,
-            CONF_NATIVE_BLE_TRACKING: default_roaming,
+            CONF_BLE_BEACON_ENABLED: default_roaming,
             CONF_BLE_AUTO_SWITCH: default_roaming,
             CONF_SYNC_DEVICE_AREA: default_roaming and not is_stationary,
             CONF_AREA_HANDOFF: DEFAULT_AREA_HANDOFF,
@@ -170,7 +108,7 @@ def compute_hardware_defaults(
 
     return {
         CONF_DEVICE_GROUP: "handhelds",
-        CONF_NATIVE_BLE_TRACKING: True,
+        CONF_BLE_BEACON_ENABLED: True,
         CONF_BLE_AUTO_SWITCH: True,
         CONF_SYNC_DEVICE_AREA: True,
         CONF_AREA_HANDOFF: DEFAULT_AREA_HANDOFF,
@@ -236,7 +174,7 @@ def build_ble_tag_data(user_input: Mapping[str, object]) -> dict[str, Any] | Non
         CONF_ASSIGNED_PERSON: str(user_input.get(CONF_ASSIGNED_PERSON) or "").strip(),
         CONF_DEVICE_GROUP: DEFAULT_DEVICE_GROUP,
         CONF_DEFAULT_SPEAKER: "",
-        CONF_NATIVE_BLE_TRACKING: True,
+        CONF_BLE_BEACON_ENABLED: True,
         CONF_BLE_AUTO_SWITCH: True,
         CONF_SYNC_DEVICE_AREA: False,
     }

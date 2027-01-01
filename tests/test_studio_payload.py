@@ -207,8 +207,8 @@ class TestStudioTimeAndCatalogLogic(unittest.TestCase):
             }));
             """
         )
-        self.assertEqual(got["tf24"], "24-Hour")
-        self.assertEqual(got["tf12"], "12-Hour (AM/PM)")
+        self.assertEqual(got["tf24"], "24h")
+        self.assertEqual(got["tf12"], "12h")
         self.assertEqual(got["alarm12"], "7:30 PM")
         self.assertEqual(got["alarm24"], "19:30")
         self.assertEqual(got["roundtrip"], "19:30|1|0;08:30|0|2;09:00|0|2")
@@ -243,7 +243,7 @@ class TestStudioTimeAndCatalogLogic(unittest.TestCase):
                 kind: "device",
                 device_group: "pocket_carry",
                 home_screen_enabled: true,
-                start_screen: "Home",
+                start_screen: "home",
                 is_roaming: true,
               },
               capabilities: rectWallCaps,
@@ -291,7 +291,7 @@ class TestStudioTimeAndCatalogLogic(unittest.TestCase):
             got["noImuGameRoutes"],
             ["games:bricks", "games:blocks", "games:drop_four"],
         )
-        self.assertEqual(got["startAfterSingleApp"], "Time App")
+        self.assertEqual(got["startAfterSingleApp"], "time_app")
         self.assertEqual(got["bedtimePrefValue"], 25)
         self.assertEqual(got["detachedGroup"], "custom")
 
@@ -551,7 +551,7 @@ async def test_system_devices_ble_hint_fields_for_calibration_d098(
         hass,
         with_device=True,
         with_ble_tag=True,
-        extra_device_data={"ble_beacon_mode": "Handheld + Screen Off"},
+        extra_device_data={"ble_beacon_mode": "handheld_screen_off"},
     )
     assert coord is not None
     coord.runtime.hello_manifest = {
@@ -569,7 +569,7 @@ async def test_system_devices_ble_hint_fields_for_calibration_d098(
     devs_by_sub = {d["subentry_id"]: d for d in payload["system_devices"]}
     latter_dev = devs_by_sub[coord.subentry_id]
     assert latter_dev["is_online"] is True
-    assert latter_dev["ble_beacon_mode"] == "Handheld + Screen Off"
+    assert latter_dev["ble_beacon_mode"] == "handheld_screen_off"
     assert latter_dev["display_power_state"] == 2
     assert latter_dev["ble_transmitter_state"] == ""
     assert latter_dev["ble_transmitter_low_power"] is False

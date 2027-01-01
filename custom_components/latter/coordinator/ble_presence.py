@@ -23,6 +23,7 @@ from ..const import (
     CONF_BLE_ATTENUATION,
     CONF_BLE_AUTO_SWITCH,
     CONF_BLE_AWAY_TIMEOUT_S,
+    CONF_BLE_BEACON_ENABLED,
     CONF_BLE_BEACON_UUID,
     CONF_BLE_CATEGORY,
     CONF_BLE_DEVICE_ATTENUATION,
@@ -34,7 +35,6 @@ from ..const import (
     CONF_BLE_SCANNER_OFFSETS,
     CONF_BLE_TARGET_ADDRESS,
     CONF_DEFAULT_AREA,
-    CONF_NATIVE_BLE_TRACKING,
     CONF_SYNC_DEVICE_AREA,
     CONF_SYSTEM_BLE_UUID,
     DEFAULT_AREA_FOLLOW_DWELL_S,
@@ -42,11 +42,11 @@ from ..const import (
     DEFAULT_BLE_ATTENUATION,
     DEFAULT_BLE_AUTO_SWITCH,
     DEFAULT_BLE_AWAY_TIMEOUT_S,
+    DEFAULT_BLE_BEACON_ENABLED,
     DEFAULT_BLE_BEACON_UUID,
     DEFAULT_BLE_CATEGORY,
     DEFAULT_BLE_MAX_RADIUS_M,
     DEFAULT_BLE_MAX_VELOCITY_MPS,
-    DEFAULT_NATIVE_BLE_TRACKING,
     DEFAULT_SYNC_DEVICE_AREA,
     EVENT_LATTER,
     derive_device_beacon_uuid,
@@ -241,7 +241,7 @@ class CoordinatorPresence:
     def native_ble_tracking_enabled(self) -> bool:
         return bool(
             self._coord.get_opt(
-                CONF_NATIVE_BLE_TRACKING, DEFAULT_NATIVE_BLE_TRACKING
+                CONF_BLE_BEACON_ENABLED, DEFAULT_BLE_BEACON_ENABLED
             )
         )
 

@@ -87,7 +87,7 @@ describe("Phase 6: Context protocol, ScopeContext, RBAC session, protocol gating
     const subCalls: Array<Record<string, unknown>> = [];
     const { store } = createHeadlessStore({
       session: {
-        role: "viewer",
+        role: "guest",
         permissions: ["system.read"],
         sites: [
           { id: "primary", name: "Primary", is_default: true },
@@ -151,39 +151,39 @@ describe("Phase 6: Context protocol, ScopeContext, RBAC session, protocol gating
     store.hostDisconnected();
   });
 
-  it("gates Device prefs on proto_rev & proto_caps with inline hints and disables writes for viewer role", () => {
+  it("gates Device prefs on proto_rev & proto_caps with inline hints and disables writes for guest role", () => {
     // Unknown / offline proto_rev never falsely disables controls
     assert.deepEqual(
-      checkPrefProtocolSupport({ min_protocol_rev: 2, required_cap: "camera_roi" }, {}),
+      checkPrefProtocolSupport({ min_protocol_rev: 3, required_cap: "two_way_audio" }, {}),
       { supported: true },
     );
 
     // Outdated proto_rev blocks with localized hint
     const revRes = checkPrefProtocolSupport(
-      { min_protocol_rev: 2 },
-      { proto_rev: 1, proto_caps: 0xffff },
+      { min_protocol_rev: 3 },
+      { proto_rev: 2, proto_caps: 0xffff },
     );
     assert.equal(revRes.supported, false);
-    assert.match(revRes.hint || "", /protocol v2/i);
+    assert.match(revRes.hint || "", /protocol v3/i);
 
-    // Missing capability bit blocks with localized hint (bit 0 = json_v1, bit 4 = camera_roi)
+    // Missing capability bit blocks with localized hint (bit 0 = icon_cache, bit 1 = two_way_audio)
     const capRes = checkPrefProtocolSupport(
-      { min_protocol_rev: 1, required_cap: "camera_roi" },
-      { proto_rev: 1, proto_caps: 1 << PROTOCOL_CAP_BITS.json_v1 },
+      { min_protocol_rev: 3, required_cap: "two_way_audio" },
+      { proto_rev: 3, proto_caps: 1 << PROTOCOL_CAP_BITS.icon_cache },
     );
     assert.equal(capRes.supported, false);
-    assert.match(capRes.hint || "", /camera_roi/);
+    assert.match(capRes.hint || "", /two_way_audio/);
 
     // Matching proto_rev + capability bitmask (`1 << bitPos`) passes
     const okRes = checkPrefProtocolSupport(
-      { min_protocol_rev: 1, required_cap: "camera_roi" },
-      { proto_rev: 1, proto_caps: 1 << PROTOCOL_CAP_BITS.camera_roi },
+      { min_protocol_rev: 3, required_cap: "two_way_audio" },
+      { proto_rev: 3, proto_caps: 1 << PROTOCOL_CAP_BITS.two_way_audio },
     );
     assert.deepEqual(okRes, { supported: true });
 
     // Unified renderer disables unsupported control & shows inline hint
     const { store } = createHeadlessStore({
-      live: { proto_rev: 1, proto_caps: 0 },
+      live: { proto_rev: 2, proto_caps: 0 },
       session: {
         role: "admin",
         permissions: ["devices.write", "system.read"],
@@ -197,21 +197,21 @@ describe("Phase 6: Context protocol, ScopeContext, RBAC session, protocol gating
       section: "voice",
       group_tier: "behavior",
       domain: "select",
-      value: "Always On",
-      options: ["Always On", "Docked Only", "Disabled"],
-      min_protocol_rev: 2,
+      value: "always_on",
+      options: ["always_on", "docked_only", "disabled"],
+      min_protocol_rev: 3,
     };
     const gatedHtml = flattenWithDirectives(renderUnifiedDevicePrefRow(store, gatedPref));
-    assert.match(gatedHtml, /protocol v2/i);
+    assert.match(gatedHtml, /protocol v3/i);
     assert.match(gatedHtml, /disabled/);
 
-    // Viewer role disables supported preference even when protocol is satisfied
+    // Guest role disables supported preference even when protocol is satisfied
     store.ingestPayload(
       {
         ...store.state!,
-        live: { proto_rev: 2, proto_caps: 0xffff },
+        live: { proto_rev: 3, proto_caps: 0xffff },
         session: {
-          role: "viewer",
+          role: "guest",
           permissions: ["system.read"],
           sites: [{ id: "primary", name: "Primary", is_default: true }],
           active_site_id: "primary",
@@ -219,9 +219,9 @@ describe("Phase 6: Context protocol, ScopeContext, RBAC session, protocol gating
       },
       false,
     );
-    const viewerHtml = flattenWithDirectives(renderUnifiedDevicePrefRow(store, gatedPref));
-    assert.doesNotMatch(viewerHtml, /protocol v2/i);
-    assert.match(viewerHtml, /disabled/);
+    const guestHtml = flattenWithDirectives(renderUnifiedDevicePrefRow(store, gatedPref));
+    assert.doesNotMatch(guestHtml, /protocol v3/i);
+    assert.match(guestHtml, /disabled/);
 
     store.hostDisconnected();
   });

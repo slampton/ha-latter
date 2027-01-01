@@ -580,19 +580,22 @@ def build_cameras_catalog_payload(coordinator: Any) -> tuple[str, dict[str, Any]
         else ""
     )
     camera_stream_url = coordinator.transport.build_camera_stream_url()
+    camera_grid_url = coordinator.transport.build_camera_grid_url()
     cameras_summary = _build_cameras_summary(coordinator)
     doorbell_reply_phrases = _build_doorbell_reply_phrases_summary(coordinator)
-    screensaver_cameras = coordinator.prefs.build_screensaver_cameras_wire()
+    screensaver_cameras = coordinator.prefs.build_screensaver_cameras()
     cam_rev, cam_frames = coordinator.transport.pack_cameras_catalog_frames(
         camera_snapshot_url,
         camera_stream_url,
         cameras_summary,
         doorbell_reply_phrases,
         screensaver_cameras,
+        camera_grid_url=camera_grid_url,
     )
     cam_attrs: dict[str, Any] = {
         "camera_snapshot_url": camera_snapshot_url,
         "camera_stream_url": camera_stream_url,
+        "camera_grid_url": camera_grid_url,
         "cameras_summary": cameras_summary,
         "doorbell_reply_phrases": doorbell_reply_phrases,
         "screensaver_cameras": screensaver_cameras,
@@ -772,14 +775,17 @@ def build_device_media_urls_payload(coordinator: Any) -> tuple[str, dict[str, An
 
     wallpaper_url = coordinator.visuals.build_wallpaper_url()
     screensaver_photo_url = coordinator.visuals.build_screensaver_photo_url()
+    va_asset_url = ""
     rev, payload = coordinator.transport.pack_domain_payload(
         "device_media_urls",
         wallpaper_url,
         screensaver_photo_url,
+        va_asset_url,
     )
     attrs: dict[str, Any] = {
         "wallpaper_url": wallpaper_url,
         "screensaver_photo_url": screensaver_photo_url,
+        "va_asset_url": va_asset_url,
         "rev": rev,
         "payload": payload,
     }

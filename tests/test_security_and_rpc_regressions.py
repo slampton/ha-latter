@@ -11,6 +11,7 @@ import pytest
 
 from custom_components.latter.const import (
     CONF_AREA_FUSION_CONFIG,
+    CONF_BLE_BEACON_ENABLED,
     CONF_BROADCAST_SPEAKERS,
     CONF_CAMERA_ENTITIES,
     CONF_DEFAULT_AREA,
@@ -19,7 +20,6 @@ from custom_components.latter.const import (
     CONF_DO_NOT_DISTURB,
     CONF_ESPHOME_DEVICE_ID,
     CONF_LOCK_ENTITIES,
-    CONF_NATIVE_BLE_TRACKING,
     CONF_SECURITY_PIN_HASH,
     CONF_SECURITY_PIN_POLICY,
     DOMAIN,
@@ -494,7 +494,7 @@ async def test_broadcast_caller_exclusion_empty_pool_and_dnd_behavior(
             CONF_DEVICE_SLUG: "desk_panel",
             CONF_DEFAULT_AREA: "kitchen",
             CONF_DEFAULT_SPEAKER: "media_player.desk_panel_music",
-            CONF_NATIVE_BLE_TRACKING: False,
+            CONF_BLE_BEACON_ENABLED: False,
         },
         subentry_type=SUBENTRY_DEVICE,
         title="Desk Panel",

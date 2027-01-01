@@ -231,10 +231,11 @@ async def test_home_hub_rebuild_alarm_caps_separate_pins_climate_cover_and_categ
                 ),
             )
 
-    # 2. Separate PINs on home_hub.alarm:
+    # 2. Separate PINs on alarm_control_panel.home_alarm:
     # Arming requires ZERO PIN when code_arm_required=False and omits "code"
     assert coord.transport.refresh_pin_session_key() is True
     hub_nonce = 0
+    alarm_eid = "alarm_control_panel.home_alarm"
 
     def _wrap_hub(ent: str, act: str, pin: str) -> str:
         nonlocal hub_nonce
@@ -247,30 +248,30 @@ async def test_home_hub_rebuild_alarm_caps_separate_pins_climate_cover_and_categ
         coord,
         "area_action",
         {
-            "entity_id": "home_hub.alarm",
+            "entity_id": alarm_eid,
             "action": "arm_home",
         },
     )
     await _sys_obj.rpc_dispatcher.async_dispatch(
         coord,
         "area_action",
-        {"action": "arm_away"},
+        {"entity_id": alarm_eid, "action": "arm_away"},
     )
     await _sys_obj.rpc_dispatcher.async_dispatch(
         coord,
         "area_action",
-        {"action": "arm_vacation"},
+        {"entity_id": alarm_eid, "action": "arm_vacation"},
     )
-    assert ("alarm_control_panel", "alarm_arm_home", {"entity_id": "alarm_control_panel.home_alarm"}) in svc_calls
-    assert ("alarm_control_panel", "alarm_arm_away", {"entity_id": "alarm_control_panel.home_alarm"}) in svc_calls
-    assert ("alarm_control_panel", "alarm_arm_vacation", {"entity_id": "alarm_control_panel.home_alarm"}) in svc_calls
+    assert ("alarm_control_panel", "alarm_arm_home", {"entity_id": alarm_eid}) in svc_calls
+    assert ("alarm_control_panel", "alarm_arm_away", {"entity_id": alarm_eid}) in svc_calls
+    assert ("alarm_control_panel", "alarm_arm_vacation", {"entity_id": alarm_eid}) in svc_calls
 
     # Disarm with empty PIN when code_format="number" -> security_pin_required
     with pytest.raises(ServiceValidationError) as exc_empty_pin:
         await _sys_obj.rpc_dispatcher.async_dispatch(
             coord,
             "area_action",
-            {"entity_id": "home_hub.alarm", "action": "disarm"},
+            {"entity_id": alarm_eid, "action": "disarm"},
         )
     assert exc_empty_pin.value.translation_key == "security_pin_required"
 
@@ -279,7 +280,7 @@ async def test_home_hub_rebuild_alarm_caps_separate_pins_climate_cover_and_categ
         await _sys_obj.rpc_dispatcher.async_dispatch(
             coord,
             "area_action",
-            {"entity_id": "home_hub.alarm", "action": "disarm", "code": "12"},
+            {"entity_id": alarm_eid, "action": "disarm", "code": "12"},
         )
     assert exc_bad_fmt.value.translation_key == "security_pin_invalid"
 
@@ -289,22 +290,22 @@ async def test_home_hub_rebuild_alarm_caps_separate_pins_climate_cover_and_categ
         coord,
         "area_action",
         {
-            "entity_id": "home_hub.alarm",
+            "entity_id": alarm_eid,
             "action": "disarm",
-            "code": _wrap_hub("home_hub.alarm", "disarm", "9876"),
+            "code": _wrap_hub(alarm_eid, "disarm", "9876"),
         },
     )
     assert svc_calls == [
         (
             "alarm_control_panel",
             "alarm_disarm",
-            {"entity_id": "alarm_control_panel.home_alarm", "code": "9876"},
+            {"entity_id": alarm_eid, "code": "9876"},
         )
     ]
 
     # When HA alarm has NO code_format, disarm falls back to Latter's security_pin_hash ("2580")
     hass.states.async_set(
-        "alarm_control_panel.home_alarm",
+        alarm_eid,
         "armed_home",
         {"friendly_name": "Home Security", "code_format": None, "code_arm_required": False},
     )
@@ -313,9 +314,9 @@ async def test_home_hub_rebuild_alarm_caps_separate_pins_climate_cover_and_categ
             coord,
             "area_action",
             {
-                "entity_id": "home_hub.alarm",
+                "entity_id": alarm_eid,
                 "action": "disarm",
-                "code": _wrap_hub("home_hub.alarm", "disarm", "9876"),
+                "code": _wrap_hub(alarm_eid, "disarm", "9876"),
             },
         )
     assert exc_wrong_latter_pin.value.translation_key == "security_pin_invalid"
@@ -324,15 +325,15 @@ async def test_home_hub_rebuild_alarm_caps_separate_pins_climate_cover_and_categ
         coord,
         "area_action",
         {
-            "entity_id": "home_hub.alarm",
+            "entity_id": alarm_eid,
             "action": "disarm",
-            "code": _wrap_hub("home_hub.alarm", "disarm", "2580"),
+            "code": _wrap_hub(alarm_eid, "disarm", "2580"),
         },
     )
 
     # Restore code_format="number" and verify security_pin_policy="block" rejects disarm
     hass.states.async_set(
-        "alarm_control_panel.home_alarm",
+        alarm_eid,
         "armed_away",
         {"friendly_name": "Home Security", "code_format": "number", "code_arm_required": False},
     )
@@ -348,9 +349,9 @@ async def test_home_hub_rebuild_alarm_caps_separate_pins_climate_cover_and_categ
             coord,
             "area_action",
             {
-                "entity_id": "home_hub.alarm",
+                "entity_id": alarm_eid,
                 "action": "disarm",
-                "code": _wrap_hub("home_hub.alarm", "disarm", "9876"),
+                "code": _wrap_hub(alarm_eid, "disarm", "9876"),
             },
         )
     assert exc_blocked_disarm.value.translation_key == "security_action_blocked"

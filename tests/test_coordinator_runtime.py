@@ -34,6 +34,7 @@ from custom_components.latter.const import (
     CONF_BLE_ATTENUATION,
     CONF_BLE_AUTO_SWITCH,
     CONF_BLE_AWAY_TIMEOUT_S,
+    CONF_BLE_BEACON_ENABLED,
     CONF_BLE_MAX_RADIUS_M,
     CONF_BLE_MAX_VELOCITY_MPS,
     CONF_BLE_REF_POWER,
@@ -45,7 +46,6 @@ from custom_components.latter.const import (
     CONF_GAMES_ITEMS,
     CONF_HOME_CATEGORIES,
     CONF_MA_PLAYER_ENTITY,
-    CONF_NATIVE_BLE_TRACKING,
     CONF_REMOTE_GROUPS,
     CONF_SCREENSAVER_CYCLE_MINUTES,
     CONF_SCREENSAVER_PHOTO_COLLECTION,
@@ -235,14 +235,14 @@ async def test_device_runtime_load_error_and_malformed_hello_manifest(hass: Any)
         loaded = await runtime.async_load()
     assert loaded == {}
 
-    is_new_boot, parsed = runtime.apply_device_hello("boot_hex_01", "{malformed json")
+    is_new_boot, parsed = runtime.apply_device_hello("boot_hex_01", {"invalid": 1})
     assert is_new_boot is True
     assert parsed is None
     assert runtime.hello_manifest == {}
     assert runtime.last_boot_id == "boot_hex_01"
 
     # Re-sending same boot ID reports is_new_boot=False
-    is_new_again, parsed_again = runtime.apply_device_hello("boot_hex_01", "")
+    is_new_again, parsed_again = runtime.apply_device_hello("boot_hex_01", None)
     assert is_new_again is False
     assert parsed_again is None
 
@@ -446,7 +446,7 @@ async def test_wallpaper_and_screensaver_pools_timers_and_apply_options(
         entry,
         coord,
         {
-            "screensaver_style": "Photo Frame",
+            "screensaver_style": "photo_frame",
             "screensaver_mode": "On Dock",
             CONF_SCREENSAVER_PHOTO_MODE: "off",
         },
@@ -488,7 +488,7 @@ async def test_wallpaper_and_screensaver_pools_timers_and_apply_options(
         entry,
         coord,
         {
-            "screensaver_style": "Photo Frame",
+            "screensaver_style": "photo_frame",
             CONF_SCREENSAVER_PHOTO_MODE: "collection",
             CONF_SCREENSAVER_PHOTO_COLLECTION: "__defaults__",
             CONF_SCREENSAVER_CYCLE_MINUTES: 0,
@@ -553,7 +553,7 @@ async def test_wallpaper_and_screensaver_pools_timers_and_apply_options(
         entry,
         coord,
         {
-            "screensaver_style": "Photo Frame",
+            "screensaver_style": "photo_frame",
             CONF_SCREENSAVER_PHOTO_MODE: "collection",
             CONF_SCREENSAVER_PHOTO_COLLECTION: "__defaults__",
             CONF_SCREENSAVER_CYCLE_MINUTES: 5,
@@ -730,7 +730,7 @@ async def test_area_ble_registry_sync_rename_and_reconnect_flows(
         hass,
         entry,
         coord,
-        {CONF_DEFAULT_AREA: "", CONF_NATIVE_BLE_TRACKING: True},
+        {CONF_DEFAULT_AREA: "", CONF_BLE_BEACON_ENABLED: True},
     )
     if coord.presence.ble_tracker is not None:
         coord.presence.ble_tracker.current_area_id = None
@@ -833,7 +833,7 @@ async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matchin
     entry, sys_obj, coord = await setup_latter_hub(hass, with_device=True, with_ble_tag=True)
     ble_coord = next(c for c in sys_obj.coordinators.values() if c.is_ble_tag)
     slug = coord.device_slug
-    manifest_raw = json.dumps(coord.hardware_manifest)
+    manifest_raw = dict(coord.hardware_manifest)
 
     # 1) PIN session key guard for BLE tag + grid capability trait resolution & shortcuts cache invalidation
     assert ble_coord.transport.refresh_pin_session_key() is False
@@ -874,22 +874,23 @@ async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matchin
     coord.prefs.apply_display_state("not_numeric", "not_numeric")
     assert coord.prefs.display_power_state == 0
     assert coord.prefs.display_brightness_pct == 75
-    coord.prefs.apply_display_state(None, 60, screensaver_active="true")
+    coord.prefs.apply_display_state(1, 60)
     assert coord.prefs.display_power_state == 1
     assert coord.prefs.display_brightness_pct == 60
-    coord.prefs.apply_display_state(None, 55, screensaver_active="false")
-    assert coord.prefs.display_power_state == 0
-    coord.prefs.apply_display_state(0, 50, screensaver_active="1")
+    coord.prefs.apply_display_state(None, 55)
     assert coord.prefs.display_power_state == 1
+    assert coord.prefs.display_brightness_pct == 55
+    coord.prefs.apply_display_state(0, 50)
+    assert coord.prefs.display_power_state == 0
 
-    # 3) `apply_device_telemetry` malformed link JSON & hibernate enter/exit transitions
-    coord.prefs.apply_device_telemetry({"link_json": "{not json", "int_ram_free_kb": "bad"})
+    # 3) `apply_device_telemetry` malformed link mapping & hibernate enter/exit transitions
+    coord.prefs.apply_device_telemetry({"link_json": "not_a_mapping", "int_ram_free_kb": "bad"})
     assert coord.prefs.device_telemetry["link"] == {}
     assert coord.prefs.device_telemetry["int_ram_free_kb"] is None
 
-    coord.prefs.apply_device_telemetry({"link_json": json.dumps({"state": "hibernating"})})
+    coord.prefs.apply_device_telemetry({"link_json": {"state": "hibernating"}})
     assert coord.transport.entered_hibernate is True
-    coord.prefs.apply_device_telemetry({"link_json": json.dumps({"state": "connected"})})
+    coord.prefs.apply_device_telemetry({"link_json": {"state": "connected"}})
     assert coord.transport.entered_hibernate is False
 
     # 4) `_merge_hello_device_prefs` empty incoming_prefs with prefs_seq > 0 & `ble_beacon_enabled=0` flip
@@ -902,7 +903,7 @@ async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matchin
         boot_id="boot_ble_flip",
         manifest_raw=manifest_raw,
         prefs_seq=6,
-        dirty_prefs=json.dumps({"ble_beacon_enabled": 0}),
+        dirty_prefs={"ble_beacon_enabled": 0},
     )
     assert coord.presence.native_ble_tracking_enabled is False
     assert coord.presence.ble_tracker is None
@@ -919,16 +920,16 @@ async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matchin
     assert coord.prefs.prefs_seq >= target_min_seq
     assert coord.prefs.prefs_key_seq["alert_volume"] == coord.prefs.prefs_seq
 
-    await coord.async_update_device_prefs({"screensaver_style": "Photo Frame"})
-    assert coord.get_device_pref("screensaver_style") == "Photo Frame"
+    await coord.async_update_device_prefs({"screensaver_style": "photo_frame"})
+    assert coord.get_device_pref("screensaver_style") == "photo_frame"
 
-    await coord.async_update_device_prefs({CONF_NATIVE_BLE_TRACKING: True})
+    await coord.async_update_device_prefs({CONF_BLE_BEACON_ENABLED: True})
     assert coord.presence.native_ble_tracking_enabled is True
     assert coord.presence.ble_tracker is not None
 
     # `async_handle_set_device_prefs` empty changes early return
     seq_before_empty = coord.prefs.prefs_seq
-    await coord.async_handle_set_device_prefs(seq_before_empty, "")
+    await coord.async_handle_set_device_prefs(seq_before_empty, None)
     assert coord.prefs.prefs_seq == seq_before_empty
     await hass.async_block_till_done()
 
@@ -1086,7 +1087,7 @@ async def test_telemetry_prefs_timer_commands_proto_transport_and_target_matchin
         hass,
         entry,
         coord,
-        {CONF_DEFAULT_AREA: "", CONF_NATIVE_BLE_TRACKING: True},
+        {CONF_DEFAULT_AREA: "", CONF_BLE_BEACON_ENABLED: True},
     )
     coord.presence.active_area_id = "garage"
     init_startup_speaker_and_area(coord)

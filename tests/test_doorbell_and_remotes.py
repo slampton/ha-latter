@@ -1040,14 +1040,14 @@ async def test_active_remote_session_pins_area_across_screen_off_drift_and_wake(
         # 1. User in Living Room selects slot 2 (LG TV) and opens PageId::REMOTE
         coord.async_set_active_area(living.id, sync_device_registry=False)
         coord.media.active_remote_slot = 2
-        coord.prefs.apply_display_state(0, 80, False, remote_active="1")
+        coord.prefs.apply_display_state(0, 80, remote_active="1")
         assert coord.media.remote_session_active is True
         assert coord.media.remote_session_area_id == living.id
 
         # 2. Screen turns off -> BLE standby burst drifts to Office (no Remote Group) -> tap to wake
-        coord.prefs.apply_display_state(2, 80, False, remote_active="1")
+        coord.prefs.apply_display_state(2, 80, remote_active="1")
         coord.async_set_active_area(office.id, sync_device_registry=False, ble_driven=True)
-        coord.prefs.apply_display_state(0, 80, False, remote_active="1")
+        coord.prefs.apply_display_state(0, 80, remote_active="1")
         await hass.async_block_till_done()
 
         assert coord.presence.active_area_id == office.id
@@ -1070,11 +1070,11 @@ async def test_active_remote_session_pins_area_across_screen_off_drift_and_wake(
         ]
 
         # 3. Manual Area switch from Garage -> Living Room -> Remote -> snapback to Garage stays pinned
-        coord.prefs.apply_display_state(0, 80, False, remote_active="0")
+        coord.prefs.apply_display_state(0, 80, remote_active="0")
         coord.async_set_active_area(garage.id, sync_device_registry=False)
         assert coord.media.get_effective_remote_entities() == []
         coord.async_set_active_area(living.id, sync_device_registry=False)
-        coord.prefs.apply_display_state(0, 80, False, remote_active="1")
+        coord.prefs.apply_display_state(0, 80, remote_active="1")
         coord.async_set_active_area(garage.id, sync_device_registry=False, ble_driven=True)
         assert coord.media.get_effective_remote_entities() == [
             "remote.shield_tv",
@@ -1114,10 +1114,10 @@ async def test_active_remote_session_pins_area_across_screen_off_drift_and_wake(
 
         # 7. Leaving PageId::REMOTE in Office clears pin -> Home Dock hides Remote
         coord.async_set_active_area(living.id, sync_device_registry=False)
-        coord.prefs.apply_display_state(0, 80, False, remote_active="1")
+        coord.prefs.apply_display_state(0, 80, remote_active="1")
         coord.async_set_active_area(office.id, sync_device_registry=False, ble_driven=True)
         assert len(coord.media.get_effective_remote_entities()) == 2
-        coord.prefs.apply_display_state(0, 80, False, remote_active="0")
+        coord.prefs.apply_display_state(0, 80, remote_active="0")
         assert coord.media.remote_session_active is False
         assert coord.media.remote_session_area_id == ""
         assert coord.media.get_effective_remote_entities() == []
@@ -1128,9 +1128,9 @@ async def test_active_remote_session_pins_area_across_screen_off_drift_and_wake(
 
         # 8. Device reboot (`device_hello` with new boot_id) clears active remote session
         coord.async_set_active_area(living.id, sync_device_registry=False)
-        coord.prefs.apply_display_state(0, 80, False, remote_active="1")
+        coord.prefs.apply_display_state(0, 80, remote_active="1")
         assert coord.media.remote_session_active is True
-        await coord.async_handle_device_hello(boot_id="999888777", manifest_raw="")
+        await coord.async_handle_device_hello(boot_id="999888777", manifest_raw=None)
         assert coord.media.remote_session_active is False
         assert coord.media.remote_session_area_id == ""
     finally:

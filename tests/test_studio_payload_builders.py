@@ -18,12 +18,12 @@ from homeassistant.helpers import (
 import pytest
 
 from custom_components.latter.const import (
+    CONF_BLE_BEACON_ENABLED,
     CONF_DEFAULT_AREA,
     CONF_DEFAULT_SPEAKER,
     CONF_DEVICE_SLUG,
     CONF_ESPHOME_DEVICE_ID,
     CONF_MA_PLAYER_ENTITY,
-    CONF_NATIVE_BLE_TRACKING,
     DOMAIN,
     SUBENTRY_DEVICE,
 )
@@ -32,10 +32,7 @@ from custom_components.latter.hub_registry import (
     get_domain_data,
     get_global_config,
 )
-from custom_components.latter.studio import (
-    device_settings_cleaners as dev_cleaners,
-    settings_cleaners as cleaners,
-)
+from custom_components.latter.studio import settings_cleaners as cleaners
 from custom_components.latter.studio.domains import (
     common as common_mod,
     devices_queries as devices_queries_mod,
@@ -185,6 +182,64 @@ def test_settings_cleaners_system_and_view_edge_cases() -> None:
     with pytest.raises(cleaners.SettingsScopeError, match="ignored_discovered_devices must be a list"):
         cleaners.clean_system_backup_settings({"ignored_discovered_devices": "dev_1"})
 
+    # Backup extra system cleaners (area_fusion_config, area_illuminance_config, area_climate_config,
+    # ble_scanner_offsets, ble_area_signatures, device_groups)
+    backup_extra_ok = cleaners.clean_system_backup_settings(
+        {
+            "ble_scanner_offsets": {"aa:bb:cc:dd:ee:ff": 2.5},
+            "ble_area_signatures": {"kitchen": {"aa:bb:cc:dd:ee:ff": -62.0}},
+            "area_fusion_config": {
+                "kitchen": {
+                    "mode": "weighted",
+                    "threshold_pct": 60,
+                    "sensors": ["binary_sensor.kitchen_motion"],
+                }
+            },
+            "area_illuminance_config": {
+                "kitchen": {
+                    "entity_id": "sensor.kitchen_lux",
+                    "dark_lux": 5.0,
+                    "bright_lux": 250.0,
+                    "calibrated_entity_id": "sensor.kitchen_lux",
+                    "sensor_bounds": {"sensor.kitchen_lux": {"dark_lux": 5.0, "bright_lux": 250.0}},
+                }
+            },
+            "area_climate_config": {
+                "kitchen": {
+                    "temperature_entity": "sensor.kitchen_temp",
+                    "humidity_entity": "sensor.kitchen_humidity",
+                }
+            },
+            "device_groups": [
+                {
+                    "id": "custom_panels",
+                    "name": "Custom Panels",
+                    "description": "Wall group",
+                    "builtin": False,
+                    "include_display": True,
+                    "include_interface": False,
+                    "device_config": {"glass_style": "dark"},
+                }
+            ],
+        }
+    )
+    assert backup_extra_ok["ble_scanner_offsets"] == {"AA:BB:CC:DD:EE:FF": 2.5}
+    assert "kitchen" in backup_extra_ok["area_fusion_config"]
+    assert "kitchen" in backup_extra_ok["area_illuminance_config"]
+    assert "kitchen" in backup_extra_ok["area_climate_config"]
+    assert backup_extra_ok["device_groups"][0]["id"] == "custom_panels"
+    for bad_backup_extra in (
+        {"ble_area_signatures": "not_a_dict"},
+        {"area_fusion_config": "not_a_dict"},
+        {"area_illuminance_config": "not_a_dict"},
+        {"area_climate_config": "not_a_dict"},
+        {"device_groups": "not_a_list"},
+        {"device_groups": ["not_a_dict"]},
+        {"device_groups": [{"id": "bad id!", "name": "Bad"}]},
+    ):
+        with pytest.raises(cleaners.SettingsScopeError):
+            cleaners.clean_system_backup_settings(bad_backup_extra)
+
     # Strict BLE float/int bool, non-numeric type, and non-finite rejections
     for bad_ble in (
         {"ble_attenuation": True},
@@ -250,7 +305,7 @@ def test_settings_cleaners_area_device_and_announcement_edge_cases() -> None:
         "activity_card": False,
         "screensaver_shuffle": True,
         "home_screen_enabled": False,
-        "start_screen": "Time App",
+        "start_screen": "time_app",
     }
     for bad_int in (
         {"wallpaper_cycle_minutes": True},
@@ -292,7 +347,7 @@ def test_settings_cleaners_area_device_and_announcement_edge_cases() -> None:
         )
 
     # Generic text pref fallback, invalid select option, invalid security_pin_policy
-    assert dev_cleaners._clean_text_pref_spec("generic_text_pref", "  trimmed  ") == "trimmed"
+    assert cleaners._clean_text_pref_spec("generic_text_pref", "  trimmed  ") == "trimmed"
     with pytest.raises(cleaners.SettingsScopeError, match="Unknown option for time_format"):
         cleaners.clean_device_settings({"time_format": "99-Hour"})
     with pytest.raises(cleaners.SettingsScopeError, match="Unknown security PIN policy"):
@@ -300,14 +355,14 @@ def test_settings_cleaners_area_device_and_announcement_edge_cases() -> None:
 
     # Hardware trait guards: D-105 (Chronograph allowed on all shapes), hw_jpeg guard on doorbell popup
     assert cleaners.clean_device_settings(
-        {"clock_face": "Chronograph"},
+        {"clock_face": "chronograph"},
         strict_traits=True,
-    ) == {"clock_face": "Chronograph"}
+    ) == {"clock_face": "chronograph"}
     assert cleaners.clean_device_settings(
-        {"camera_doorbell_popup": "Live Video"},
+        {"camera_doorbell_popup": "live_video"},
         supports_hw_jpeg=False,
         strict_traits=False,
-    ) == {"camera_doorbell_popup": "Snapshot"}
+    ) == {"camera_doorbell_popup": "snapshot"}
 
     # Announcement message and title length guards
     with pytest.raises(cleaners.SettingsScopeError, match="at most 500"):
@@ -656,10 +711,10 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
                     CONF_DEFAULT_AREA: "office",
                     CONF_MA_PLAYER_ENTITY: "media_player.wall_panel_ma",
                     CONF_DEFAULT_SPEAKER: "media_player.wall_panel_ma",
-                    CONF_NATIVE_BLE_TRACKING: True,
+                    CONF_BLE_BEACON_ENABLED: True,
                     "home_screen_enabled": False,
-                    "start_screen": "Home",
-                    "clock_face": "Chronograph",
+                    "start_screen": "home",
+                    "clock_face": "chronograph",
                 },
                 subentry_type=SUBENTRY_DEVICE,
                 title="Wall Panel",
@@ -672,7 +727,7 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
                     "mac": stat_mac,
                     CONF_DEVICE_SLUG: "kitchen_panel",
                     CONF_DEFAULT_AREA: "",
-                    CONF_NATIVE_BLE_TRACKING: False,
+                    CONF_BLE_BEACON_ENABLED: False,
                 },
                 subentry_type=SUBENTRY_DEVICE,
                 title="Kitchen Panel",
@@ -685,7 +740,7 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
                     "mac": probe_mac,
                     CONF_DEVICE_SLUG: "probe_node",
                     CONF_DEFAULT_AREA: "office",
-                    CONF_NATIVE_BLE_TRACKING: False,
+                    CONF_BLE_BEACON_ENABLED: False,
                 },
                 subentry_type=SUBENTRY_DEVICE,
                 title="Probe Node",
@@ -776,12 +831,12 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
 
     wall_payload = system_mod.build_studio_state_payload(hass, wall_coord, include_catalog=True)
     assert wall_payload["config"]["default_speaker"] == "media_player.wall_panel_music"
-    assert wall_payload["config"]["start_screen"] == "Time App"
+    assert wall_payload["config"]["start_screen"] == "time_app"
 
     prefs_by_key = {p["key"]: p for p in wall_payload["device_prefs"]}
-    assert prefs_by_key["start_screen"]["value"] == "Time App"
-    assert prefs_by_key["clock_face"]["value"] == "Chronograph"
-    assert "Chronograph" in prefs_by_key["clock_face"]["options"]
+    assert prefs_by_key["start_screen"]["value"] == "time_app"
+    assert prefs_by_key["clock_face"]["value"] == "chronograph"
+    assert "chronograph" in prefs_by_key["clock_face"]["options"]
 
     clock_shared = next(
         c for c in wall_payload["system_controls"] if c["pref_key"] == "clock_face"
@@ -789,7 +844,7 @@ async def test_payload_device_system_catalog_online_and_edge_branches(
     wall_shared_target = next(
         t for t in clock_shared["targets"] if t["device_slug"] == "wall_panel"
     )
-    assert wall_shared_target["state"] == "Chronograph"
+    assert wall_shared_target["state"] == "chronograph"
 
     action_keys = [a["key"] for a in wall_payload["quick_actions"]]
     assert "deactivate_screensaver" in action_keys

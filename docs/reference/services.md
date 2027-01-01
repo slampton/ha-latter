@@ -79,15 +79,15 @@ Bound ESPHome displays emit atomic `<8hex_boot_id>:<seq>|<json>` frames (`<= 16 
 | | `timer_alarm_state` | Reports `timer_running`, `timer_paused`, `remaining_sec`, `ringing`, and stopwatch state for Tier 2 timer/alarm entities and Studio Overview. |
 | | `timer_action` | Synchronizes interactive touchscreen timer mutations (`start`, `pause`, `resume`, `cancel`, `add_time` with `slot`, `timer_id`, `duration_sec`, `delta_sec`, `name`) two-way with Home Assistant's `timer_list.<device>_timers` entity. |
 | **Preferences & Appearance** | `set_device_prefs` | Reconciles on-device typed preference edits (`base_seq`, `changes`), detaching `device_group` to `custom` if an enforced non-exempt baseline diverges. |
-| | `save_custom_color` | Saves `#RRGGBB` into the 24-swatch System color library and switches the calling Device's `accent_color` to `Custom`. |
-| | `verify_settings_pin` | Verifies a session-key-wrapped `4–12` digit PIN for PIN-gated on-device Settings (`settings_access_policy: "Require PIN"`), emitting `settings_unlock:<ok\|denied\|locked\|no_pin>`. |
+| | `save_custom_color` | Saves `#RRGGBB` into the 24-swatch System color library and switches the calling Device's `accent_color` to `custom`. |
+| | `verify_settings_pin` | Verifies a session-key-wrapped `4–12` digit PIN for PIN-gated on-device Settings (`settings_access_policy: "require_pin"`), emitting `settings_unlock:<ok\|denied\|locked\|no_pin>`. |
 | **Media & Remotes** | `music_browse` | Paginates local Music Assistant library categories, speakers, active queues, track info, and local Music Assistant lyrics (`lyrics` / `lyrics_fetch` -> `latter_set_music_lyrics`, 100% Zero-WAN). |
 | | `media_command` | Executes `play`, `pause`, `toggle`, `next`, `previous`, `stop`, `seek`, `clear_queue`, `play_media`, `join`, `unjoin`, and queue reordering (auto-healing cold Sendspin queues). |
 | | `media_volume` | Adjusts `set` \| `up` \| `down` \| `mute` volume, routing through any configured Studio **Speaker volume override**. |
 | | `set_active_speaker` | Bound-device counterpart of `latter.set_active_speaker`. |
 | | `remote_action` | Dispatches TV/AV slot selection, power toggle, transport, volume, and D-pad commands (including press-and-hold `hold_secs`). |
 | **Areas, Home Hub & Shortcuts** | `area_browse` | Pushes paginated Area lists (`mode: areas`) or controllable Area/Home entities (`mode: entities` \| `home`) via `latter_set_slots`. |
-| | `area_action` | Executes Area or Home Hub (`home_hub.alarm`, `home_hub.thermostat`, `home_hub.lock`, `home_hub.garage`, `home_hub.vacuum`) control actions. |
+| | `area_action` | Executes Area or Home Hub (`home_hub.thermostat`, `home_hub.lock`, `home_hub.garage`, `home_hub.vacuum`) control actions. |
 | | `set_active_area` | Bound-device counterpart of `latter.set_active_area`. |
 | | `shortcut_action` | Executes an `(entity_id, action)` pair strictly allowlisted on the calling Device's `dock_items` or `pinned_items`. |
 | **Calendar & Intercom** | `calendar_fetch` | Fetches and deduplicates up to 128 structured events across configured Site calendars (`[start_date .. end_date]`, up to 60 days) and pushes chunks via `latter_set_calendar_view`. |

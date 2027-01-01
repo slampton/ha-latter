@@ -794,7 +794,7 @@ async def test_rpc_dispatcher_perimeter_media_browse_area_and_palette_edges(
     entry, sys_obj, coord = await setup_latter_hub(hass)
     dispatcher = sys_obj.rpc_dispatcher
 
-    # 1. Perimeter alarm policy: home_hub.alarm alias, code_arm_required, invalid native format, and invalid entity
+    # 1. Perimeter alarm policy: explicit alarm_control_panel.*, code_arm_required, invalid native format, and non-dotted entity
     get_global_config(hass)[CONF_ALARM_ENTITIES] = ["alarm_control_panel.main"]
     hass.states.async_set(
         "alarm_control_panel.main",
@@ -803,7 +803,7 @@ async def test_rpc_dispatcher_perimeter_media_browse_area_and_palette_edges(
     )
     with pytest.raises(ServiceValidationError) as exc_arm_pin:
         await async_enforce_perimeter_security_policy(
-            coord, "home_hub.alarm", "arm_away", provided_code=None
+            coord, "alarm_control_panel.main", "arm_away", provided_code=None
         )
     assert exc_arm_pin.value.translation_key == "security_pin_required"
 
@@ -814,17 +814,17 @@ async def test_rpc_dispatcher_perimeter_media_browse_area_and_palette_edges(
     assert exc_bad_fmt.value.translation_key == "security_pin_invalid"
     coord.prefs.pin_lockout.reset()
 
-    # Non-dotted entity or unset alarm_entities returns early cleanly
+    # Non-dotted entity or unknown non-perimeter domain returns early cleanly
     await async_enforce_perimeter_security_policy(coord, "nodot", "unlock")
     get_global_config(hass)[CONF_ALARM_ENTITIES] = []
-    await async_enforce_perimeter_security_policy(coord, "home_hub.alarm", "disarm")
+    await async_enforce_perimeter_security_policy(coord, "sensor.outdoor_temp", "disarm")
 
     # 2. device_hello contract version warning
     with caplog.at_level(logging.WARNING):
         await dispatcher.async_dispatch(
             coord,
             RPC_DEVICE_HELLO,
-            {"contract": 2, "boot_id": "boot_v2", "manifest": "{}"},
+            {"contract": 2, "boot_id": "boot_v2", "manifest": {}},
         )
     assert "unsupported Protocol contract 2" in caplog.text
 

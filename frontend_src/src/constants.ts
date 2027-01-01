@@ -111,18 +111,18 @@ export interface NativeAppRegistryEntry {
 }
 
 export const NATIVE_APP_REGISTRY: ReadonlyArray<NativeAppRegistryEntry> = [
-  { id: "pinned", dockToken: "app:pinned", startScreenLabel: "Pinned", modalTitleKey: "dialogs.app_pinned" },
-  { id: "music", dockToken: "app:music", startScreenLabel: "Media", modalTitleKey: "dialogs.app_music" },
-  { id: "home_hub", dockToken: "app:home_hub", startScreenLabel: "Home Hub", modalTitleKey: "dialogs.app_home_hub" },
-  { id: "cameras", dockToken: "app:cameras", startScreenLabel: "Cameras", modalTitleKey: "dialogs.app_cameras" },
-  { id: "area", dockToken: "app:area", startScreenLabel: "Area Controls", modalTitleKey: "dialogs.app_area" },
-  { id: "remote", dockToken: "app:remote", startScreenLabel: "Remote", modalTitleKey: "dialogs.app_remote" },
-  { id: "weather", dockToken: "app:weather", startScreenLabel: "Weather", modalTitleKey: "dialogs.app_weather" },
-  { id: "time", dockToken: "app:time", startScreenLabel: "Time App", modalTitleKey: "dialogs.app_time" },
-  { id: "calendar", dockToken: "app:calendar", startScreenLabel: "Calendar", modalTitleKey: "dialogs.app_calendar" },
-  { id: "clock", dockToken: "app:clock", startScreenLabel: "Clock Face", modalTitleKey: "dialogs.app_clock" },
-  { id: "tools", dockToken: "app:tools", startScreenLabel: "Tools", modalTitleKey: "dialogs.app_tools" },
-  { id: "games", dockToken: "app:games", startScreenLabel: "Games", modalTitleKey: "dialogs.app_games" },
+  { id: "pinned", dockToken: "app:pinned", startScreenLabel: "pinned", modalTitleKey: "dialogs.app_pinned" },
+  { id: "music", dockToken: "app:music", startScreenLabel: "media", modalTitleKey: "dialogs.app_music" },
+  { id: "home_hub", dockToken: "app:home_hub", startScreenLabel: "home_hub", modalTitleKey: "dialogs.app_home_hub" },
+  { id: "cameras", dockToken: "app:cameras", startScreenLabel: "cameras", modalTitleKey: "dialogs.app_cameras" },
+  { id: "area", dockToken: "app:area", startScreenLabel: "area_controls", modalTitleKey: "dialogs.app_area" },
+  { id: "remote", dockToken: "app:remote", startScreenLabel: "remote", modalTitleKey: "dialogs.app_remote" },
+  { id: "weather", dockToken: "app:weather", startScreenLabel: "weather", modalTitleKey: "dialogs.app_weather" },
+  { id: "time", dockToken: "app:time", startScreenLabel: "time_app", modalTitleKey: "dialogs.app_time" },
+  { id: "calendar", dockToken: "app:calendar", startScreenLabel: "calendar", modalTitleKey: "dialogs.app_calendar" },
+  { id: "clock", dockToken: "app:clock", startScreenLabel: "clock_face", modalTitleKey: "dialogs.app_clock" },
+  { id: "tools", dockToken: "app:tools", startScreenLabel: "tools", modalTitleKey: "dialogs.app_tools" },
+  { id: "games", dockToken: "app:games", startScreenLabel: "games", modalTitleKey: "dialogs.app_games" },
 ];
 
 export const NATIVE_DOCK_APP_TOKENS: ReadonlyArray<string> = NATIVE_APP_REGISTRY.map(
@@ -195,9 +195,9 @@ export interface WakeWordModelMeta {
   readonly cutoffKey: string;
   readonly wakeWordName: string;
   readonly presets: Readonly<{
-    "Slightly sensitive": number;
-    "Moderately sensitive": number;
-    "Very sensitive": number;
+    slightly_sensitive: number;
+    moderately_sensitive: number;
+    very_sensitive: number;
   }>;
 }
 
@@ -244,7 +244,7 @@ export const GROUP_DISPLAY_NON_PREF_KEYS: ReadonlyArray<string> = [
   "screensaver_shuffle",
   "screensaver_camera_entity",
   "screensaver_camera_grid_entities",
-  "device_custom_color",
+  "theme_color_hex",
 ];
 
 export const GROUP_INTERFACE_NON_PREF_KEYS: ReadonlyArray<string> = [

@@ -1404,9 +1404,12 @@ async def test_camera_views_snapshot_stream_grid_and_audio(
         )
         assert r_empty_stream.status == 404
 
+        empty_grid_sig = coord.transport.sign_payload_resource(
+            f"camera_grid:{camera_allowlist_hash([])}|{max_w}|{max_h}|{coord.video_grid_fps}"
+        )
         r_empty_grid = await grid_view.get(
             _make_get_request(
-                f"/api/latter/camera_grid/{coord.device_slug}?sig={empty_sig}"
+                f"/api/latter/camera_grid/{coord.device_slug}?sig={empty_grid_sig}"
             ),
             coord.device_slug,
         )
@@ -1509,8 +1512,9 @@ async def test_camera_views_real_aiohttp_mjpeg_and_audio_wire(
             assert b"--latterframe\r\n" in chunk_s
 
         # 2x2 Grid stream omitting `cameras` param (defaults to allowed + label_overrides)
+        grid_sig = parse_qs(urlsplit(coord.transport.build_camera_grid_url()).query)["sig"][0]
         async with client.get(
-            f"/api/latter/camera_grid/{coord.device_slug}?fps=15&sig={stream_sig}"
+            f"/api/latter/camera_grid/{coord.device_slug}?fps=15&sig={grid_sig}"
         ) as resp_g:
             assert resp_g.status == 200
             chunk_g = await resp_g.content.read(1024)

@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 
 class WorldClockZoneDict(TypedDict, total=False):
-    """Schema entry from `studio_contract.json` `world_clock_zones` / `world_clock_aliases`."""
+    """Schema entry from `studio_contract.json` `world_clock_zones`."""
 
     iana: str
     city: str
@@ -121,35 +121,12 @@ class DevicePrefSpec:
     unit: str = ""
 
 
-_LOOKAHEAD_SNAP_7: Final = 10
-_LOOKAHEAD_SNAP_14: Final = 21
-_LOOKAHEAD_SNAP_30: Final = 45
-_DEFAULT_LOOKAHEAD_DAYS: Final = 30
 _SPACE_ORD: Final = 0x20
 _DEL_ORD: Final = 0x7F
 _MAX_IANA_LEN: Final = PROTOCOL_LIMITS["iana_zone_max_bytes"]
 _MAX_ALARM_SLOTS: Final = PROTOCOL_LIMITS["alarms_max"]
 _MAX_HOUR: Final = 23
 _MAX_MINUTE: Final = 59
-
-
-def snap_calendar_lookahead_days(val: object) -> int:
-    """Snap `calendar_lookahead_days` to one of the canonical horizons (7, 14, 30, 60)."""
-    if isinstance(val, bool) or not isinstance(val, (int, float, str)):
-        return _DEFAULT_LOOKAHEAD_DAYS
-    try:
-        ival = int(float(val))
-    except (TypeError, ValueError, OverflowError):
-        return _DEFAULT_LOOKAHEAD_DAYS
-    if ival <= _LOOKAHEAD_SNAP_7:
-        return 7
-    if ival <= _LOOKAHEAD_SNAP_14:
-        return 14
-    if ival <= _LOOKAHEAD_SNAP_30:
-        return _DEFAULT_LOOKAHEAD_DAYS
-    return 60
-
-
 _SCREENSAVER_BRI_MIN_PCT: Final = 1
 _SCREENSAVER_BRI_MAX_PCT: Final = 100
 
@@ -174,11 +151,9 @@ DEFAULT_ALARMS_SUMMARY: Final = "07:00|0|1;08:30|0|2"
 WORLD_CLOCK_ZONES: Final[tuple[WorldClockZoneDict, ...]] = tuple(
     STUDIO_CONTRACT_DATA["world_clock_zones"]
 )
-WORLD_CLOCK_CATALOG: Final[tuple[WorldClockZoneDict, ...]] = WORLD_CLOCK_ZONES + tuple(
-    STUDIO_CONTRACT_DATA.get("world_clock_aliases", ())
-)
+WORLD_CLOCK_CATALOG: Final[tuple[WorldClockZoneDict, ...]] = WORLD_CLOCK_ZONES
 WORLD_CLOCK_CATALOG_MAP: Final[dict[str, WorldClockZoneDict]] = {
-    str(item["iana"]): item for item in WORLD_CLOCK_CATALOG
+    str(item["iana"]): item for item in WORLD_CLOCK_ZONES
 }
 _IANA_ZONE_RE: Final = re.compile(r"^[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)+$")
 UTC_ZONE_ALIASES: Final[frozenset[str]] = frozenset(
@@ -261,8 +236,6 @@ def is_valid_iana_zone(iana: str) -> bool:
         return False
     if not _IANA_ZONE_RE.match(tok):
         return False
-    if tok in WORLD_CLOCK_CATALOG_MAP:
-        return True
     if _AVAILABLE_IANA_ZONES:
         return tok in _AVAILABLE_IANA_ZONES
     return get_cached_zoneinfo(tok) is not None
@@ -834,9 +807,7 @@ def normalize_mdi_icon(val: object, *, strict: bool = False) -> str:
     raw = str(val or "").strip().lower().replace("_", "-")
     if not raw:
         return ""
-    if raw.startswith("mdi-"):
-        raw = "mdi:" + raw[4:]
-    elif not raw.startswith("mdi:") and re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", raw):
+    if not raw.startswith("mdi:") and re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", raw):
         raw = f"mdi:{raw}"
     if _MDI_ICON_RE.fullmatch(raw):
         return raw
@@ -1250,12 +1221,23 @@ def _resolve_text_pref(key: str, raw: object) -> str:
         return sanitize_clock_label(raw)
     if key == "alarms_summary":
         return normalize_alarms_summary(raw, strict=False)
+    if key == "tools_items":
+        try:
+            return normalize_tools_items(raw)
+        except ValueError:
+            return DEFAULT_TOOLS_ITEMS
+    if key == "games_items":
+        try:
+            return normalize_games_items(raw)
+        except ValueError:
+            return DEFAULT_GAMES_ITEMS
+    if key == "theme_color_hex":
+        s = str(raw).strip().upper()
+        return s if (not s or HEX_RGB_RE.fullmatch(s)) else ""
     return str(raw).strip()
 
 
 def _resolve_number_pref(spec: DevicePrefSpec, raw: object) -> bool | int | str:
-    if spec.key == "calendar_lookahead_days":
-        return snap_calendar_lookahead_days(raw)
     if spec.key == "screensaver_brightness":
         return normalize_screensaver_brightness(raw)
     if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):

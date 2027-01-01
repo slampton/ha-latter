@@ -240,7 +240,7 @@ async def test_area_ambient_light_wire_packing_and_studio_command(
     _state, area_attrs = coord.domain_cache.get_area_telemetry_payload()
     wire_d = json.loads(area_attrs["payload"])["d"]
     assert wire_d["area_id"] == "living_room"
-    assert wire_d["area_ambient_light"] == f"{amb['ambient_pct']}|5.6"
+    assert wire_d["area_ambient_light"] == {"pct": amb["ambient_pct"], "lux": "5.6"}
 
     # Update per-Area calibration via Studio WebSocket command and confirm immediate refresh
     conn = make_ws_connection(hass)
@@ -264,9 +264,12 @@ async def test_area_ambient_light_wire_packing_and_studio_command(
     assert saved_cfg["living_room"]["bright_lux"] == 35.0
     _state2, area_attrs2 = coord.domain_cache.get_area_telemetry_payload()
     wire2_d = json.loads(area_attrs2["payload"])["d"]
-    assert wire2_d["area_ambient_light"] == f"{normalize_ambient_lux(5.6, 0.0, 35.0)}|5.6"
+    assert wire2_d["area_ambient_light"] == {
+        "pct": normalize_ambient_lux(5.6, 0.0, 35.0),
+        "lux": "5.6",
+    }
 
-    # Disabling the Area sensor clears wire field 13 cleanly (empty string, zero placeholders)
+    # Disabling the Area sensor omits wire field cleanly
     res2 = await call_ws(
         hass,
         conn,
@@ -278,7 +281,7 @@ async def test_area_ambient_light_wire_packing_and_studio_command(
     )
     assert res2["success"] is True
     _state3, area_attrs3 = coord.domain_cache.get_area_telemetry_payload()
-    assert json.loads(area_attrs3["payload"])["d"].get("area_ambient_light", "") == ""
+    assert json.loads(area_attrs3["payload"])["d"].get("area_ambient_light") is None
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 
@@ -529,7 +532,7 @@ async def test_d094_illuminance_discovery_average_failover_cross_area_and_ws_str
     assert avg_res["resolved_name"] == "Average (2 sensors)"
     assert avg_res["lux"] == 15.0
     assert avg_res["ambient_pct"] == expected_avg_pct
-    assert avg_res["wire"] == f"{expected_avg_pct}|15"
+    assert avg_res["wire"] == {"pct": expected_avg_pct, "lux": "15"}
 
     # 5) Cross-Area / shared outdoor sensor assigned to sensorless Hallway via WS command & live listener rebind
     coord.async_set_active_area("hallway")

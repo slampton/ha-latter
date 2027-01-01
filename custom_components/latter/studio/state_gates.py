@@ -317,31 +317,34 @@ class ResourceChangeGate:
 # ---------------------------------------------------------------------------
 
 Scope = Literal["system", "device"]
-ActorRole = Literal["admin", "operator", "viewer"]
+ActorRole = Literal["msp_admin", "admin", "member", "guest"]
 ActorOrigin = Literal["studio", "mcp", "service"]
-PrivacyScope = Literal["standard", "perimeter_checked", "sensitive_admin"]
+PrivacyScope = Literal[
+    "standard", "perimeter_checked", "sensitive_admin", "privacy_shielded"
+]
 CommandDomain = Literal[
     "system", "devices", "groups", "presence", "photos", "security", "intercom", "backup"
 ]
 
 _ROLE_RANK: Final[dict[ActorRole, int]] = {
-    "viewer": 1,
-    "operator": 2,
+    "guest": 1,
+    "member": 2,
+    "msp_admin": 3,
     "admin": 3,
 }
 
 QUERY_MIN_ROLES: Final[dict[str, ActorRole]] = {
-    "studio_state": "viewer",
-    "studio_partial_state": "viewer",
-    "resource_snapshot": "viewer",
-    "system": "viewer",
-    "devices": "viewer",
-    "device_detail": "viewer",
-    "groups": "viewer",
-    "presence": "viewer",
-    "photos": "viewer",
-    "catalog": "viewer",
-    "issues": "viewer",
+    "studio_state": "guest",
+    "studio_partial_state": "guest",
+    "resource_snapshot": "guest",
+    "system": "guest",
+    "devices": "guest",
+    "device_detail": "guest",
+    "groups": "guest",
+    "presence": "guest",
+    "photos": "guest",
+    "catalog": "guest",
+    "issues": "guest",
     "logs": "admin",
     "backup_export": "admin",
 }
@@ -360,12 +363,12 @@ class ActorContext:
     @property
     def is_interactive_admin(self) -> bool:
         """Return True when the actor is a human/interactive admin (never MCP)."""
-        return self.role == "admin" and self.origin != "mcp"
+        return self.role in ("admin", "msp_admin") and self.origin != "mcp"
 
     @property
     def can_modify_perimeter(self) -> bool:
         """Return True when the actor may modify perimeter security settings."""
-        return self.role == "admin" and self.origin != "mcp"
+        return self.role in ("admin", "msp_admin") and self.origin != "mcp"
 
 
 DEFAULT_STUDIO_ACTOR: Final[ActorContext] = ActorContext()
@@ -521,6 +524,12 @@ class Authorizer:
             raise TargetNotAllowed(
                 f"Command '{policy.name}' is restricted to interactive admin sessions"
             )
+        if policy.privacy_scope == "privacy_shielded" and not (
+            actor.role == "admin" and actor.origin != "mcp"
+        ):
+            raise TargetNotAllowed(
+                f"Studio command '{policy.name}' is restricted to interactive local admin sessions"
+            )
         if policy.privacy_scope == "sensitive_admin" and not actor.is_interactive_admin:
             raise TargetNotAllowed(
                 f"Studio command '{policy.name}' is restricted to interactive admin sessions"
@@ -569,6 +578,7 @@ _PERMISSION_PROBES: Final[tuple[tuple[str, str], ...]] = (
     ("photos.write", "cmd:create_photo_collection"),
     ("intercom.test", "cmd:send_announcement"),
     ("security.admin", "cmd:set_security_pin"),
+    ("privacy.shielded", "cmd:mint_camera_preview_url"),
 )
 
 

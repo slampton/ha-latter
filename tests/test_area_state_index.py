@@ -433,7 +433,7 @@ async def test_area_icon_resolution_wire_packing_and_live_registry_update(
     assert area_attrs["area_icon"] == "mdi:sofa"
     wire_d = json.loads(area_attrs["payload"])["d"]
     assert wire_d["area_icon"] == "mdi:sofa"
-    assert wire_d.get("area_ambient_light", "") == ""
+    assert wire_d.get("area_ambient_light") is None
     rc_d = json.loads(rc_attrs["payload"])["d"]
     assert rc_d["local_tz_info"]["z"] == "America/Los_Angeles"
     assert rc_d["local_tz_info"]["c"] == "Los Angeles"

@@ -717,8 +717,8 @@ describe("SettingsSaveController, WS payloads, conflict revert & lifecycle", () 
           section: "display",
           group_tier: "behavior",
           domain: "select",
-          value: "Docked Only",
-          options: ["Docked Only", "Always", "Never"],
+          value: "docked_only",
+          options: ["docked_only", "always", "never"],
         },
       ],
     });
@@ -760,9 +760,9 @@ describe("SettingsSaveController, WS payloads, conflict revert & lifecycle", () 
     };
     const onSelectChange = findChangeHandler(rowTpl);
     assert.ok(onSelectChange, "expected @change handler on renderPrefControlRow select");
-    onSelectChange({ currentTarget: { value: "Never" } } as unknown as Event);
+    onSelectChange({ currentTarget: { value: "never" } } as unknown as Event);
     assert.deepEqual(stagedCalls, [
-      { key: "screensaver_mode", value: "Never", controlDomId: "cfg-screensaver_mode" },
+      { key: "screensaver_mode", value: "never", controlDomId: "cfg-screensaver_mode" },
     ]);
     store.entity.stageDeviceSetting = origStage;
     store.entity.discardDeviceBucket("sub_desk");

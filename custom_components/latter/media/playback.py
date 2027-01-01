@@ -234,7 +234,7 @@ def _maybe_schedule_proactive_lyrics_push(
     watch_ok = media.lyrics_watch_active and is_playable_music and power_state == 0
     is_lyrics_auto = (
         is_default_speaker_entity(coordinator, media.active_speaker)
-        and str(coordinator.get_device_pref(CONF_MUSIC_AUTO_OPEN) or "") == "Lyrics"
+        and str(coordinator.get_device_pref(CONF_MUSIC_AUTO_OPEN) or "") == "lyrics"
         and is_playable_music
         and power_state != 2
     )

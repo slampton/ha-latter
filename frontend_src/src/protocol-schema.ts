@@ -1,17 +1,13 @@
 // AUTO-GENERATED FROM protocol_v1.json + studio_contract.json BY tools/gen_studio_schema.py — DO NOT EDIT MANUALLY.
 
-export const STUDIO_REV = 92;
-export const PROTOCOL_REV = 2;
-export const MIN_PROTOCOL_REV = 2;
+export const STUDIO_REV = 93;
+export const PROTOCOL_REV = 3;
+export const MIN_PROTOCOL_REV = 3;
 
 export const PROTOCOL_CAP_BITS = {
-  "json_v1": 0,
-  "hkdf_pin": 1,
-  "icon_cache": 2,
-  "multi_touch": 3,
-  "camera_roi": 4,
-  "two_way_audio": 5,
-  "games": 6,
+  "icon_cache": 0,
+  "two_way_audio": 1,
+  "games": 2,
 } as const;
 
 export const PROTOCOL_LIMITS = {
@@ -93,7 +89,6 @@ export const PROTOCOL_LIMITS = {
   icon_pack_max_bytes: 1024,
   intercom_peers_max: 32,
   intercom_peer_name_max_bytes: 32,
-  intercom_call_id_max_bytes: 24,
 } as const;
 
 export const STUDIO_LIMITS = {
@@ -124,7 +119,7 @@ export const STUDIO_LIMITS = {
   photo_name_max_len: 64,
   wallpaper_upload_max_bytes: 15728640,
   media_import_batch_max: 100,
-  wallpaper_original_max_edge: 1600,
+  wallpaper_original_max_edge: 2560,
   announce_title_max_len: 64,
   announce_message_max_len: 500,
   doorbell_test_reply_max_len: 160,
@@ -154,7 +149,7 @@ export const STUDIO_LIMITS = {
   intercom_ring_timeout_s: 30,
   intercom_max_duration_s: 300,
   camera_stream_subscribers_max: 32,
-  camera_stream_subscribers_per_device_max: 2,
+  camera_stream_subscribers_per_device_max: 4,
   photo_library_page_size_max: 72,
 } as const;
 
@@ -164,21 +159,21 @@ export interface WakeWordPresetSpec {
   readonly sensKey: string;
   readonly cutoffKey: string;
   readonly presets: Readonly<{
-    "Slightly sensitive": number;
-    "Moderately sensitive": number;
-    "Very sensitive": number;
+    slightly_sensitive: number;
+    moderately_sensitive: number;
+    very_sensitive: number;
   }>;
   readonly verifiedPresets: Readonly<{
-    "Slightly sensitive": number;
-    "Moderately sensitive": number;
-    "Very sensitive": number;
+    slightly_sensitive: number;
+    moderately_sensitive: number;
+    very_sensitive: number;
   }>;
 }
 
 export const WAKE_WORD_PRESETS_CATALOG: ReadonlyArray<WakeWordPresetSpec> = [
-  {id: "okay_nabu", name: "Okay Nabu", sensKey: "ww_sens_okay_nabu", cutoffKey: "ww_cutoff_okay_nabu", presets: {"Slightly sensitive": 217, "Moderately sensitive": 176, "Very sensitive": 143}, verifiedPresets: {"Slightly sensitive": 128, "Moderately sensitive": 102, "Very sensitive": 77}},
-  {id: "hey_jarvis", name: "Hey Jarvis", sensKey: "ww_sens_hey_jarvis", cutoffKey: "ww_cutoff_hey_jarvis", presets: {"Slightly sensitive": 247, "Moderately sensitive": 235, "Very sensitive": 212}, verifiedPresets: {"Slightly sensitive": 128, "Moderately sensitive": 102, "Very sensitive": 77}},
-  {id: "hey_mycroft", name: "Hey Mycroft", sensKey: "ww_sens_hey_mycroft", cutoffKey: "ww_cutoff_hey_mycroft", presets: {"Slightly sensitive": 253, "Moderately sensitive": 242, "Very sensitive": 237}, verifiedPresets: {"Slightly sensitive": 128, "Moderately sensitive": 102, "Very sensitive": 77}},
+  {id: "okay_nabu", name: "Okay Nabu", sensKey: "ww_sens_okay_nabu", cutoffKey: "ww_cutoff_okay_nabu", presets: {"slightly_sensitive": 217, "moderately_sensitive": 176, "very_sensitive": 143}, verifiedPresets: {"slightly_sensitive": 128, "moderately_sensitive": 102, "very_sensitive": 77}},
+  {id: "hey_jarvis", name: "Hey Jarvis", sensKey: "ww_sens_hey_jarvis", cutoffKey: "ww_cutoff_hey_jarvis", presets: {"slightly_sensitive": 247, "moderately_sensitive": 235, "very_sensitive": 212}, verifiedPresets: {"slightly_sensitive": 128, "moderately_sensitive": 102, "very_sensitive": 77}},
+  {id: "hey_mycroft", name: "Hey Mycroft", sensKey: "ww_sens_hey_mycroft", cutoffKey: "ww_cutoff_hey_mycroft", presets: {"slightly_sensitive": 253, "moderately_sensitive": 242, "very_sensitive": 237}, verifiedPresets: {"slightly_sensitive": 128, "moderately_sensitive": 102, "very_sensitive": 77}},
 ];
 
 export const ALLOWED_DEVICE_ACTIONS: ReadonlyArray<string> = [
@@ -518,93 +513,97 @@ export interface DevicePrefSpecItem {
 }
 
 export const DEVICE_PREF_SPECS_CATALOG: ReadonlyArray<DevicePrefSpecItem> = [
-  {key: "wake_word_mode", label: "Wake word mode", domain: "select", default: "Docked Only", section: "audio", group_tier: "behavior", options: ["Docked Only", "Always On", "Disabled"], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "tap_to_wake", label: "Tap to wake", domain: "select", default: "Docked Only", section: "power", group_tier: "behavior", options: ["Single Tap", "Double Tap", "Docked Only", "Disabled"], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "pickup_to_wake", label: "Pickup to wake", domain: "select", default: "Docked Only", section: "power", group_tier: "behavior", options: ["Always On", "Docked Only", "Disabled"], min: null, max: null, step: null, unit: "", capability: "imu" },
-  {key: "battery_screen_timeout", label: "Battery screen timeout", domain: "select", default: "30s", section: "power", group_tier: "behavior", options: ["10s", "15s", "30s", "1 min", "2 min", "Never"], min: null, max: null, step: null, unit: "", capability: "battery" },
-  {key: "docked_idle_timeout", label: "Docked idle timeout", domain: "select", default: "1 min", section: "power", group_tier: "behavior", options: ["10s", "15s", "30s", "1 min", "2 min", "5 min", "Never"], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "battery_hibernate_timeout", label: "Battery hibernate timeout", domain: "select", default: "15 min", section: "power", group_tier: "behavior", options: ["5 min", "10 min", "15 min", "30 min", "Disabled"], min: null, max: null, step: null, unit: "", capability: "battery" },
-  {key: "screensaver_mode", label: "Screensaver mode", domain: "select", default: "Docked Only", section: "display", group_tier: "behavior", options: ["Docked Only", "Always", "Never"], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "screensaver_style", label: "Screensaver style", domain: "select", default: "Clock Face", section: "display", group_tier: "display", options: ["Clock Face", "Photo Frame", "Camera View", "Aurora", "Starfield", "Digital Rain", "Fireworks", "Bioluminescent Reef", "Orbital Orrery", "Prism Silk", "Rain on Glass"], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "auto_brightness_mode", label: "Auto brightness mode", domain: "select", default: "Sun Synchronized", section: "display", group_tier: null, options: ["Disabled", "Sun Synchronized", "Time Schedule", "Ambient Light"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "wake_word_mode", label: "Wake word mode", domain: "select", default: "docked_only", section: "audio", group_tier: "behavior", options: ["docked_only", "always_on", "disabled"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "tap_to_wake", label: "Tap to wake", domain: "select", default: "docked_only", section: "power", group_tier: "behavior", options: ["single_tap", "double_tap", "docked_only", "disabled"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "pickup_to_wake", label: "Pickup to wake", domain: "select", default: "docked_only", section: "power", group_tier: "behavior", options: ["always_on", "docked_only", "disabled"], min: null, max: null, step: null, unit: "", capability: "imu" },
+  {key: "battery_screen_timeout", label: "Battery screen timeout", domain: "select", default: "30s", section: "power", group_tier: "behavior", options: ["10s", "15s", "30s", "1_min", "2_min", "never"], min: null, max: null, step: null, unit: "", capability: "battery" },
+  {key: "docked_idle_timeout", label: "Docked idle timeout", domain: "select", default: "1_min", section: "power", group_tier: "behavior", options: ["10s", "15s", "30s", "1_min", "2_min", "5_min", "never"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "battery_hibernate_timeout", label: "Battery hibernate timeout", domain: "select", default: "15_min", section: "power", group_tier: "behavior", options: ["5_min", "10_min", "15_min", "30_min", "disabled"], min: null, max: null, step: null, unit: "", capability: "battery" },
+  {key: "screensaver_mode", label: "Screensaver mode", domain: "select", default: "docked_only", section: "display", group_tier: "behavior", options: ["docked_only", "always", "never"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "screensaver_style", label: "Screensaver style", domain: "select", default: "clock_face", section: "display", group_tier: "display", options: ["clock_face", "photo_frame", "camera_view", "aurora", "starfield", "digital_rain", "fireworks", "bioluminescent_reef", "orbital_orrery", "prism_silk", "rain_on_glass"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "auto_brightness_mode", label: "Auto brightness mode", domain: "select", default: "sun_synchronized", section: "display", group_tier: null, options: ["disabled", "sun_synchronized", "time_schedule", "ambient_light"], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "manual_brightness", label: "Manual brightness", domain: "number", default: 70, section: "display", group_tier: null, options: [], min: 1, max: 100, step: 1, unit: "%", capability: "always" },
   {key: "day_brightness", label: "Day brightness", domain: "number", default: 80, section: "display", group_tier: null, options: [], min: 1, max: 100, step: 1, unit: "%", capability: "always" },
   {key: "night_brightness", label: "Night brightness", domain: "number", default: 20, section: "display", group_tier: null, options: [], min: 1, max: 100, step: 1, unit: "%", capability: "always" },
   {key: "day_start_hour", label: "Day start hour", domain: "number", default: 7, section: "display", group_tier: null, options: [], min: 0, max: 23, step: 1, unit: ":00", capability: "always" },
   {key: "night_start_hour", label: "Night start hour", domain: "number", default: 20, section: "display", group_tier: null, options: [], min: 0, max: 23, step: 1, unit: ":00", capability: "always" },
-  {key: "accent_color", label: "Accent color", domain: "select", default: "Steel Blue", section: "display", group_tier: "display", options: ["Steel Blue", "Pink", "Blue", "Green", "Custom"], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "va_visual_profile", label: "Visual profile", domain: "select", default: "Nebula", section: "display", group_tier: "display", options: ["Nebula", "Solaris", "Reticle", "Filament", "Mirage", "Ridge", "Bloom", "Rim Aura", "Jazzy"], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "home_screen_enabled", label: "Enable Home screen", domain: "switch", default: true, section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "start_screen", label: "Start screen", domain: "select", default: "Home", section: "interface", group_tier: "interface", options: ["Home", "Pinned", "Time App", "Calendar", "Clock Face", "Media", "Home Hub", "Area Controls", "Remote", "Weather", "Cameras", "Games", "Tools"], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "return_to_home_timeout", label: "Return to Home timeout", domain: "select", default: "30s", section: "interface", group_tier: "interface", options: ["15s", "30s", "1 min", "2 min", "5 min", "10 min", "Never"], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "clock_face", label: "Clock face", domain: "select", default: "Minimal Digital", section: "interface", group_tier: "interface", options: ["Minimal Digital", "Split-Flap", "Hybrid Ring", "Chronograph", "Poster Stack", "Nixie Tube", "Word Clock", "Live Weather"], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "time_format", label: "Time format", domain: "select", default: "12-Hour (AM/PM)", section: "interface", group_tier: "interface", options: ["12-Hour (AM/PM)", "24-Hour"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "accent_color", label: "Accent color", domain: "select", default: "steel_blue", section: "display", group_tier: "display", options: ["steel_blue", "pink", "blue", "green", "custom"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "va_visual_profile", label: "Visual profile", domain: "select", default: "nebula", section: "display", group_tier: "display", options: ["nebula", "solaris", "reticle", "filament", "mirage", "ridge", "bloom", "rim_aura", "jazzy"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "start_screen", label: "Start screen", domain: "select", default: "home", section: "interface", group_tier: "interface", options: ["home", "pinned", "time_app", "calendar", "clock_face", "media", "home_hub", "area_controls", "remote", "weather", "cameras", "games", "tools"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "clock_face", label: "Clock face", domain: "select", default: "minimal_digital", section: "interface", group_tier: "interface", options: ["minimal_digital", "split_flap", "hybrid_ring", "chronograph", "poster_stack", "nixie_tube", "word_clock", "live_weather"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "time_format", label: "Time format", domain: "select", default: "12h", section: "interface", group_tier: "interface", options: ["12h", "24h"], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "weather_background", label: "Live weather background on Home", domain: "switch", default: true, section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "home_sun", label: "Sun", domain: "switch", default: true, section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "home_moon", label: "Moon", domain: "switch", default: true, section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "wake_greeting", label: "Wake greeting", domain: "switch", default: true, section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "album_art_style", label: "Album art style", domain: "select", default: "Full Screen", section: "interface", group_tier: "interface", options: ["Full Screen", "Letterbox", "Standard", "None"], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "music_overlay_style", label: "Overlay style", domain: "select", default: "Art + Metadata", section: "interface", group_tier: "interface", options: ["Art Only", "Art + Metadata", "Always Visible"], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "music_auto_open", label: "Auto-open on play", domain: "select", default: "Now Playing", section: "interface", group_tier: "interface", options: ["Now Playing", "Lyrics", "Off"], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "album_sort_order", label: "Album sort order", domain: "select", default: "Alphabetical", section: "interface", group_tier: "interface", options: ["Alphabetical", "Newest on Top", "Oldest on Top"], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "artist_album_sort_order", label: "Artist album sort order", domain: "select", default: "Oldest on Top", section: "interface", group_tier: "interface", options: ["Oldest on Top", "Newest on Top", "Alphabetical"], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "podcast_sort_order", label: "Podcast sort order", domain: "select", default: "Newest on Top", section: "interface", group_tier: "interface", options: ["Newest on Top", "Oldest on Top"], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "ww_sens_okay_nabu", label: "Okay Nabu sensitivity", domain: "select", default: "Slightly sensitive", section: "audio", group_tier: null, options: ["Slightly sensitive", "Moderately sensitive", "Very sensitive", "Custom"], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "ww_sens_hey_jarvis", label: "Hey Jarvis sensitivity", domain: "select", default: "Slightly sensitive", section: "audio", group_tier: null, options: ["Slightly sensitive", "Moderately sensitive", "Very sensitive", "Custom"], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "ww_sens_hey_mycroft", label: "Hey Mycroft sensitivity", domain: "select", default: "Slightly sensitive", section: "audio", group_tier: null, options: ["Slightly sensitive", "Moderately sensitive", "Very sensitive", "Custom"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "album_art_style", label: "Album art style", domain: "select", default: "full_screen", section: "interface", group_tier: "interface", options: ["full_screen", "letterbox", "standard", "none"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "music_overlay_style", label: "Overlay style", domain: "select", default: "art_and_metadata", section: "interface", group_tier: "interface", options: ["art_only", "art_and_metadata", "always_visible"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "album_sort_order", label: "Album sort order", domain: "select", default: "alphabetical", section: "interface", group_tier: "interface", options: ["alphabetical", "newest_on_top", "oldest_on_top"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "artist_album_sort_order", label: "Artist album sort order", domain: "select", default: "oldest_on_top", section: "interface", group_tier: "interface", options: ["oldest_on_top", "newest_on_top", "alphabetical"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "podcast_sort_order", label: "Podcast sort order", domain: "select", default: "newest_on_top", section: "interface", group_tier: "interface", options: ["newest_on_top", "oldest_on_top"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "ww_sens_okay_nabu", label: "Okay Nabu sensitivity", domain: "select", default: "slightly_sensitive", section: "audio", group_tier: null, options: ["slightly_sensitive", "moderately_sensitive", "very_sensitive", "custom"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "ww_sens_hey_jarvis", label: "Hey Jarvis sensitivity", domain: "select", default: "slightly_sensitive", section: "audio", group_tier: null, options: ["slightly_sensitive", "moderately_sensitive", "very_sensitive", "custom"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "ww_sens_hey_mycroft", label: "Hey Mycroft sensitivity", domain: "select", default: "slightly_sensitive", section: "audio", group_tier: null, options: ["slightly_sensitive", "moderately_sensitive", "very_sensitive", "custom"], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "wake_screen_on_assist", label: "Wake screen on Assist", domain: "switch", default: true, section: "audio", group_tier: null, options: [], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "alert_volume", label: "Alert volume", domain: "number", default: 80, section: "audio", group_tier: null, options: [], min: 20, max: 100, step: 5, unit: "%", capability: "always" },
   {key: "volume_step_size", label: "Local volume step", domain: "number", default: 5, section: "audio", group_tier: null, options: [], min: 1, max: 10, step: 1, unit: "%", capability: "always" },
   {key: "game_sound_effects", label: "Game sound effects", domain: "switch", default: true, section: "audio", group_tier: null, options: [], min: null, max: null, step: null, unit: "", capability: "always", required_cap: "games" },
-  {key: "ble_beacon_mode", label: "BLE beacon mode", domain: "select", default: "Handheld Only", section: "presence", group_tier: "behavior", options: ["Handheld Only", "Handheld + Screen Off", "Always"], min: null, max: null, step: null, unit: "", capability: "beacon_battery" },
-  {key: "weather_sim_condition", label: "Weather simulation", domain: "select", default: "Live (Home Assistant)", section: "developer", group_tier: null, options: ["Live (Home Assistant)", "Clear Night", "Sunny / Clear Day", "Partly Cloudy (Day)", "Partly Cloudy (Night)", "Cloudy / Overcast (Day)", "Cloudy / Overcast (Night)", "Fog / Mist (Day)", "Fog / Mist (Night)", "Rainy (Day)", "Rainy (Night)", "Pouring / Heavy Rain (Day)", "Pouring / Heavy Rain (Night)", "Snow (Day)", "Snow (Night)", "Thunderstorm (Day)", "Thunderstorm (Night)", "Windy (Day)", "Windy (Night)"], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "home_clock_tap_action", label: "Home time tap", domain: "select", default: "Time App", section: "interface", group_tier: "interface", options: ["Time App", "Clock Face", "None"], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "home_date_tap_action", label: "Home date tap", domain: "select", default: "Overview", section: "interface", group_tier: "interface", options: ["Day View", "Overview", "None"], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "local_clock_label", label: "Local clock label", domain: "text", default: "", section: "interface", group_tier: null, options: [], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "ble_beacon_enabled", label: "Track Area with BLE proxies", domain: "switch", default: true, section: "presence", group_tier: null, options: [], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "ble_beacon_mode", label: "BLE beacon mode", domain: "select", default: "handheld_only", section: "presence", group_tier: "behavior", options: ["handheld_only", "handheld_screen_off", "always"], min: null, max: null, step: null, unit: "", capability: "beacon_battery" },
+  {key: "home_screen_enabled", label: "Enable Home screen", domain: "switch", default: true, section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "return_to_home_timeout", label: "Return to Home timeout", domain: "select", default: "30s", section: "interface", group_tier: "interface", options: ["15s", "30s", "1_min", "2_min", "5_min", "10_min", "never"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "home_clock_tap_action", label: "Home time tap", domain: "select", default: "time_app", section: "interface", group_tier: "interface", options: ["time_app", "clock_face", "none"], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "show_utc_clock", label: "Show UTC clock", domain: "switch", default: false, section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "world_clocks", label: "World clocks", domain: "text", default: "", section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "alarms_summary", label: "Alarms", domain: "text", default: "07:00|0|1;08:30|0|2", section: "overview", group_tier: null, options: [], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "calendar_lookahead_days", label: "Overview lookahead", domain: "number", default: 30, section: "interface", group_tier: "interface", options: [], min: 7, max: 60, step: 1, unit: "d", capability: "always" },
-  {key: "calendar_week_start", label: "Start week on", domain: "select", default: "Sunday", section: "interface", group_tier: "interface", options: ["Sunday", "Monday"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "local_clock_label", label: "Local clock label", domain: "text", default: "", section: "interface", group_tier: null, options: [], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "tools_items", label: "Enabled tools", domain: "text", default: "stopwatch,level,flashlight,calculator,dice,coin_flip", section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "games_items", label: "Enabled games", domain: "text", default: "blocks,drop_four,marbles,archery,bricks", section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "always", required_cap: "games" },
+  {key: "home_date_tap_action", label: "Home date tap", domain: "select", default: "overview", section: "interface", group_tier: "interface", options: ["day_view", "overview", "none"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "calendar_lookahead_days", label: "Overview lookahead", domain: "select", default: "14", section: "interface", group_tier: "interface", options: ["7", "14", "30", "60"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "calendar_week_start", label: "Start week on", domain: "select", default: "sunday", section: "interface", group_tier: "interface", options: ["sunday", "monday"], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "bedtime_active", label: "Bedtime mode", domain: "switch", default: false, section: "power", group_tier: null, options: [], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "bedtime_display", label: "Idle display in bedtime", domain: "select", default: "Ambient Clock", section: "power", group_tier: null, options: ["Screen Off", "Ambient Clock"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "bedtime_display", label: "Idle display in bedtime", domain: "select", default: "ambient_clock", section: "power", group_tier: null, options: ["screen_off", "ambient_clock"], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "bedtime_schedule", label: "Bedtime schedule", domain: "switch", default: false, section: "power", group_tier: null, options: [], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "bedtime_start_hour", label: "Bedtime starts", domain: "number", default: 22, section: "power", group_tier: null, options: [], min: 0, max: 23, step: 1, unit: ":00", capability: "always" },
   {key: "bedtime_end_hour", label: "Bedtime ends", domain: "number", default: 7, section: "power", group_tier: null, options: [], min: 0, max: 23, step: 1, unit: ":00", capability: "always" },
   {key: "bedtime_brightness", label: "Bedtime brightness", domain: "number", default: 5, section: "power", group_tier: null, options: [], min: 1, max: 100, step: 1, unit: "%", capability: "always" },
-  {key: "camera_default_view", label: "Default view", domain: "select", default: "Grid", section: "interface", group_tier: "interface", options: ["Grid", "Single", "Carousel", "Pinned"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "camera_default_view", label: "Default view", domain: "select", default: "grid", section: "interface", group_tier: "interface", options: ["grid", "single", "carousel", "pinned"], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "camera_carousel_interval", label: "Carousel interval", domain: "select", default: "15s", section: "interface", group_tier: "interface", options: ["10s", "15s", "30s", "60s"], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "camera_framing", label: "Video framing", domain: "select", default: "Uncropped", section: "interface", group_tier: "interface", options: ["Uncropped", "Fill"], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "camera_stream_mode", label: "Stream mode", domain: "select", default: "Auto", section: "interface", group_tier: "interface", options: ["Auto", "Low Bandwidth", "Snapshots"], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "camera_doorbell_popup", label: "Doorbell ring popup", domain: "select", default: "Snapshot", section: "interface", group_tier: "interface", options: ["Snapshot", "Live Video"], min: null, max: null, step: null, unit: "", capability: "hw_jpeg" },
+  {key: "camera_framing", label: "Video framing", domain: "select", default: "uncropped", section: "interface", group_tier: "interface", options: ["uncropped", "fill"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "camera_stream_mode", label: "Stream mode", domain: "select", default: "auto", section: "interface", group_tier: "interface", options: ["auto", "low_bandwidth", "snapshots"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "camera_doorbell_popup", label: "Doorbell ring popup", domain: "select", default: "snapshot", section: "interface", group_tier: "interface", options: ["snapshot", "live_video"], min: null, max: null, step: null, unit: "", capability: "hw_jpeg" },
   {key: "screensaver_photo_clock", label: "Show subtle clock", domain: "switch", default: false, section: "display", group_tier: "display", options: [], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "weather_app_background", label: "Live weather background", domain: "switch", default: true, section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "do_not_disturb", label: "Do not disturb", domain: "switch", default: false, section: "power", group_tier: null, options: [], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "glass_style", label: "Glass style", domain: "select", default: "Auto", section: "display", group_tier: "display", options: ["Auto", "Clear", "Dark"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "music_auto_open", label: "Auto-open on play", domain: "select", default: "now_playing", section: "interface", group_tier: "interface", options: ["now_playing", "lyrics", "off"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "glass_style", label: "Glass style", domain: "select", default: "auto", section: "display", group_tier: "display", options: ["auto", "clear", "dark"], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "home_show_date", label: "Show date", domain: "switch", default: true, section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "home_show_time", label: "Show time", domain: "switch", default: true, section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "home_show_weather", label: "Show weather", domain: "switch", default: true, section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "home_weather_tap_action", label: "Home weather tap", domain: "select", default: "Current Weather", section: "interface", group_tier: "interface", options: ["Current Weather", "5-Day Forecast", "None"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "home_weather_tap_action", label: "Home weather tap", domain: "select", default: "current_weather", section: "interface", group_tier: "interface", options: ["current_weather", "forecast_5d", "none"], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "home_show_battery", label: "Show battery", domain: "switch", default: true, section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "battery" },
-  {key: "settings_access_policy", label: "On-device settings access", domain: "select", default: "Open", section: "system", group_tier: "interface", options: ["Open", "Require PIN", "Studio Only"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "settings_access_policy", label: "On-device settings access", domain: "select", default: "open", section: "system", group_tier: "interface", options: ["open", "require_pin", "studio_only"], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "bedtime_mute_wake_word", label: "Mute wake word in bedtime", domain: "switch", default: false, section: "power", group_tier: null, options: [], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "notify_wake_policy", label: "Wake screen on notifications", domain: "select", default: "Always", section: "power", group_tier: null, options: ["Always", "Warning & Critical", "Critical Only", "Never"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "notify_wake_policy", label: "Wake screen on notifications", domain: "select", default: "always", section: "power", group_tier: null, options: ["always", "warning_and_critical", "critical_only", "never"], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "dnd_allow_critical", label: "Allow critical alerts in Do not disturb", domain: "switch", default: true, section: "power", group_tier: null, options: [], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "screensaver_brightness", label: "Screensaver brightness", domain: "number", default: 0, section: "display", group_tier: "display", options: [], min: 0, max: 100, step: 1, unit: "%", capability: "always" },
-  {key: "wallpaper_scrim", label: "Wallpaper dimming", domain: "select", default: "Medium", section: "display", group_tier: "display", options: ["Light", "Medium", "Dark"], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "calendar_default_tab", label: "Default calendar view", domain: "select", default: "Overview", section: "interface", group_tier: "interface", options: ["Overview", "Day", "Week", "Month"], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "music_default_tab", label: "Default music view", domain: "select", default: "Now Playing", section: "interface", group_tier: "interface", options: ["Now Playing", "Library", "Queue"], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "camera_hud_timeout", label: "Overlay auto-hide", domain: "select", default: "6s", section: "interface", group_tier: "interface", options: ["3s", "6s", "10s", "Always On"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "wallpaper_scrim", label: "Wallpaper dimming", domain: "select", default: "medium", section: "display", group_tier: "display", options: ["light", "medium", "dark"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "calendar_default_tab", label: "Default calendar view", domain: "select", default: "overview", section: "interface", group_tier: "interface", options: ["overview", "day", "week", "month"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "music_default_tab", label: "Default music view", domain: "select", default: "now_playing", section: "interface", group_tier: "interface", options: ["now_playing", "library", "queue"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "camera_hud_timeout", label: "Overlay auto-hide", domain: "select", default: "6s", section: "interface", group_tier: "interface", options: ["3s", "6s", "10s", "always_on"], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "show_clock_seconds", label: "Show seconds", domain: "switch", default: true, section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "theme_color_hex", label: "Custom color", domain: "text", default: "#3898FF", section: "display", group_tier: "display", options: [], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "ww_cutoff_okay_nabu", label: "Okay Nabu custom cutoff", domain: "number", default: 230, section: "audio", group_tier: null, options: [], min: 77, max: 254, step: 1, unit: "", capability: "always" },
   {key: "ww_cutoff_hey_jarvis", label: "Hey Jarvis custom cutoff", domain: "number", default: 251, section: "audio", group_tier: null, options: [], min: 77, max: 254, step: 1, unit: "", capability: "always" },
   {key: "ww_cutoff_hey_mycroft", label: "Hey Mycroft custom cutoff", domain: "number", default: 254, section: "audio", group_tier: null, options: [], min: 77, max: 254, step: 1, unit: "", capability: "always" },
-  {key: "screensaver_clock_face", label: "Screensaver clock face", domain: "select", default: "Match Clock Face", section: "display", group_tier: "display", options: ["Match Clock Face", "Minimal Digital", "Split-Flap", "Hybrid Ring", "Chronograph", "Poster Stack", "Nixie Tube", "Word Clock", "Live Weather"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "screensaver_clock_face", label: "Screensaver clock face", domain: "select", default: "match_clock_face", section: "display", group_tier: "display", options: ["match_clock_face", "minimal_digital", "split_flap", "hybrid_ring", "chronograph", "poster_stack", "nixie_tube", "word_clock", "live_weather"], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "clock_show_weather", label: "Show weather on clock", domain: "switch", default: true, section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "clock_show_alarm", label: "Show next alarm on clock", domain: "switch", default: true, section: "interface", group_tier: "interface", options: [], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "nav_bar_overflow", label: "Overflow menu style", domain: "select", default: "Scrollable", section: "interface", group_tier: "interface", options: ["Scrollable", "More Menu"], min: null, max: null, step: null, unit: "", capability: "always" },
-  {key: "screensaver_camera_layout", label: "Camera layout", domain: "select", default: "Grid", section: "display", group_tier: "display", options: ["Grid", "Single"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "nav_bar_overflow", label: "Overflow menu style", domain: "select", default: "scrollable", section: "interface", group_tier: "interface", options: ["scrollable", "more_menu"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "screensaver_camera_layout", label: "Camera layout", domain: "select", default: "grid", section: "display", group_tier: "display", options: ["grid", "single"], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "screensaver_camera_clock", label: "Show subtle clock", domain: "switch", default: false, section: "display", group_tier: "display", options: [], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "weather_sim_condition", label: "Weather simulation", domain: "select", default: "live", section: "developer", group_tier: null, options: ["live", "clear_night", "sunny_day", "partly_cloudy_day", "partly_cloudy_night", "cloudy_day", "cloudy_night", "fog_day", "fog_night", "rainy_day", "rainy_night", "pouring_day", "pouring_night", "snow_day", "snow_night", "thunderstorm_day", "thunderstorm_night", "windy_day", "windy_night"], min: null, max: null, step: null, unit: "", capability: "always" },
 ];
 
 export const DEVICE_PREF_SPECS_MAP: Readonly<Record<string, DevicePrefSpecItem>> = Object.fromEntries(DEVICE_PREF_SPECS_CATALOG.map((s) => [s.key, s]));

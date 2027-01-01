@@ -14,16 +14,15 @@ from ...const import (
     CONF_AREA_FOLLOW_DWELL_S,
     CONF_AREA_HANDOFF,
     CONF_BLE_AUTO_SWITCH,
-    CONF_DEVICE_CUSTOM_COLOR,
     CONF_DEVICE_REMOTE_GROUP,
     CONF_GAMES_ITEMS,
     CONF_HOME_CATEGORIES,
-    CONF_NATIVE_BLE_TRACKING,
     CONF_SCREENSAVER_CYCLE_MINUTES,
     CONF_SCREENSAVER_PHOTO_COLLECTION,
     CONF_SCREENSAVER_SHUFFLE,
     CONF_SECURITY_PIN_POLICY,
     CONF_SYNC_DEVICE_AREA,
+    CONF_THEME_COLOR_HEX,
     CONF_TOOLS_ITEMS,
     CONF_WALLPAPER_COLLECTION,
     CONF_WALLPAPER_CYCLE_MINUTES,
@@ -104,7 +103,7 @@ _SHARED_CONTROL_LAYOUT: Final[dict[str, tuple[str, int]]] = {
     "screensaver_photo_clock": ("screensaver", 170),
     "screensaver_camera_clock": ("screensaver", 172),
     "accent_color": ("colors_wallpapers", 210),
-    "device_custom_color": ("colors_wallpapers", 220),
+    "theme_color_hex": ("colors_wallpapers", 220),
     "glass_style": ("colors_wallpapers", 230),
     "wallpaper_source": ("colors_wallpapers", 240),
     "wallpaper_collection": ("colors_wallpapers", 250),
@@ -189,7 +188,7 @@ _SHARED_CONTROL_LAYOUT: Final[dict[str, tuple[str, int]]] = {
     "bedtime_start_hour": ("bedtime", 260),
     "bedtime_end_hour": ("bedtime", 270),
     # Presence
-    "native_ble_tracking": ("area_tracking", 10),
+    "ble_beacon_enabled": ("area_tracking", 10),
     "ble_auto_switch": ("area_tracking", 20),
     "ble_beacon_mode": ("area_tracking", 30),
     # System
@@ -365,7 +364,6 @@ def _append_behavior_shared_controls(
 ) -> None:
     """Append presence, audio handoff, dwell, and perimeter security controls."""
     for conf_key, label, sec_id, roaming_only in (
-        (CONF_NATIVE_BLE_TRACKING, "BLE Area tracking", "presence", False),
         (CONF_BLE_AUTO_SWITCH, "Auto-switch active Area", "presence", False),
         (CONF_SYNC_DEVICE_AREA, "Voice Follows Me", "audio", True),
         (CONF_AREA_HANDOFF, "Media Area handoff", "audio", False),
@@ -473,12 +471,12 @@ def _append_display_shared_controls(
 ) -> None:
     """Append custom color, wallpaper, and Photo Frame screensaver controls."""
     color_targets = _targets_for_shared_control(
-        coord_meta, CONF_DEVICE_CUSTOM_COLOR, lambda c: c.prefs.device_custom_color
+        coord_meta, CONF_THEME_COLOR_HEX, lambda c: c.prefs.device_custom_color
     )
     if color_targets:
         controls.append(
             _make_shared_control(
-                (CONF_DEVICE_CUSTOM_COLOR, "display", "color"),
+                (CONF_THEME_COLOR_HEX, "display", "color"),
                 "Custom accent color",
                 color_targets,
                 state="#3898FF",

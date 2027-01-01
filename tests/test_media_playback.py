@@ -457,7 +457,7 @@ async def test_default_speaker_auto_open_persistence_listener_and_lyrics_push(
         {
             **coord.device_data,
             CONF_DEFAULT_SPEAKER: desk_spk,
-            CONF_MUSIC_AUTO_OPEN: "Lyrics",
+            CONF_MUSIC_AUTO_OPEN: "lyrics",
         },
         preserve_group=True,
     )
@@ -670,7 +670,7 @@ async def test_default_speaker_auto_open_persistence_listener_and_lyrics_push(
     # default_speaker starting still switches idle active_speaker back without pushing lyrics
     # (firmware gates screen auto-open on music_auto_open != Off).
     cnt_before_off = len(pushed_lyrics)
-    await coord.async_update_device_prefs({CONF_MUSIC_AUTO_OPEN: "Off"})
+    await coord.async_update_device_prefs({CONF_MUSIC_AUTO_OPEN: "off"})
     await hass.async_block_till_done()
     assert coord.media.active_speaker == other_spk
     hass.states.async_set(desk_spk, "idle", {"friendly_name": "Office Sonos"})
@@ -689,7 +689,7 @@ async def test_default_speaker_auto_open_persistence_listener_and_lyrics_push(
     coord.media.active_speaker = desk_spk
     bind_coordinator_speaker_listener(coord)
     coord.prefs.display_power_state = 0
-    await coord.async_update_device_prefs({"bedtime_active": False, CONF_MUSIC_AUTO_OPEN: "Off"})
+    await coord.async_update_device_prefs({"bedtime_active": False, CONF_MUSIC_AUTO_OPEN: "off"})
     coord.media.lyrics_watch_active = True
     assert coord.media.lyrics_watch_active is True
 
@@ -741,7 +741,7 @@ async def test_default_speaker_auto_open_persistence_listener_and_lyrics_push(
     assert coord.media._lyrics_watch_expires_mono == prev_exp
 
     # Entering screensaver via display_state RPC clears lyrics_watch_active immediately
-    coord.prefs.apply_display_state(1, 50, True)
+    coord.prefs.apply_display_state(1, 50)
     assert coord.prefs.display_power_state == 1
     assert coord.media.lyrics_watch_active is False
 

@@ -197,6 +197,6 @@ class LatterStartScreenSelect(_BaseLatterSelect):
 
     @property
     def options(self) -> list[str]:
-        """Hide `'Home'` when Home screen is disabled on this Device."""
+        """Hide `'home'` when Home screen is disabled on this Device."""
         home_on = bool(self.coordinator.get_device_pref("home_screen_enabled"))
-        return [o for o in START_SCREEN_OPTIONS if home_on or o != "Home"]
+        return [o for o in START_SCREEN_OPTIONS if home_on or o != "home"]

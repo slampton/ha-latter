@@ -802,7 +802,6 @@ async def test_hkdf_pin_derivation_persistent_lockout_and_protocol_skew(
 ) -> None:
     """Verify HKDF-SHA256 PSK validation, persistent PIN lockout survival across restarts, and proto_rev skew repairs."""
     import base64
-    import json
 
     from custom_components.latter.const import DOMAIN, SUPPORTED_PROTOCOL_REV
     from custom_components.latter.coordinator.runtime import (
@@ -924,34 +923,30 @@ async def test_hkdf_pin_derivation_persistent_lockout_and_protocol_skew(
         outdated_id = device_health_issue_id(ISSUE_OUTDATED_FIRMWARE, coord.subentry_id)
         await coord.async_handle_device_hello(
             boot_id="boot_future_proto",
-            manifest_raw=json.dumps(
-                {
-                    "v": 2,
-                    "w": 466,
-                    "h": 466,
-                    "shape": "circle",
-                    "core_rev": TEST_CORE_REV,
-                    "proto_rev": SUPPORTED_PROTOCOL_REV + 1,
-                    "proto_caps": 3,
-                }
-            ),
+            manifest_raw={
+                "v": 2,
+                "w": 466,
+                "h": 466,
+                "shape": "circle",
+                "core_rev": TEST_CORE_REV,
+                "proto_rev": SUPPORTED_PROTOCOL_REV + 1,
+                "proto_caps": 3,
+            },
         )
         assert issue_reg.async_get_issue(DOMAIN, future_id) is not None
         assert issue_reg.async_get_issue(DOMAIN, outdated_id) is None
 
         await coord.async_handle_device_hello(
             boot_id="boot_matching_proto",
-            manifest_raw=json.dumps(
-                {
-                    "v": 2,
-                    "w": 466,
-                    "h": 466,
-                    "shape": "circle",
-                    "core_rev": TEST_CORE_REV,
-                    "proto_rev": SUPPORTED_PROTOCOL_REV,
-                    "proto_caps": 3,
-                }
-            ),
+            manifest_raw={
+                "v": 2,
+                "w": 466,
+                "h": 466,
+                "shape": "circle",
+                "core_rev": TEST_CORE_REV,
+                "proto_rev": SUPPORTED_PROTOCOL_REV,
+                "proto_caps": 3,
+            },
         )
         assert issue_reg.async_get_issue(DOMAIN, future_id) is None
         assert issue_reg.async_get_issue(DOMAIN, outdated_id) is None

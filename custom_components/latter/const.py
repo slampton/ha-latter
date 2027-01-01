@@ -21,12 +21,9 @@ from .setting_specs import GLOBAL_CONFIG_KEYS as GLOBAL_CONFIG_KEYS
 
 DOMAIN: Final = "latter"
 INTEGRATION_VERSION: Final = "0.9.0"
-STUDIO_REV: Final[int] = 92
+STUDIO_REV: Final[int] = 93
 if int(STUDIO_CONTRACT["studio_rev"]) != STUDIO_REV:
     raise RuntimeError("const.py STUDIO_REV is out of sync with studio_contract.json")
-ADMIN_UI_ONLY_STUDIO_COMMANDS: Final[frozenset[str]] = frozenset(
-    str(c) for c in STUDIO_CONTRACT.get("admin_ui_only_commands", ())
-)
 
 MIN_PROTOCOL_REV: Final[int] = int(PROTOCOL_V1_DATA["min_protocol_rev"])
 SUPPORTED_PROTOCOL_REV: Final[int] = int(PROTOCOL_V1_DATA["protocol_rev"])
@@ -93,7 +90,7 @@ CONF_DEFAULT_SPEAKER: Final = "default_speaker"
 CONF_MA_PLAYER_ENTITY: Final = "ma_player_entity"
 CONF_VOLUME_OVERRIDES: Final = "volume_overrides"
 CONF_DEFAULT_AREA: Final = "default_area"
-CONF_NATIVE_BLE_TRACKING: Final = "native_ble_tracking"
+CONF_BLE_BEACON_ENABLED: Final = "ble_beacon_enabled"
 CONF_BLE_BEACON_UUID: Final = "ble_beacon_uuid"
 CONF_BLE_TARGET_ADDRESS: Final = "ble_target_address"
 CONF_BLE_CATEGORY: Final = "ble_category"
@@ -160,7 +157,7 @@ CONF_SCREENSAVER_PHOTO_IDS: Final = "screensaver_photo_ids"
 CONF_SCREENSAVER_CYCLE_MINUTES: Final = "screensaver_cycle_minutes"
 CONF_SCREENSAVER_SHUFFLE: Final = "screensaver_shuffle"
 CONF_CUSTOM_COLORS: Final = "custom_colors"
-CONF_DEVICE_CUSTOM_COLOR: Final = "device_custom_color"
+CONF_THEME_COLOR_HEX: Final = "theme_color_hex"
 CONF_DOORBELL_NOISE_REDUCTION: Final = "doorbell_noise_reduction"
 CONF_SECURITY_PIN_POLICY: Final = "security_pin_policy"
 CONF_SECURITY_PIN_HASH: Final = "security_pin_hash"
@@ -181,13 +178,13 @@ CONF_GLASS_STYLE: Final = "glass_style"
 
 # Defaults
 DEFAULT_SECURITY_PIN_POLICY: Final = "auto"
-DEFAULT_DOORBELL_NOISE_REDUCTION: Final = "strong"
+DEFAULT_DOORBELL_NOISE_REDUCTION: Final = "light"
 DOORBELL_NOISE_REDUCTION_LEVELS: Final[tuple[str, ...]] = ("strong", "light", "off")
 # Used only until the Device reports its hardware manifest (screen shape and size live there)
 DEFAULT_DISPLAY_SHAPE: Final = "square"
 DEFAULT_LIST_SLOT_COUNT: Final = 12
 DEFAULT_CARD_SLOT_COUNT: Final = 4
-DEFAULT_NATIVE_BLE_TRACKING: Final = True
+DEFAULT_BLE_BEACON_ENABLED: Final = True
 DEFAULT_BLE_BEACON_UUID: Final = "4C415454-4552-434F-5245-000000000220"
 DEFAULT_BLE_ATTENUATION: Final = 2.2
 DEFAULT_BLE_MAX_RADIUS_M: Final = 12.0
@@ -326,7 +323,6 @@ STORED_GLOBAL_CONFIG_KEYS: Final[frozenset[str]] = frozenset(
 # Special values for `target_device` in `latter.notify`, `latter.intercom_broadcast`, and `latter.navigate`
 TARGET_ALL: Final = "all"
 TARGET_OCCUPIED_AREAS: Final = "occupied_areas"
-PERSON_PREFIX: Final = "person."
 
 TargetKind = Literal["none", "all", "occupied_areas", "person", "device"]
 
@@ -369,6 +365,6 @@ def target_kind(value: object) -> TargetKind:
         return "all"
     if text == TARGET_OCCUPIED_AREAS:
         return "occupied_areas"
-    if text.startswith(PERSON_PREFIX):
+    if text.startswith("person."):
         return "person"
     return "device"

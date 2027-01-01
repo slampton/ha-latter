@@ -40,6 +40,14 @@ export type StudioPermission =
   | "intercom.test"
   | "security.admin";
 
+export type ActorRole = "msp_admin" | "admin" | "member" | "guest";
+
+export type PrivacyScope =
+  | "standard"
+  | "perimeter_checked"
+  | "sensitive_admin"
+  | "privacy_shielded";
+
 export interface StudioSiteInfo {
   id: string;
   name: string;
@@ -48,7 +56,7 @@ export interface StudioSiteInfo {
 }
 
 export interface StudioSessionInfo {
-  role: "admin" | "operator" | "viewer" | string;
+  role: ActorRole;
   permissions: StudioPermission[];
   sites: StudioSiteInfo[];
   active_site_id: string;
@@ -411,7 +419,7 @@ export interface DeviceConfig {
   default_speaker?: string;
   ma_player_entity?: string;
   default_area?: string;
-  native_ble_tracking?: boolean;
+  ble_beacon_enabled?: boolean;
   ble_beacon_uuid?: string;
   ble_target_address?: string;
   ble_category?: "auto" | "phone" | "ble_tag" | string;
@@ -425,7 +433,7 @@ export interface DeviceConfig {
   sync_device_area?: boolean;
   area_follow_dwell_s?: number;
   area_handoff?: boolean;
-  device_custom_color?: string;
+  theme_color_hex?: string;
   glass_style?: string;
   home_show_date?: boolean;
   home_show_time?: boolean;

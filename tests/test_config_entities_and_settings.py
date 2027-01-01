@@ -166,7 +166,7 @@ async def test_sixteen_new_config_entities_gating_options_and_pruning(
     await hass.async_block_till_done()
     cf_state = hass.states.get(f"select.{slug}_clock_face")
     assert cf_state is not None
-    assert "Chronograph" in cf_state.attributes["options"]
+    assert "chronograph" in cf_state.attributes["options"]
 
     reloaded_coord.runtime.hello_manifest = {
         "w": 480,
@@ -185,25 +185,25 @@ async def test_sixteen_new_config_entities_gating_options_and_pruning(
     await hass.async_block_till_done()
     cf_state_sq = hass.states.get(f"select.{slug}_clock_face")
     assert cf_state_sq is not None
-    assert "Chronograph" in cf_state_sq.attributes["options"]
+    assert "chronograph" in cf_state_sq.attributes["options"]
 
-    # Disabling home_screen filters "Home" from start_screen options
+    # Disabling home_screen filters "home" from start_screen options
     await hass.services.async_call(
         "switch", "turn_off", {"entity_id": f"switch.{slug}_home_screen"}, blocking=True
     )
     assert reloaded_coord.get_device_pref("home_screen_enabled") is False
     ss_state = hass.states.get(f"select.{slug}_start_screen")
     assert ss_state is not None
-    assert "Home" not in ss_state.attributes["options"]
+    assert "home" not in ss_state.attributes["options"]
 
     # Mutate Tier A select, Tier B number, and option switches
     await hass.services.async_call(
         "select",
         "select_option",
-        {"entity_id": f"select.{slug}_screensaver_style", "option": "Aurora"},
+        {"entity_id": f"select.{slug}_screensaver_style", "option": "aurora"},
         blocking=True,
     )
-    assert reloaded_coord.get_device_pref("screensaver_style") == "Aurora"
+    assert reloaded_coord.get_device_pref("screensaver_style") == "aurora"
 
     await hass.services.async_call(
         "number",

@@ -22,6 +22,7 @@ from ...const import (
     CONF_AREA_HANDOFF,
     CONF_ASSIGNED_PERSON,
     CONF_BLE_AUTO_SWITCH,
+    CONF_BLE_BEACON_ENABLED,
     CONF_BLE_BEACON_UUID,
     CONF_BLE_CATEGORY,
     CONF_BLE_DEVICE_ATTENUATION,
@@ -35,15 +36,12 @@ from ...const import (
     CONF_CAMERA_VISIBLE_ENTITIES,
     CONF_DEFAULT_AREA,
     CONF_DEFAULT_SPEAKER,
-    CONF_DEVICE_CUSTOM_COLOR,
     CONF_DEVICE_GROUP,
     CONF_DEVICE_REMOTE_GROUP,
     CONF_DEVICE_SLUG,
     CONF_DOCK_ITEMS,
-    CONF_GAMES_ITEMS,
     CONF_HOME_CATEGORIES,
     CONF_MA_PLAYER_ENTITY,
-    CONF_NATIVE_BLE_TRACKING,
     CONF_PINNED_ITEMS,
     CONF_PINNED_PAGE_TITLES,
     CONF_SCREENSAVER_CAMERA_ENTITY,
@@ -56,7 +54,7 @@ from ...const import (
     CONF_SCREENSAVER_SHUFFLE,
     CONF_SECURITY_PIN_POLICY,
     CONF_SYNC_DEVICE_AREA,
-    CONF_TOOLS_ITEMS,
+    CONF_THEME_COLOR_HEX,
     CONF_WALLPAPER_COLLECTION,
     CONF_WALLPAPER_CYCLE_MINUTES,
     CONF_WALLPAPER_FAVORITES,
@@ -103,14 +101,19 @@ def build_device_prefs_payload(
     for spec in DEVICE_PREF_SPECS:
         if not coordinator_supports_pref(coordinator, spec):
             continue
-        val = resolve_device_pref_value(dev_data, spec.key)
+        if spec.key == CONF_BLE_BEACON_ENABLED:
+            val: bool | int | str = coordinator.presence.native_ble_tracking_enabled
+        elif spec.key == CONF_THEME_COLOR_HEX:
+            val = coordinator.prefs.device_custom_color
+        else:
+            val = resolve_device_pref_value(dev_data, spec.key)
         opts = list(spec.options)
         if (
             spec.key == "start_screen"
             and not resolve_device_pref_value(dev_data, "home_screen_enabled")
-            and val == "Home"
+            and val == "home"
         ):
-            val = "Time App"
+            val = "time_app"
         prefs.append(
             {
                 "key": spec.key,
@@ -594,7 +597,6 @@ def build_device_config_data(
         CONF_DEFAULT_SPEAKER: raw_def_spk,
         CONF_MA_PLAYER_ENTITY: str(coordinator.get_opt(CONF_MA_PLAYER_ENTITY, "") or ""),
         CONF_DEFAULT_AREA: effective_default_area,
-        CONF_NATIVE_BLE_TRACKING: coordinator.presence.native_ble_tracking_enabled,
         CONF_BLE_BEACON_UUID: coordinator.presence.ble_beacon_uuid,
         CONF_BLE_TARGET_ADDRESS: coordinator.presence.ble_target_address,
         CONF_BLE_CATEGORY: coordinator.presence.configured_ble_category,
@@ -616,7 +618,6 @@ def build_device_config_data(
         CONF_SYNC_DEVICE_AREA: coordinator.presence.sync_device_area_enabled,
         CONF_AREA_FOLLOW_DWELL_S: coordinator.presence.area_follow_dwell_s,
         CONF_AREA_HANDOFF: coordinator.presence.area_handoff_enabled,
-        CONF_DEVICE_CUSTOM_COLOR: coordinator.prefs.device_custom_color,
         CONF_DOCK_ITEMS: coordinator.prefs.dock_items,
         CONF_PINNED_ITEMS: coordinator.prefs.pinned_items,
         CONF_PINNED_PAGE_TITLES: coordinator.prefs.pinned_page_titles,
@@ -626,8 +627,6 @@ def build_device_config_data(
         CONF_CAMERA_VISIBLE_ENTITIES: coordinator.prefs.configured_camera_visible_entities,
         CONF_CAMERA_CAROUSEL_ENTITIES: coordinator.prefs.configured_camera_carousel_entities,
         CONF_CAMERA_PINNED_ENTITY: coordinator.prefs.configured_camera_pinned_entity,
-        CONF_TOOLS_ITEMS: coordinator.prefs.tools_items_csv,
-        CONF_GAMES_ITEMS: coordinator.prefs.games_items_csv,
         CONF_ACTIVITY_CARD: coordinator.prefs.activity_card_enabled,
         CONF_ACTIVITY_SOURCES: coordinator.prefs.activity_sources_csv,
         CONF_WALLPAPER_MODE: coordinator.visuals.wallpaper_mode,
@@ -650,17 +649,19 @@ def build_device_config_data(
             spec.key: resolve_device_pref_value(dev_pref_data, spec.key)
             for spec in DEVICE_PREF_SPECS
         },
+        CONF_BLE_BEACON_ENABLED: coordinator.presence.native_ble_tracking_enabled,
+        CONF_THEME_COLOR_HEX: coordinator.prefs.device_custom_color,
     }
     if (
         not config_data.get("home_screen_enabled", True)
-        and config_data.get("start_screen") == "Home"
+        and config_data.get("start_screen") == "home"
     ):
-        config_data["start_screen"] = "Time App"
+        config_data["start_screen"] = "time_app"
     if (
         not coordinator.supports_hw_jpeg
-        and config_data.get("camera_doorbell_popup") == "Live Video"
+        and config_data.get("camera_doorbell_popup") == "live_video"
     ):
-        config_data["camera_doorbell_popup"] = "Snapshot"
+        config_data["camera_doorbell_popup"] = "snapshot"
     return config_data
 
 

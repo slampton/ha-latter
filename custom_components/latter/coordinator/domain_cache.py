@@ -74,7 +74,11 @@ class DomainCacheStore:
         self.shortcuts_icon_slugs: tuple[str, ...] = ()
         self.area_icon_slug: str = ""
         self.cached_media_anchor: tuple[tuple[Any, ...], float] | None = None
-        self.last_ambient_light: tuple[str, int | None, str] = ("", None, "")
+        self.last_ambient_light: tuple[str, int | None, dict[str, Any] | None] = (
+            "",
+            None,
+            None,
+        )
         self.forecast_records: list[dict[str, Any]] = []
         self.weather_attributes: dict[str, Any] = init_weather_attributes(
             coord.transport.pack_domain_payload

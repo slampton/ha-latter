@@ -19,7 +19,6 @@ from ..const import (
     CONF_CAMERA_PINNED_ENTITY,
     CONF_CAMERA_VISIBLE_ENTITIES,
     CONF_CUSTOM_COLORS,
-    CONF_DEVICE_CUSTOM_COLOR,
     CONF_DEVICE_REMOTE_GROUP,
     CONF_DOCK_ITEMS,
     CONF_DOORBELL_REPLY_PHRASES,
@@ -35,6 +34,7 @@ from ..const import (
     CONF_SCREENSAVER_CAMERA_GRID_ENTITIES,
     CONF_SECURITY_PIN_HASH,
     CONF_SECURITY_PIN_POLICY,
+    CONF_THEME_COLOR_HEX,
     CONF_THERMOSTAT_ENTITIES,
     CONF_TOOLS_ITEMS,
     CONF_VACUUM_ENTITIES,
@@ -46,10 +46,8 @@ from ..const import (
     DEFAULT_BROADCAST_PHRASES,
     DEFAULT_DEVICE_REMOTE_GROUP,
     DEFAULT_DOORBELL_REPLY_PHRASES,
-    DEFAULT_GAMES_ITEMS,
     DEFAULT_HOME_CATEGORIES,
     DEFAULT_SECURITY_PIN_POLICY,
-    DEFAULT_TOOLS_ITEMS,
 )
 from ..hub_registry import peek_global_config
 from ..protocol_codec import (
@@ -69,23 +67,21 @@ from ..protocol_policy import (
     normalize_security_pin_policy,
 )
 from ..protocol_specs import (
+    HEX_RGB_RE,
     PROTOCOL_LIMITS,
     STUDIO_LIMITS,
     normalize_activity_sources,
     normalize_area_categories,
     normalize_dock_items,
-    normalize_games_items,
     normalize_home_categories,
     normalize_pinned_items,
     normalize_pinned_page_titles,
-    normalize_tools_items,
 )
 from .hello_manifest import _dedup_scoped_ids
 
 if TYPE_CHECKING:
     from .core import LatterCoordinator
 
-_HEX_COLOR_LEN: Final = 7
 _SYSTEM_CAMERAS_MAX: Final = int(STUDIO_LIMITS["system_cameras_max"])
 _SYSTEM_REMOTES_MAX: Final = int(STUDIO_LIMITS["system_remotes_max"])
 _REMOTE_GROUPS_MAX: Final = int(STUDIO_LIMITS["remote_groups_max"])
@@ -135,21 +131,11 @@ def resolve_home_categories_csv(coord: LatterCoordinator) -> str:
 
 
 def resolve_tools_items_csv(coord: LatterCoordinator) -> str:
-    try:
-        return normalize_tools_items(
-            coord.get_opt(CONF_TOOLS_ITEMS, DEFAULT_TOOLS_ITEMS)
-        )
-    except ValueError:
-        return DEFAULT_TOOLS_ITEMS
+    return str(coord.get_device_pref(CONF_TOOLS_ITEMS))
 
 
 def resolve_games_items_csv(coord: LatterCoordinator) -> str:
-    try:
-        return normalize_games_items(
-            coord.get_opt(CONF_GAMES_ITEMS, DEFAULT_GAMES_ITEMS)
-        )
-    except ValueError:
-        return DEFAULT_GAMES_ITEMS
+    return str(coord.get_device_pref(CONF_GAMES_ITEMS))
 
 
 def resolve_activity_card_enabled(coord: LatterCoordinator) -> bool:
@@ -180,8 +166,8 @@ def resolve_custom_colors(coord: LatterCoordinator) -> list[dict[str, str]]:
 
 
 def resolve_device_custom_color(coord: LatterCoordinator) -> str:
-    raw = str(coord.get_opt(CONF_DEVICE_CUSTOM_COLOR, "") or "").strip().upper()
-    if raw.startswith("#") and len(raw) == _HEX_COLOR_LEN:
+    raw = str(coord.get_opt(CONF_THEME_COLOR_HEX, "") or "").strip().upper()
+    if HEX_RGB_RE.fullmatch(raw):
         return raw
     colors = resolve_custom_colors(coord)
     return colors[0]["hex"] if colors else "#3898FF"
@@ -192,21 +178,25 @@ def resolve_weather_entity(coord: LatterCoordinator) -> str | None:
     return str(val) if val else None
 
 
-def resolve_alarm_entities(coord: LatterCoordinator) -> list[str]:
-    raw_list = coord.get_opt(CONF_ALARM_ENTITIES)
-    limit = PROTOCOL_LIMITS["alarms_panels_max"]
+def _dedup_nonempty_str_list(raw_list: object, limit: int) -> list[str]:
     if not isinstance(raw_list, (list, tuple)):
         return []
     seen: set[str] = set()
     out: list[str] = []
-    for x in raw_list:
-        s = str(x or "").strip()
+    for item in raw_list:
+        s = str(item or "").strip()
         if s and s not in seen:
             seen.add(s)
             out.append(s)
             if len(out) >= limit:
                 break
     return out
+
+
+def resolve_alarm_entities(coord: LatterCoordinator) -> list[str]:
+    return _dedup_nonempty_str_list(
+        coord.get_opt(CONF_ALARM_ENTITIES), PROTOCOL_LIMITS["alarms_panels_max"]
+    )
 
 
 def resolve_camera_entities(coord: LatterCoordinator) -> list[str]:
@@ -283,13 +273,13 @@ def resolve_configured_screensaver_camera_grid_entities(
     )
 
 
-def resolve_screensaver_cameras_wire(coord: LatterCoordinator) -> str:
-    """Encode optional Camera View screensaver camera picks as '<single>|<grid_csv>'."""
+def resolve_screensaver_cameras(coord: LatterCoordinator) -> dict[str, Any]:
+    """Return optional Camera View screensaver camera picks as `{"single": str, "grid": list[str]}`."""
     single = resolve_configured_screensaver_camera_entity(coord)
     grid = resolve_configured_screensaver_camera_grid_entities(coord)
     if not single and not grid:
-        return ""
-    return f"{single}|{','.join(grid)}"
+        return {}
+    return {"single": single, "grid": grid}
 
 
 def resolve_clean_entity_list_opt(

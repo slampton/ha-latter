@@ -23,12 +23,12 @@ from custom_components.latter.config_flow import (
 from custom_components.latter.const import (
     CONF_ASSIGNED_PERSON,
     CONF_BLE_AUTO_SWITCH,
+    CONF_BLE_BEACON_ENABLED,
     CONF_BLE_TARGET_ADDRESS,
     CONF_DEFAULT_AREA,
     CONF_DEVICE_GROUP,
     CONF_DEVICE_SLUG,
     CONF_ESPHOME_DEVICE_ID,
-    CONF_NATIVE_BLE_TRACKING,
     CONF_SYNC_DEVICE_AREA,
     DOMAIN,
     SUBENTRY_BLE_TAG,
@@ -118,7 +118,7 @@ async def test_hub_config_flow_user_discovery_and_single_instance(
         {
             CONF_ESPHOME_DEVICE_ID: plain_dev.id,
             CONF_DEVICE_GROUP: "auto",
-            CONF_NATIVE_BLE_TRACKING: False,
+            CONF_BLE_BEACON_ENABLED: False,
         },
     )
     assert bad["type"] == FlowResultType.FORM
@@ -130,7 +130,7 @@ async def test_hub_config_flow_user_discovery_and_single_instance(
         {
             CONF_ESPHOME_DEVICE_ID: dev.id,
             CONF_DEVICE_GROUP: "auto",
-            CONF_NATIVE_BLE_TRACKING: False,
+            CONF_BLE_BEACON_ENABLED: False,
         },
     )
     await hass.async_block_till_done()
@@ -194,7 +194,7 @@ async def test_device_and_ble_tag_subentry_flows_and_hardware_replacement(
         {
             CONF_ESPHOME_DEVICE_ID: coord.esphome_device_id,
             CONF_DEVICE_GROUP: "auto",
-            CONF_NATIVE_BLE_TRACKING: True,
+            CONF_BLE_BEACON_ENABLED: True,
         },
     )
     assert dup["type"] == FlowResultType.ABORT
@@ -209,7 +209,7 @@ async def test_device_and_ble_tag_subentry_flows_and_hardware_replacement(
         {
             CONF_ESPHOME_DEVICE_ID: dev2.id,
             CONF_DEVICE_GROUP: "auto",
-            CONF_NATIVE_BLE_TRACKING: True,
+            CONF_BLE_BEACON_ENABLED: True,
         },
     )
     await hass.async_block_till_done()
@@ -231,7 +231,7 @@ async def test_device_and_ble_tag_subentry_flows_and_hardware_replacement(
         {
             CONF_ESPHOME_DEVICE_ID: dev3.id,
             CONF_DEVICE_GROUP: "handhelds",
-            CONF_NATIVE_BLE_TRACKING: True,
+            CONF_BLE_BEACON_ENABLED: True,
         },
     )
     await hass.async_block_till_done()
@@ -362,7 +362,7 @@ async def test_onboarding_smart_area_and_roaming_defaults(
     desk_assigned_manifest = get_test_manifest(hass, desk_assigned.id)
     defs_assigned = _detect_hardware_defaults(hass, desk_assigned, desk_assigned_manifest)
     assert defs_assigned[CONF_DEVICE_GROUP] == "wall_panels"
-    assert defs_assigned[CONF_NATIVE_BLE_TRACKING] is False
+    assert defs_assigned[CONF_BLE_BEACON_ENABLED] is False
     assert defs_assigned[CONF_BLE_AUTO_SWITCH] is False
     assert defs_assigned[CONF_SYNC_DEVICE_AREA] is False
     assert defs_assigned[CONF_DEFAULT_AREA] == "living_room"
@@ -378,7 +378,7 @@ async def test_onboarding_smart_area_and_roaming_defaults(
     desk_unassigned_manifest = get_test_manifest(hass, desk_unassigned.id)
     defs_unassigned = _detect_hardware_defaults(hass, desk_unassigned, desk_unassigned_manifest)
     assert defs_unassigned[CONF_DEVICE_GROUP] == "wall_panels"
-    assert defs_unassigned[CONF_NATIVE_BLE_TRACKING] is False
+    assert defs_unassigned[CONF_BLE_BEACON_ENABLED] is False
     assert defs_unassigned[CONF_BLE_AUTO_SWITCH] is False
     assert defs_unassigned[CONF_SYNC_DEVICE_AREA] is False
     assert defs_unassigned[CONF_DEFAULT_AREA] == ""
@@ -390,7 +390,7 @@ async def test_onboarding_smart_area_and_roaming_defaults(
         manifest=desk_unassigned_manifest,
     )
     assert merged_auto[CONF_DEVICE_GROUP] == "wall_panels"
-    assert merged_auto[CONF_NATIVE_BLE_TRACKING] is False
+    assert merged_auto[CONF_BLE_BEACON_ENABLED] is False
     assert merged_auto[CONF_BLE_AUTO_SWITCH] is False
     assert merged_auto[CONF_SYNC_DEVICE_AREA] is False
     assert merged_auto[CONF_DEFAULT_AREA] == ""
@@ -406,7 +406,7 @@ async def test_onboarding_smart_area_and_roaming_defaults(
     pocket_manifest = get_test_manifest(hass, pocket_dev.id)
     defs_pocket = _detect_hardware_defaults(hass, pocket_dev, pocket_manifest)
     assert defs_pocket[CONF_DEVICE_GROUP] == "pocket_carry"
-    assert defs_pocket[CONF_NATIVE_BLE_TRACKING] is True
+    assert defs_pocket[CONF_BLE_BEACON_ENABLED] is True
     assert defs_pocket[CONF_BLE_AUTO_SWITCH] is True
     assert defs_pocket[CONF_SYNC_DEVICE_AREA] is True
     assert defs_pocket[CONF_DEFAULT_AREA] == ""
@@ -449,11 +449,11 @@ async def test_onboarding_smart_area_and_roaming_defaults(
         {
             CONF_ESPHOME_DEVICE_ID: pocket_dev.id,
             CONF_DEVICE_GROUP: "auto",
-            CONF_NATIVE_BLE_TRACKING: False,
+            CONF_BLE_BEACON_ENABLED: False,
         },
         manifest=pocket_manifest,
     )
-    assert pinned_pocket[CONF_NATIVE_BLE_TRACKING] is False
+    assert pinned_pocket[CONF_BLE_BEACON_ENABLED] is False
     assert pinned_pocket[CONF_BLE_AUTO_SWITCH] is False
     assert pinned_pocket[CONF_SYNC_DEVICE_AREA] is False
     assert pinned_pocket[CONF_DEFAULT_AREA] == "garage"
@@ -464,11 +464,11 @@ async def test_onboarding_smart_area_and_roaming_defaults(
         {
             CONF_ESPHOME_DEVICE_ID: desk_assigned.id,
             CONF_DEVICE_GROUP: "auto",
-            CONF_NATIVE_BLE_TRACKING: True,
+            CONF_BLE_BEACON_ENABLED: True,
         },
         manifest=desk_assigned_manifest,
     )
-    assert roaming_desk[CONF_NATIVE_BLE_TRACKING] is True
+    assert roaming_desk[CONF_BLE_BEACON_ENABLED] is True
     assert roaming_desk[CONF_BLE_AUTO_SWITCH] is True
     assert roaming_desk[CONF_SYNC_DEVICE_AREA] is False
     assert roaming_desk[CONF_DEFAULT_AREA] == ""
@@ -561,7 +561,7 @@ async def test_config_flow_edge_cases_and_guards(
         {
             CONF_ESPHOME_DEVICE_ID: "missing_device_id",
             CONF_DEVICE_GROUP: "auto",
-            CONF_NATIVE_BLE_TRACKING: True,
+            CONF_BLE_BEACON_ENABLED: True,
         },
     )
     assert bad_missing["type"] == FlowResultType.FORM
@@ -572,7 +572,7 @@ async def test_config_flow_edge_cases_and_guards(
         {
             CONF_ESPHOME_DEVICE_ID: plain_dev.id,
             CONF_DEVICE_GROUP: "auto",
-            CONF_NATIVE_BLE_TRACKING: True,
+            CONF_BLE_BEACON_ENABLED: True,
         },
     )
     assert bad_plain["type"] == FlowResultType.FORM
@@ -584,7 +584,7 @@ async def test_config_flow_edge_cases_and_guards(
         {
             CONF_ESPHOME_DEVICE_ID: dev2.id,
             CONF_DEVICE_GROUP: "auto",
-            CONF_NATIVE_BLE_TRACKING: False,
+            CONF_BLE_BEACON_ENABLED: False,
         },
     )
     await hass.async_block_till_done()
@@ -600,7 +600,7 @@ async def test_config_flow_edge_cases_and_guards(
         {
             CONF_ESPHOME_DEVICE_ID: plain_dev.id,
             CONF_DEVICE_GROUP: "auto",
-            CONF_NATIVE_BLE_TRACKING: True,
+            CONF_BLE_BEACON_ENABLED: True,
         },
     )
     assert bad_reconf["type"] == FlowResultType.FORM
@@ -611,7 +611,7 @@ async def test_config_flow_edge_cases_and_guards(
         {
             CONF_ESPHOME_DEVICE_ID: dev2.id,
             CONF_DEVICE_GROUP: "auto",
-            CONF_NATIVE_BLE_TRACKING: False,
+            CONF_BLE_BEACON_ENABLED: False,
         },
     )
     assert dup_reconf["type"] == FlowResultType.ABORT
@@ -681,7 +681,7 @@ async def test_fresh_auto_adoption_resolves_desk_wrist_pocket_on_hello(
         {CONF_ESPHOME_DEVICE_ID: desk_live.id, CONF_DEVICE_GROUP: "auto"},
     )
     assert merged_live[CONF_DEVICE_GROUP] == "wall_panels"
-    assert merged_live[CONF_NATIVE_BLE_TRACKING] is False
+    assert merged_live[CONF_BLE_BEACON_ENABLED] is False
     assert merged_live[CONF_DEFAULT_AREA] == "office"
     assert CONF_AUTO_GROUP_PENDING not in merged_live
     assert CONF_AUTO_BLE_PENDING not in merged_live
@@ -722,12 +722,11 @@ async def test_fresh_auto_adoption_resolves_desk_wrist_pocket_on_hello(
         assert sub_coord.device_data.get(CONF_AUTO_GROUP_PENDING) is True
         assert sub_coord.device_data.get(CONF_AUTO_BLE_PENDING) is True
 
-        manifest_json = json.dumps(get_test_manifest(hass, dev.id))
         await sub_coord.async_handle_device_hello(
             boot_id=f"boot_{slug}",
-            manifest_raw=manifest_json,
+            manifest_raw=get_test_manifest(hass, dev.id),
             prefs_seq=0,
-            dirty_prefs="",
+            dirty_prefs=None,
             client_seq=0,
         )
         assert sub_coord.device_group == want_group
@@ -767,9 +766,9 @@ async def test_fresh_auto_adoption_resolves_desk_wrist_pocket_on_hello(
     assert manual_coord.device_data.get(CONF_AUTO_BLE_PENDING) is True
     await manual_coord.async_handle_device_hello(
         boot_id="boot_manual_desk_defer",
-        manifest_raw=json.dumps(get_test_manifest(hass, manual_desk.id)),
+        manifest_raw=get_test_manifest(hass, manual_desk.id),
         prefs_seq=0,
-        dirty_prefs="",
+        dirty_prefs=None,
         client_seq=0,
     )
     assert manual_coord.device_group == "wall_panels"

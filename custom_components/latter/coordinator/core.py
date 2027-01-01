@@ -800,9 +800,9 @@ class LatterCoordinator:
     async def async_handle_device_hello(
         self,
         boot_id: str,
-        manifest_raw: str,
+        manifest_raw: Mapping[str, Any] | None = None,
         prefs_seq: int = 0,
-        dirty_prefs: str = "",
+        dirty_prefs: Mapping[str, Any] | None = None,
         client_seq: int = 0,
     ) -> None:
         await self.prefs.async_handle_device_hello(
@@ -816,7 +816,7 @@ class LatterCoordinator:
     async def async_handle_set_device_prefs(
         self,
         base_seq: int,
-        changes_raw: str,
+        changes_raw: Mapping[str, Any] | None = None,
         *,
         boot_id: str = "",
         client_seq: int = 0,

@@ -34,7 +34,7 @@ _MAX_ICON_BYTECODE_LEN: Final = 1024
 def mdi_icon_hash(name: str) -> int:
     """Compute canonical 32-bit FNV-1a hash matching firmware `latter_ui::mdi_icon_hash()`."""
     s = str(name or "").strip()
-    if len(s) >= 4 and s[:3].lower() == "mdi" and s[3] in (":", "-"):
+    if len(s) >= 4 and s[:3].lower() == "mdi" and s[3] == ":":
         s = s[4:]
     h = 0x811C9DC5
     any_ch = False
@@ -270,7 +270,7 @@ class MdiCatalog:
             clean = str(raw or "").strip().lower()
             if not clean:
                 continue
-            if clean.startswith(("mdi:", "mdi-")):
+            if clean.startswith("mdi:"):
                 clean = clean[4:]
             _consider(clean)
             if include_outline:

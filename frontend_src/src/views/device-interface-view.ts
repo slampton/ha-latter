@@ -53,7 +53,6 @@ import {
   formatCatalogEntityLabel,
   hassFirstWeekday,
   parseBoolPref,
-  snapCalendarLookaheadDays,
 } from "../utils/format.js";
 import {
   resolveDeviceGridDims,
@@ -113,13 +112,13 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
       ? startScreenPref.options
       : START_SCREEN_OPTIONS;
   const visibleStartOptions = (
-    homeScreenEnabled ? rawStartOptions : rawStartOptions.filter((opt) => opt !== "Home")
+    homeScreenEnabled ? rawStartOptions : rawStartOptions.filter((opt) => opt !== "home")
   ).map((opt) => ({ value: opt, label: store.tPrefOption("start_screen", opt) }));
   const rawStartValue = String(
-    startScreenPref?.value ?? cfg.start_screen ?? (homeScreenEnabled ? "Home" : "Time App"),
+    startScreenPref?.value ?? cfg.start_screen ?? (homeScreenEnabled ? "home" : "time_app"),
   );
   const startScreenValue =
-    !homeScreenEnabled && rawStartValue === "Home" ? "Time App" : rawStartValue;
+    !homeScreenEnabled && rawStartValue === "home" ? "time_app" : rawStartValue;
   const startScreenConfigApp = !homeScreenEnabled
     ? START_SCREEN_CONFIG_APP_MAP[startScreenValue] || null
     : null;
@@ -134,7 +133,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
     label: store.tPrefOption("home_clock_tap_action", opt),
   }));
   const homeClockTapValue = String(
-    homeClockTapPref?.value ?? cfg.home_clock_tap_action ?? "Time App",
+    homeClockTapPref?.value ?? cfg.home_clock_tap_action ?? "time_app",
   );
 
   const homeDateTapPref = store.entity.getPref("home_date_tap_action");
@@ -147,7 +146,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
     label: store.tPrefOption("home_date_tap_action", opt),
   }));
   const homeDateTapValue = String(
-    homeDateTapPref?.value ?? cfg.home_date_tap_action ?? "Overview",
+    homeDateTapPref?.value ?? cfg.home_date_tap_action ?? "overview",
   );
 
   const homeWeatherTapPref = store.entity.getPref("home_weather_tap_action");
@@ -160,7 +159,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
     label: store.tPrefOption("home_weather_tap_action", opt),
   }));
   const homeWeatherTapValue = String(
-    homeWeatherTapPref?.value ?? cfg.home_weather_tap_action ?? "Current Weather",
+    homeWeatherTapPref?.value ?? cfg.home_weather_tap_action ?? "current_weather",
   );
 
   const returnTimeoutPref = store.entity.getPref("return_to_home_timeout");
@@ -225,10 +224,10 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
     "area_auto";
 
   const albumArtPref = store.entity.getPref("album_art_style");
-  const albumArtRaw = String(albumArtPref?.value ?? cfg.album_art_style ?? "Full Screen");
+  const albumArtRaw = String(albumArtPref?.value ?? cfg.album_art_style ?? "full_screen");
   const albumArtVal = store.tPrefOption("album_art_style", albumArtRaw);
   const albumSortPref = store.entity.getPref("album_sort_order");
-  const albumSortRaw = String(albumSortPref?.value ?? cfg.album_sort_order ?? "Alphabetical");
+  const albumSortRaw = String(albumSortPref?.value ?? cfg.album_sort_order ?? "alphabetical");
   const albumSortVal = store.tPrefOption("album_sort_order", albumSortRaw);
 
   const showUtcClockPref = store.entity.getPref("show_utc_clock");
@@ -246,7 +245,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
     clockFacePref?.options && clockFacePref.options.length > 0
       ? clockFacePref.options
       : clockFaceSpec?.options || [];
-  const clockFaceRaw = String(clockFacePref?.value ?? cfg.clock_face ?? "Minimal Digital");
+  const clockFaceRaw = String(clockFacePref?.value ?? cfg.clock_face ?? "minimal_digital");
   const resolvedClockFaceValue =
     (rawClockFaceOpts.length > 0 && !rawClockFaceOpts.includes(clockFaceRaw)
       ? rawClockFaceOpts[0]
@@ -322,12 +321,21 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
       : nothing;
 
   const calDefaultTabPref = store.entity.getPref("calendar_default_tab");
-  const calDefaultTabRaw = String(calDefaultTabPref?.value ?? cfg.calendar_default_tab ?? "Overview");
+  const calDefaultTabRaw = String(calDefaultTabPref?.value ?? cfg.calendar_default_tab ?? "overview");
   const calDefaultTab = store.tPrefOption("calendar_default_tab", calDefaultTabRaw);
   const calLookaheadPref = store.entity.getPref("calendar_lookahead_days");
-  const calLookaheadDays = snapCalendarLookaheadDays(
-    calLookaheadPref?.value ?? cfg.calendar_lookahead_days ?? 30,
+  const calLookaheadSpec = store.entity.getPrefSpec("calendar_lookahead_days");
+  const calLookaheadOpts =
+    calLookaheadPref?.options && calLookaheadPref.options.length > 0
+      ? calLookaheadPref.options
+      : calLookaheadSpec?.options || [];
+  const calLookaheadRaw = String(
+    calLookaheadPref?.value ?? cfg.calendar_lookahead_days ?? calLookaheadSpec?.default ?? "14",
   );
+  const calLookaheadDays =
+    calLookaheadOpts.length > 0 && !calLookaheadOpts.includes(calLookaheadRaw)
+      ? (calLookaheadOpts[0] ?? "14")
+      : calLookaheadRaw;
   const calWeekStartPref = store.entity.getPref("calendar_week_start");
   const rawWeekStartVal = calWeekStartPref?.value ?? cfg.calendar_week_start;
   const effectiveWeekStart =
@@ -338,7 +346,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
       : hassFirstWeekday(store.hass);
   const calWeekStart = store.tPrefOption(
     "calendar_week_start",
-    effectiveWeekStart === "Monday" ? "Monday" : "Sunday",
+    effectiveWeekStart === "monday" ? "monday" : "sunday",
   );
 
   const sysCameras = store.entity.getSystemCameraEntities();
@@ -353,13 +361,13 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
       formatCatalogEntityLabel(camCatalogMap.get(pinnedCamera)?.name, pinnedCamera)
     : "";
   const camViewPref = store.entity.getPref("camera_default_view");
-  const camViewRaw = String(camViewPref?.value ?? cfg.camera_default_view ?? "Grid");
+  const camViewRaw = String(camViewPref?.value ?? cfg.camera_default_view ?? "grid");
   const camViewVal =
-    camViewRaw === "Pinned" && pinnedCamLabel
+    camViewRaw === "pinned" && pinnedCamLabel
       ? store.t("dialogs.camera_default_pinned_option", { camera: pinnedCamLabel })
       : store.tPrefOption("camera_default_view", camViewRaw);
   const camFramingPref = store.entity.getPref("camera_framing");
-  const camFramingRaw = String(camFramingPref?.value ?? cfg.camera_framing ?? "Uncropped");
+  const camFramingRaw = String(camFramingPref?.value ?? cfg.camera_framing ?? "uncropped");
   const camFramingVal = store.tPrefOption("camera_framing", camFramingRaw);
 
   const weatherAppBgPref = store.entity.getPref("weather_app_background");
@@ -635,7 +643,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
                   },
                 })
               : nothing}
-            ${(!homeScreenEnabled || !homeShowTimeOn) && startScreenValue === "Clock Face"
+            ${(!homeScreenEnabled || !homeShowTimeOn) && startScreenValue === "clock_face"
               ? renderInlineClockFaceRow()
               : nothing}
             ${homeScreenEnabled
@@ -671,7 +679,7 @@ export function renderDeviceInterfaceView(store: StudioStore): TemplateResult {
                             );
                           },
                         })}
-                        ${homeClockTapValue === "Clock Face" || startScreenValue === "Clock Face"
+                        ${homeClockTapValue === "clock_face" || startScreenValue === "clock_face"
                           ? renderInlineClockFaceRow()
                           : nothing}`
                     : nothing}

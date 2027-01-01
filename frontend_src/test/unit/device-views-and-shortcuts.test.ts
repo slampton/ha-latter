@@ -320,9 +320,9 @@ describe("Device views, shortcuts & entity adapters", () => {
         home_show_date: true,
         home_show_weather: true,
         home_show_battery: true,
-        home_clock_tap_action: "Time App",
-        home_date_tap_action: "Overview",
-        home_weather_tap_action: "Current Weather",
+        home_clock_tap_action: "time_app",
+        home_date_tap_action: "overview",
+        home_weather_tap_action: "current_weather",
       },
     });
     const fullHtml = flattenTemplate(renderDeviceInterfaceView(battStore));
@@ -343,7 +343,7 @@ describe("Device views, shortcuts & entity adapters", () => {
       capabilities: { has_battery: false, is_round: false },
       config: {
         home_screen_enabled: true,
-        start_screen: "Clock Face",
+        start_screen: "clock_face",
         home_show_time: false,
         home_show_date: false,
         home_show_weather: false,
@@ -392,6 +392,15 @@ describe("Device views, shortcuts & entity adapters", () => {
       renderGroupBaselineDrawer(battStore, pocketGroup, [], [deskMember]),
     );
     assert.ok(pocketGrpHtml.includes("Show battery"));
+
+    // 4. Calendar app config modal renders `calendar_lookahead_days` as 4-option select ("7", "14", "30", "60")
+    battStore.appConfigModal = { open: true, app: "calendar" };
+    const calModalHtml = flattenWithDirectives(renderAppConfigModalBody(battStore));
+    assert.ok(calModalHtml.includes("cfg-modal-calendar_lookahead_days"));
+    assert.ok(calModalHtml.includes("7 days"));
+    assert.ok(calModalHtml.includes("14 days"));
+    assert.ok(calModalHtml.includes("30 days"));
+    assert.ok(calModalHtml.includes("60 days"));
   });
 
   it("deduplicates Wi-Fi Signal in Device System and surfaces Power & battery telemetry in Device Power", () => {

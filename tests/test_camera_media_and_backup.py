@@ -392,10 +392,10 @@ async def test_p0_3_p1_4_p1_5_p1_8_p1_9_p1_10_p1_11_f10_cameras_and_doorbell(
 
         # F10: LatterCameraGridView ?single_frame=1 returns a single image/jpeg baseline 2x2 frame
         grid_view = LatterCameraGridView(hass)
-        stream_sig = parse_qs(urlsplit(coord.transport.build_camera_stream_url()).query)["sig"][0]
+        grid_sig = parse_qs(urlsplit(coord.transport.build_camera_grid_url()).query)["sig"][0]
         r_grid_snap = await grid_view.get(
             _make_get_request(
-                f"/api/latter/camera_grid/{coord.device_slug}?cameras=camera.front_door&w=480&h=288&single_frame=1&sig={stream_sig}",
+                f"/api/latter/camera_grid/{coord.device_slug}?cameras=camera.front_door&w=480&h=288&single_frame=1&sig={grid_sig}",
                 remote="127.0.0.1",
             ),
             coord.device_slug,
@@ -1038,9 +1038,9 @@ async def test_camera_view_screensaver_contract_and_wire_encoding(
         clean_device_settings,
     )
 
-    assert "Camera View" in DEVICE_PREF_SPEC_MAP["screensaver_style"].options
-    assert DEVICE_PREF_SPEC_MAP["screensaver_camera_layout"].options == ("Grid", "Single")
-    assert DEVICE_PREF_SPEC_MAP["screensaver_camera_layout"].default == "Grid"
+    assert "camera_view" in DEVICE_PREF_SPEC_MAP["screensaver_style"].options
+    assert DEVICE_PREF_SPEC_MAP["screensaver_camera_layout"].options == ("grid", "single")
+    assert DEVICE_PREF_SPEC_MAP["screensaver_camera_layout"].default == "grid"
     assert DEVICE_PREF_SPEC_MAP["screensaver_camera_clock"].default is False
     assert "screensaver_camera_layout" in _DISPLAY_TIER_B_SELECTS
     assert CONF_SCREENSAVER_CAMERA_ENTITY in DEVICE_CONFIG_EXPORT_KEYS
@@ -1049,7 +1049,7 @@ async def test_camera_view_screensaver_contract_and_wire_encoding(
     assert CONF_SCREENSAVER_CAMERA_GRID_ENTITIES in GROUP_DISPLAY_DEVICE_KEYS
 
     disp_base = default_group_baseline_config(include_display=True)
-    assert disp_base["screensaver_camera_layout"] == "Grid"
+    assert disp_base["screensaver_camera_layout"] == "grid"
     assert disp_base["screensaver_camera_clock"] is False
     assert disp_base[CONF_SCREENSAVER_CAMERA_ENTITY] == ""
     assert disp_base[CONF_SCREENSAVER_CAMERA_GRID_ENTITIES] == []
@@ -1075,15 +1075,15 @@ async def test_camera_view_screensaver_contract_and_wire_encoding(
 
     cleaned = clean_device_settings(
         {
-            "screensaver_style": "Camera View",
-            "screensaver_camera_layout": "Single",
+            "screensaver_style": "camera_view",
+            "screensaver_camera_layout": "single",
             "screensaver_camera_clock": True,
             CONF_SCREENSAVER_CAMERA_ENTITY: "camera.front",
             CONF_SCREENSAVER_CAMERA_GRID_ENTITIES: ["camera.front", "camera.back"],
         }
     )
-    assert cleaned["screensaver_style"] == "Camera View"
-    assert cleaned["screensaver_camera_layout"] == "Single"
+    assert cleaned["screensaver_style"] == "camera_view"
+    assert cleaned["screensaver_camera_layout"] == "single"
     assert cleaned["screensaver_camera_clock"] is True
     assert cleaned[CONF_SCREENSAVER_CAMERA_ENTITY] == "camera.front"
     assert cleaned[CONF_SCREENSAVER_CAMERA_GRID_ENTITIES] == ["camera.front", "camera.back"]
@@ -1121,10 +1121,17 @@ async def test_camera_view_screensaver_contract_and_wire_encoding(
                 CONF_SCREENSAVER_CAMERA_GRID_ENTITIES: ["camera.garage", "camera.front"],
             }
         )
-        assert coord.prefs.build_screensaver_cameras_wire() == "camera.back|camera.garage,camera.front"
+        assert coord.prefs.build_screensaver_cameras() == {
+            "single": "camera.back",
+            "grid": ["camera.garage", "camera.front"],
+        }
         _cam_st, cam_attrs = coord.domain_cache.get_cameras_catalog_payload()
         cam_d = json.loads(str(cam_attrs["frames"][0]))["d"]
-        assert len(cam_d) == 7
-        assert cam_d["screensaver_cameras"] == "camera.back|camera.garage,camera.front"
+        assert len(cam_d) == 8
+        assert "/api/latter/camera_grid/" in cam_d["camera_grid_url"]
+        assert cam_d["screensaver_cameras"] == {
+            "single": "camera.back",
+            "grid": ["camera.garage", "camera.front"],
+        }
     finally:
         assert await hass.config_entries.async_unload(entry.entry_id) is True

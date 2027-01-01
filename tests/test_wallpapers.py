@@ -224,8 +224,8 @@ class TestPhotoLibraryAndCrop(unittest.TestCase):
             renamed = wp.rename_collection(ctx, col_travel["id"], "Trips")
             self.assertEqual(renamed["name"], "Trips")
 
-            # 2) Upload oversized 2400x1200 image -> downscaled to 1600x800 preserving aspect ratio
-            big_raw = _make_jpeg(2400, 1200, (190, 120, 80))
+            # 2) Upload oversized 3200x1600 image -> downscaled to 2560x1280 preserving aspect ratio
+            big_raw = _make_jpeg(3200, 1600, (190, 120, 80))
             rec1 = _save_photo_bytes(
                 ctx,
                 "beach_panorama.jpg",
@@ -237,7 +237,7 @@ class TestPhotoLibraryAndCrop(unittest.TestCase):
                 collection_id=col_family["id"],
             )
             self.assertTrue(rec1["id"].startswith("photo:"))
-            self.assertEqual((rec1["width"], rec1["height"]), (1600, 800))
+            self.assertEqual((rec1["width"], rec1["height"]), (2560, 1280))
             self.assertEqual(rec1["crop"], {"x": 0.25, "y": 0.75, "zoom": 1.5})
             self.assertEqual(rec1["collections"], [col_family["id"]])
 
@@ -459,9 +459,9 @@ class TestPhotoLibraryAndCrop(unittest.TestCase):
 
         expected_draft = wp.MAX_ORIGINAL_LONG_EDGE * 2
         self.assertEqual(draft_calls, [("RGB", (expected_draft, expected_draft))])
-        self.assertEqual((w, h), (800, 1600))
+        self.assertEqual((w, h), (1280, 2560))
         with Image.open(io.BytesIO(encoded)) as decoded:
-            self.assertEqual(decoded.size, (800, 1600))
+            self.assertEqual(decoded.size, (1280, 2560))
 
     def test_bulk_delete_unlinks_before_commit_and_noop_preserves_token(self) -> None:
         """bulk_update_photos unlinks before committing index; no-op rename/metadata preserve snapshot token."""

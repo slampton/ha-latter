@@ -47,7 +47,6 @@ from custom_components.latter.const import (
     CONF_CALENDAR_ENTITIES,
     CONF_DEFAULT_AREA,
     CONF_DEFAULT_SPEAKER,
-    CONF_DEVICE_CUSTOM_COLOR,
     CONF_DEVICE_GROUP,
     CONF_DEVICE_GROUPS,
     CONF_DEVICE_SLUG,
@@ -59,6 +58,7 @@ from custom_components.latter.const import (
     CONF_SITE_ID,
     CONF_SYSTEM_BLE_UUID,
     CONF_SYSTEM_CONFIG_REV,
+    CONF_THEME_COLOR_HEX,
     CONF_WALLPAPER_CYCLE_MINUTES,
     CONF_WALLPAPER_FAVORITES,
     CONF_WALLPAPER_MODE,
@@ -1057,7 +1057,7 @@ async def test_device_groups_and_config_defaults_edge_cases(
                     CONF_DEFAULT_SPEAKER: "media_player.pocket_dev_music",
                     CONF_WALLPAPER_MODE: "single",
                     CONF_WALLPAPER_SOURCE: "preset:forest_mountains",
-                    CONF_DEVICE_CUSTOM_COLOR: "#112233",
+                    CONF_THEME_COLOR_HEX: "#112233",
                 },
                 subentry_type=SUBENTRY_DEVICE,
                 title="Pocket Dev",
@@ -1071,7 +1071,7 @@ async def test_device_groups_and_config_defaults_edge_cases(
                     CONF_DEVICE_SLUG: "square_panel",
                     CONF_DEFAULT_AREA: "living_room",
                     CONF_DEFAULT_SPEAKER: "media_player.square_panel_music",
-                    "clock_face": "Minimal Digital",
+                    "clock_face": "minimal_digital",
                 },
                 subentry_type=SUBENTRY_DEVICE,
                 title="Square Panel",
@@ -1144,10 +1144,10 @@ async def test_device_groups_and_config_defaults_edge_cases(
     }
     device_groups.seed_group_baseline_from_coordinator(seeded_pk, pocket_coord)
     assert seeded_pk["device_config"][CONF_WALLPAPER_SOURCE] == "preset:forest_mountains"
-    assert seeded_pk["device_config"][CONF_DEVICE_CUSTOM_COLOR] == "#112233"
+    assert seeded_pk["device_config"][CONF_THEME_COLOR_HEX] == "#112233"
 
     # D-090 lifted: Chronograph is preserved on square displays without clamping
-    seeded_sq["device_config"]["clock_face"] = "Minimal Digital"
+    seeded_sq["device_config"]["clock_face"] = "minimal_digital"
     assert (
         device_groups.device_matches_group_baseline(
             hass, square_coord, groups=[seeded_sq], group_id="sq_display_grp"
@@ -1161,11 +1161,11 @@ async def test_device_groups_and_config_defaults_edge_cases(
     # _collect_coordinator_group_updates preserves Chronograph on square displays (D-090 lifted)
     sq_updates = device_groups._collect_coordinator_group_updates(
         square_coord,
-        {**square_coord.device_data, "clock_face": "Hybrid Ring"},
-        {"clock_face": "Chronograph"},
+        {**square_coord.device_data, "clock_face": "hybrid_ring"},
+        {"clock_face": "chronograph"},
         ("clock_face",),
     )
-    assert sq_updates["clock_face"] == "Chronograph"
+    assert sq_updates["clock_face"] == "chronograph"
 
     # _apply_wallpaper_override_and_timers invokes set_configured_wallpaper_source
     recorded_wp: list[str] = []
@@ -1187,7 +1187,7 @@ async def test_device_groups_and_config_defaults_edge_cases(
 
     with monkeypatch.context() as mp:
         mp.setattr(device_groups, "clean_device_settings", lambda *_a, **_kw: {})
-        bad_grp = {**seeded_pk, "device_config": {**seeded_pk["device_config"], "tap_to_wake": "Single Tap"}}
+        bad_grp = {**seeded_pk, "device_config": {**seeded_pk["device_config"], "tap_to_wake": "single_tap"}}
         with pytest.raises(ValueError, match="no valid device settings"):
             await device_groups.async_apply_group_baseline_to_coordinators(bad_grp, [pocket_coord])
 

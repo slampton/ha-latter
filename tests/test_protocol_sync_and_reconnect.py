@@ -13,8 +13,8 @@ from homeassistant.helpers import device_registry as dr
 
 from custom_components.latter.const import (
     CONF_BLE_AUTO_SWITCH,
-    CONF_DEVICE_CUSTOM_COLOR,
-    CONF_NATIVE_BLE_TRACKING,
+    CONF_BLE_BEACON_ENABLED,
+    CONF_THEME_COLOR_HEX,
     DEFAULT_BLE_BEACON_UUID,
     MIN_PROTOCOL_REV,
     STUDIO_REV,
@@ -81,25 +81,23 @@ async def test_protocol_v1_device_prefs_cumulative_ack_and_save_custom_color(
     assert isinstance(STUDIO_REV, int) and STUDIO_REV >= 1
     assert MIN_PROTOCOL_REV <= SUPPORTED_PROTOCOL_REV
 
-    manifest_json = json.dumps(
-        {
-            "display": 1,
-            "w": 466,
-            "h": 466,
-            "shape": "circle",
-            "core_rev": TEST_CORE_REV,
-            "proto_rev": SUPPORTED_PROTOCOL_REV,
-        }
-    )
+    manifest_dict = {
+        "display": 1,
+        "w": 466,
+        "h": 466,
+        "shape": "circle",
+        "core_rev": TEST_CORE_REV,
+        "proto_rev": SUPPORTED_PROTOCOL_REV,
+    }
 
     # 1. device_hello carries (boot_id, client_seq) -> encoded into device_prefs JSON
     # Even when transport_just_synced is recent, ack_echo must bypass dedup skip and republish.
     coord._transport_reconnect_sync_mono = time.monotonic()
     await coord.async_handle_device_hello(
         boot_id="12345",
-        manifest_raw=manifest_json,
+        manifest_raw=manifest_dict,
         prefs_seq=0,
-        dirty_prefs="",
+        dirty_prefs=None,
         client_seq=4,
     )
     await hass.async_block_till_done()
@@ -126,7 +124,7 @@ async def test_protocol_v1_device_prefs_cumulative_ack_and_save_custom_color(
         hass,
         coord,
         "set_device_prefs",
-        {"base_seq": coord.prefs.prefs_seq, "changes": "", "boot_id": "99999", "client_seq": 2},
+        {"base_seq": coord.prefs.prefs_seq, "changes": {}, "boot_id": "99999", "client_seq": 2},
     )
     _, env_empty = _prefs_fields(coord)
     proto_rev_empty = int(env_empty["r"])
@@ -139,7 +137,7 @@ async def test_protocol_v1_device_prefs_cumulative_ack_and_save_custom_color(
         "set_device_prefs",
         {
             "base_seq": coord.prefs.prefs_seq,
-            "changes": json.dumps({"unknown_bogus_key": "123"}),
+            "changes": {"unknown_bogus_key": "123"},
             "boot_id": "99999",
             "client_seq": 3,
         },
@@ -149,7 +147,7 @@ async def test_protocol_v1_device_prefs_cumulative_ack_and_save_custom_color(
     assert proto_rev_rej > proto_rev_empty
     assert env_rej["d"]["acked_client_seq"] == 3
 
-    # 3. save_custom_color updates both accent_color="Custom" and custom hex atomically with ACK
+    # 3. save_custom_color updates both accent_color="custom" and custom hex atomically with ACK
     rev_pre_color, env_pre_color = _prefs_fields(coord)
     await async_dispatch_bound_rpc(
         hass,
@@ -160,8 +158,8 @@ async def test_protocol_v1_device_prefs_cumulative_ack_and_save_custom_color(
     rev_color, c_env = _prefs_fields(coord)
     assert rev_color > rev_pre_color
     assert int(c_env["r"]) > int(env_pre_color["r"])
-    assert coord.device_data.get(CONF_DEVICE_CUSTOM_COLOR) == "#11AAFF"
-    assert coord.device_data.get("accent_color") == "Custom"
+    assert coord.device_data.get(CONF_THEME_COLOR_HEX) == "#11AAFF"
+    assert coord.device_data.get("accent_color") == "custom"
     assert c_env["d"]["acked_boot_id"] == 99999
     assert c_env["d"]["acked_client_seq"] == 4
 
@@ -313,7 +311,7 @@ async def test_runtime_dirty_flush_close_and_first_boot_capability_reload(
     ):
         await coord.async_handle_device_hello(
             boot_id="44444",
-            manifest_raw=json.dumps({"display": 1, "core_rev": TEST_CORE_REV, "proto_rev": SUPPORTED_PROTOCOL_REV}),
+            manifest_raw={"display": 1, "core_rev": TEST_CORE_REV, "proto_rev": SUPPORTED_PROTOCOL_REV},
         )
     assert call_order == ["flush", "reload"]
 
@@ -343,7 +341,7 @@ async def test_area_reset_sticky_reconnect_optimistic_guard_media_zero_and_feeds
 
     # 2. Sticky area with ble_auto_switch=False survives reconnect and post-delay reconnect
     coord.update_device_config(
-        {**coord.device_data, CONF_NATIVE_BLE_TRACKING: True, CONF_BLE_AUTO_SWITCH: False},
+        {**coord.device_data, CONF_BLE_BEACON_ENABLED: True, CONF_BLE_AUTO_SWITCH: False},
         bump_prefs_seq=False,
         mark_applied=True,
     )

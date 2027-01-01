@@ -83,7 +83,7 @@ async def test_wave_a_selective_domain_caches_and_stream_limits(
     assert (
         MAX_STREAM_SUBSCRIBERS_PER_DEVICE
         == STUDIO_LIMITS["camera_stream_subscribers_per_device_max"]
-        == 2
+        == 4
     )
 
     entry, _sys_obj, coord = await setup_latter_hub(hass)
@@ -162,10 +162,10 @@ async def test_wave_a_calendar_window_coalescing_inflight_and_hub_fanout(
         coord_a = sys_obj.coordinators["sub_pocket"]
         coord_b = sys_obj.coordinators["sub_kitchen"]
         coord_a.update_device_config(
-            {**coord_a.device_data, "calendar_lookahead_days": 14}
+            {**coord_a.device_data, "calendar_lookahead_days": "14"}
         )
         coord_b.update_device_config(
-            {**coord_b.device_data, "calendar_lookahead_days": 14}
+            {**coord_b.device_data, "calendar_lookahead_days": "14"}
         )
 
         get_global_config(hass)[CONF_CALENDAR_ENTITIES] = ["calendar.home"]

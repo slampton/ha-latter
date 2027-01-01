@@ -19,11 +19,11 @@ from custom_components.latter.const import (
     CONF_AREA_FUSION_CONFIG,
     CONF_ASSIGNED_PERSON,
     CONF_BLE_AUTO_SWITCH,
+    CONF_BLE_BEACON_ENABLED,
     CONF_BLE_TARGET_ADDRESS,
     CONF_DEFAULT_AREA,
     CONF_DEVICE_SLUG,
     CONF_ESPHOME_DEVICE_ID,
-    CONF_NATIVE_BLE_TRACKING,
     CONF_SYNC_DEVICE_AREA,
     DEFAULT_BLE_AWAY_TIMEOUT_S as AWAY_TIMEOUT_SECONDS,
     DOMAIN,
@@ -294,7 +294,7 @@ async def test_static_assigned_area_startup_healing_live_reassignment_and_two_wa
                     "mac": mac,
                     CONF_DEVICE_SLUG: "desk_assistant",
                     CONF_DEFAULT_AREA: "garage",
-                    CONF_NATIVE_BLE_TRACKING: False,
+                    CONF_BLE_BEACON_ENABLED: False,
                     CONF_BLE_AUTO_SWITCH: False,
                     CONF_SYNC_DEVICE_AREA: False,
                 },
@@ -398,7 +398,7 @@ async def test_static_assigned_area_startup_healing_live_reassignment_and_two_wa
 
     # 4) Switching Static -> BLE Roaming auto-enables ble_auto_switch; switching back pins current active Area
     cleaned_roam = clean_device_settings(
-        {"native_ble_tracking": True}, coord.device_data
+        {"ble_beacon_enabled": True}, coord.device_data
     )
     assert cleaned_roam["ble_auto_switch"] is True
     coord.update_device_config({**coord.device_data, **cleaned_roam})
@@ -407,7 +407,7 @@ async def test_static_assigned_area_startup_healing_live_reassignment_and_two_wa
     assert coord.presence.active_area_id == "kitchen"
 
     cleaned_pin = clean_device_settings(
-        {"native_ble_tracking": False}, coord.device_data
+        {"ble_beacon_enabled": False}, coord.device_data
     )
     coord.update_device_config({**coord.device_data, **cleaned_pin})
     await coord.async_apply_options()
@@ -455,7 +455,7 @@ async def test_zero_ms_private_ble_rpa_rotation_connectable_and_eddystone_uid(
                     CONF_DEVICE_SLUG: "alex_phone",
                     CONF_BLE_TARGET_ADDRESS: "device_tracker.phone_ble",
                     CONF_ASSIGNED_PERSON: "person.alex",
-                    CONF_NATIVE_BLE_TRACKING: True,
+                    CONF_BLE_BEACON_ENABLED: True,
                 },
                 subentry_id="sub_phone_ble",
                 subentry_type=SUBENTRY_BLE_TAG,
@@ -466,7 +466,7 @@ async def test_zero_ms_private_ble_rpa_rotation_connectable_and_eddystone_uid(
                 {
                     CONF_DEVICE_SLUG: "luggage_eddy",
                     CONF_BLE_TARGET_ADDRESS: f"eddystone:{eddystone_uid_hex}",
-                    CONF_NATIVE_BLE_TRACKING: True,
+                    CONF_BLE_BEACON_ENABLED: True,
                 },
                 subentry_id="sub_eddy_tag",
                 subentry_type=SUBENTRY_BLE_TAG,
@@ -579,7 +579,7 @@ async def test_first_class_floor_entities_gated_on_configured_floors(
                     CONF_DEVICE_SLUG: "pocket_assistant",
                     CONF_DEFAULT_AREA: "living_room",
                     CONF_ASSIGNED_PERSON: "person.alex",
-                    CONF_NATIVE_BLE_TRACKING: True,
+                    CONF_BLE_BEACON_ENABLED: True,
                     "ble_auto_switch": True,
                 },
                 subentry_id="sub_pocket",
@@ -592,7 +592,7 @@ async def test_first_class_floor_entities_gated_on_configured_floors(
                     CONF_DEVICE_SLUG: "alex_watch",
                     CONF_BLE_TARGET_ADDRESS: "33:44:55:66:77:88",
                     CONF_ASSIGNED_PERSON: "person.alex",
-                    CONF_NATIVE_BLE_TRACKING: True,
+                    CONF_BLE_BEACON_ENABLED: True,
                 },
                 subentry_id="sub_watch",
                 subentry_type=SUBENTRY_BLE_TAG,

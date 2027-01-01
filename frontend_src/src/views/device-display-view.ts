@@ -117,16 +117,16 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
   const clockShowWeatherPref = store.entity.getPref("clock_show_weather");
   const clockShowAlarmPref = store.entity.getPref("clock_show_alarm");
 
-  const ssModeVal = String(ssModePref?.value ?? cfg.screensaver_mode ?? "Docked Only");
-  const ssNever = ssModeVal === "Never";
-  const ssStyleVal = String(ssStylePref?.value ?? cfg.screensaver_style ?? "Clock Face");
-  const ssIsClockFace = !ssNever && ssStyleVal === "Clock Face";
-  const ssIsPhotoFrame = !ssNever && ssStyleVal === "Photo Frame";
-  const ssIsCameraView = !ssNever && ssStyleVal === "Camera View";
+  const ssModeVal = String(ssModePref?.value ?? cfg.screensaver_mode ?? "docked_only");
+  const ssNever = ssModeVal === "never";
+  const ssStyleVal = String(ssStylePref?.value ?? cfg.screensaver_style ?? "clock_face");
+  const ssIsClockFace = !ssNever && ssStyleVal === "clock_face";
+  const ssIsPhotoFrame = !ssNever && ssStyleVal === "photo_frame";
+  const ssIsCameraView = !ssNever && ssStyleVal === "camera_view";
   const ssCamLayoutVal =
-    String(ssCamLayoutPref?.value ?? cfg.screensaver_camera_layout ?? "Grid") === "Single"
-      ? "Single"
-      : "Grid";
+    String(ssCamLayoutPref?.value ?? cfg.screensaver_camera_layout ?? "grid") === "single"
+      ? "single"
+      : "grid";
   const ssCamClockOn = parseBoolPref(
     ssCamClockPref?.value ?? cfg.screensaver_camera_clock,
     false,
@@ -212,9 +212,9 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
   // Brightness card
   const autoBrtPref = store.entity.getPref("auto_brightness_mode");
   const autoBrtState = String(autoBrtPref?.value ?? "").trim();
-  const autoBrtOff = autoBrtState === "Disabled";
-  const autoBrtTimeSchedule = autoBrtState === "Time Schedule";
-  const autoBrtAmbient = autoBrtState === "Ambient Light";
+  const autoBrtOff = autoBrtState === "disabled";
+  const autoBrtTimeSchedule = autoBrtState === "time_schedule";
+  const autoBrtAmbient = autoBrtState === "ambient_light";
   const dayBriVal = Number(store.entity.getPref("day_brightness")?.value ?? cfg.day_brightness ?? 80);
   const nightBriVal = Number(
     store.entity.getPref("night_brightness")?.value ?? cfg.night_brightness ?? 20,
@@ -318,8 +318,10 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
   const safeThemeHex = isValidHexColor(rawThemeHex)
     ? rawThemeHex.toUpperCase()
     : defaultThemeHex(null);
-  const curHex = isValidHexColor(cfg.device_custom_color)
-    ? String(cfg.device_custom_color).toUpperCase()
+  const rawCustomHex =
+    cfg.theme_color_hex ?? store.entity.getPref("theme_color_hex")?.value;
+  const curHex = isValidHexColor(typeof rawCustomHex === "string" ? rawCustomHex : null)
+    ? String(rawCustomHex).toUpperCase()
     : safeThemeHex;
   const swatchStyle = `--swatch-color:${curHex}`;
 
@@ -614,16 +616,16 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                                 "cfg-screensaver_camera_layout",
                               )}
                           >
-                            <option value="Grid" .selected=${live(ssCamLayoutVal === "Grid")}>
+                            <option value="grid" .selected=${live(ssCamLayoutVal === "grid")}>
                               ${store.t("dev_display.screensaver_camera_layout_grid")}
                             </option>
-                            <option value="Single" .selected=${live(ssCamLayoutVal === "Single")}>
+                            <option value="single" .selected=${live(ssCamLayoutVal === "single")}>
                               ${store.t("dev_display.screensaver_camera_layout_single")}
                             </option>
                           </select>`,
                         })}
 
-                        ${ssCamLayoutVal === "Single" && visibleCameras.length > 0
+                        ${ssCamLayoutVal === "single" && visibleCameras.length > 0
                           ? renderSettingsRow({
                               label: store.t("dev_display.screensaver_camera_single_label"),
                               description: store.t("dev_display.screensaver_camera_single_desc"),
@@ -654,7 +656,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                             })
                           : nothing}
 
-                        ${ssCamLayoutVal === "Grid" && visibleCameras.length > 1
+                        ${ssCamLayoutVal === "grid" && visibleCameras.length > 1
                           ? html`${renderSettingsRow({
                                 label: store.t("dev_display.screensaver_camera_grid_label"),
                                 forId: "cfg-screensaver_camera_grid_mode",

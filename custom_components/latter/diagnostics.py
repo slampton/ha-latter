@@ -30,6 +30,7 @@ REDACTED_FIELD_KEYS: frozenset[str] = frozenset(
         "art_url",
         "ble_beacon_uuid",
         "ble_target_address",
+        "camera_grid_url",
         "camera_snapshot_url",
         "camera_stream_url",
         "hmac_secret_hex",

@@ -451,9 +451,9 @@ describe("Wave 7 Studio unit tests", () => {
     assert.equal(fakeReadout.textContent, "80%");
   });
 
-  it("defaults bedtime_display to Ambient Clock and renders Bedtime override note + jump action on #card-screensaver", () => {
+  it("defaults bedtime_display to ambient_clock and renders Bedtime override note + jump action on #card-screensaver", () => {
     const btSpec = DEVICE_PREF_SPECS_CATALOG.find((s) => s.key === "bedtime_display");
-    assert.equal(btSpec?.default, "Ambient Clock");
+    assert.equal(btSpec?.default, "ambient_clock");
 
     const collectTemplate = (
       node: unknown,
@@ -490,15 +490,15 @@ describe("Wave 7 Studio unit tests", () => {
       store.ingestPayload(
         makePayload({
           subentry_id: "sub-desk",
-          config: { bedtime_active: bedtimeActive, screensaver_mode: "Always" },
+          config: { bedtime_active: bedtimeActive, screensaver_mode: "always" },
           device_prefs: [
             {
               key: "screensaver_mode",
               label: "Screensaver mode",
               domain: "select",
               section: "display",
-              value: "Always",
-              options: ["Docked Only", "Always", "Never"],
+              value: "always",
+              options: ["docked_only", "always", "never"],
               group_tier: "behavior",
             },
             {
@@ -634,15 +634,15 @@ describe("Wave 7 Studio unit tests", () => {
           subentry_id: "sub-a",
           title: "Alpha Panel",
           system_devices: [devA, devB],
-          config: { kind: "device", screensaver_mode: "Always" },
+          config: { kind: "device", screensaver_mode: "always" },
           device_prefs: [
             {
               key: "screensaver_mode",
               label: "Screensaver mode",
               domain: "select",
               section: "display",
-              value: "Always",
-              options: ["Docked Only", "Always", "Never"],
+              value: "always",
+              options: ["docked_only", "always", "never"],
               group_tier: "behavior",
             },
           ],

@@ -38,11 +38,11 @@ class TestProtocolV1Contract(unittest.TestCase):
         """Every Protocol v1 domain must have contiguous 3..COUNT-1 indices matching expected counts."""
         expected_counts = {
             "area_telemetry": 11,
-            "device_media_urls": 2,
+            "device_media_urls": 3,
             "device_runtime_config": 7,
             "home_hub_catalog": 8,
             "home_hub_live": 6,
-            "cameras_catalog": 7,
+            "cameras_catalog": 8,
             "intercom_call": 12,
             "intercom_peers": 1,
             "active_media": 21,
@@ -276,6 +276,7 @@ class TestStructuredJsonFields(unittest.TestCase):
             {
                 ("cameras_catalog", "cameras_summary"),
                 ("cameras_catalog", "doorbell_reply_phrases"),
+                ("cameras_catalog", "screensaver_cameras"),
                 ("device_runtime_config", "local_tz_info"),
                 ("device_runtime_config", "world_clocks_summary"),
                 ("home_hub_catalog", "broadcast_phrases"),
@@ -289,6 +290,7 @@ class TestStructuredJsonFields(unittest.TestCase):
                 ("home_hub_live", "locks_state"),
                 ("home_hub_live", "garages_state"),
                 ("home_hub_live", "vacuums_state"),
+                ("area_telemetry", "area_ambient_light"),
                 ("area_telemetry", "area_climates_summary"),
                 ("remote_catalog", "slots_meta"),
                 ("device_prefs_patch", "changes"),

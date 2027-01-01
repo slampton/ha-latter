@@ -140,11 +140,8 @@ def _extract_hello_manifest(raw_frame: str) -> dict[str, Any]:
     if decoded is None or decoded[0] != RPC_DEVICE_HELLO:
         return {}
     raw_manifest = decoded[1].get("manifest")
-    if isinstance(raw_manifest, str) and raw_manifest.strip().startswith("{"):
-        try:
-            raw_manifest = json.loads(raw_manifest)
-        except (TypeError, ValueError):
-            return {}
+    if not isinstance(raw_manifest, Mapping):
+        return {}
     return normalize_hardware_manifest(raw_manifest)
 
 

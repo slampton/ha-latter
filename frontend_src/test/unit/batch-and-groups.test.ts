@@ -55,7 +55,7 @@ describe("BatchController, Group Baseline Drawer & capability gates", () => {
     assert.equal(store.groups.previewBatchDetachmentCount(), 0);
 
     // `wake_word_mode` (`group_tier === "behavior"`) previews 2 detaching group members
-    store.groups.stageBatchSetting("wake_word_mode", "Disabled");
+    store.groups.stageBatchSetting("wake_word_mode", "disabled");
     assert.equal(store.groups.previewBatchDetachmentCount(), 2);
     store.groups.resetBatchDraft();
 
@@ -277,8 +277,8 @@ describe("BatchController, Group Baseline Drawer & capability gates", () => {
       section: "display",
       group_tier: "display",
       domain: "select",
-      value: "Auto",
-      options: ["Auto", "Clear", "Dark"],
+      value: "auto",
+      options: ["auto", "clear", "dark"],
     };
     const glassBatchCtrl: SharedControlItem = {
       key: "display:select:glass_style",
@@ -287,7 +287,7 @@ describe("BatchController, Group Baseline Drawer & capability gates", () => {
       section_title: "Display",
       name: "Glass Style",
       domain: "select",
-      options: ["Auto", "Clear", "Dark"],
+      options: ["auto", "clear", "dark"],
       targets: [
         {
           device_slug: "desk_assistant",
@@ -295,7 +295,7 @@ describe("BatchController, Group Baseline Drawer & capability gates", () => {
           is_online: true,
           is_roaming: false,
           pref_key: "glass_style",
-          state: "Auto",
+          state: "auto",
         },
         {
           device_slug: "pocket_assistant",
@@ -303,7 +303,7 @@ describe("BatchController, Group Baseline Drawer & capability gates", () => {
           is_online: false,
           is_roaming: true,
           pref_key: "glass_style",
-          state: "Clear",
+          state: "clear",
         },
       ],
     };
@@ -314,7 +314,7 @@ describe("BatchController, Group Baseline Drawer & capability gates", () => {
         kind: "device",
         is_roaming: false,
         device_group: "wall_panels",
-        glass_style: "Auto",
+        glass_style: "auto",
       },
       device_prefs: [glassPref],
       system_controls: [glassBatchCtrl],
@@ -330,11 +330,11 @@ describe("BatchController, Group Baseline Drawer & capability gates", () => {
     assert.ok(displayHtml.includes("Dark"));
 
     // Staging `glass_style` flushes cleanly via `save_device_config`
-    store.entity.stageDeviceSetting("glass_style", "Dark", "cfg-glass_style", 60_000);
+    store.entity.stageDeviceSetting("glass_style", "dark", "cfg-glass_style", 60_000);
     await store.entity.flushDeviceBucket("sub_desk");
     assert.equal(wsLog.length, 1);
     assert.deepEqual((wsLog[0]?.payload as Record<string, unknown>)?.config, {
-      glass_style: "Dark",
+      glass_style: "dark",
     });
 
     // 2. Group Baseline Drawer renders `Glass style` under Display tier when `include_display: true`
@@ -345,7 +345,7 @@ describe("BatchController, Group Baseline Drawer & capability gates", () => {
       builtin: false,
       include_display: true,
       include_interface: false,
-      device_config: { glass_style: "Clear", accent_color: "Steel Blue" },
+      device_config: { glass_style: "clear", accent_color: "steel_blue" },
     };
     store.openGroupIds.add("custom_display");
     const deskMember = store.state!.system_devices.find((d) => d.subentry_id === "sub_desk")!;
@@ -359,19 +359,19 @@ describe("BatchController, Group Baseline Drawer & capability gates", () => {
     const payloadWithDisplayGrp = structuredClone(store.state!);
     payloadWithDisplayGrp.device_groups = [displayGroup];
     payloadWithDisplayGrp.config.device_group = "custom_display";
-    payloadWithDisplayGrp.config.glass_style = "Clear";
-    applyDevicePatchToPayload(payloadWithDisplayGrp, { glass_style: "Dark" });
+    payloadWithDisplayGrp.config.glass_style = "clear";
+    applyDevicePatchToPayload(payloadWithDisplayGrp, { glass_style: "dark" });
     assert.equal(payloadWithDisplayGrp.config.device_group, "custom");
     applyDevicePatchToPayload(payloadWithDisplayGrp, { device_group: "custom_display" });
-    assert.equal(payloadWithDisplayGrp.config.glass_style, "Clear");
+    assert.equal(payloadWithDisplayGrp.config.glass_style, "clear");
 
-    // 3. BatchController detects Mixed `glass_style` values, stages `"Dark"`, and respects group tier flags
+    // 3. BatchController detects Mixed `glass_style` values, stages `"dark"`, and respects group tier flags
     const effBefore = store.groups.getEffectiveBatchValue(glassBatchCtrl);
     assert.equal(effBefore.mixed, true);
-    store.groups.stageBatchSetting("glass_style", "Dark");
+    store.groups.stageBatchSetting("glass_style", "dark");
     const effAfter = store.groups.getEffectiveBatchValue(glassBatchCtrl);
     assert.equal(effAfter.staged, true);
-    assert.equal(effAfter.value, "Dark");
+    assert.equal(effAfter.value, "dark");
     // Builtin groups (`wall_panels`, `pocket_carry`) have `include_display: false`, so Display-tier `glass_style` detaches 0
     assert.equal(store.groups.previewBatchDetachmentCount(), 0);
     // Assigning `sub_desk` to `custom_display` (`include_display: true`) makes `glass_style` detach exactly 1 device
@@ -399,8 +399,8 @@ describe("BatchController, Group Baseline Drawer & capability gates", () => {
           section: "audio",
           group_tier: "behavior",
           domain: "select",
-          value: "Always On",
-          options: ["Always On", "Docked Only", "Disabled"],
+          value: "always_on",
+          options: ["always_on", "docked_only", "disabled"],
         },
         {
           key: "ww_sens_okay_nabu",
@@ -408,8 +408,8 @@ describe("BatchController, Group Baseline Drawer & capability gates", () => {
           section: "audio",
           group_tier: "behavior",
           domain: "select",
-          value: "Custom",
-          options: ["Slightly sensitive", "Moderately sensitive", "Very sensitive", "Custom"],
+          value: "custom",
+          options: ["slightly_sensitive", "moderately_sensitive", "very_sensitive", "custom"],
         },
         {
           key: "ww_cutoff_okay_nabu",
@@ -428,8 +428,8 @@ describe("BatchController, Group Baseline Drawer & capability gates", () => {
           section: "audio",
           group_tier: "behavior",
           domain: "select",
-          value: "Slightly sensitive",
-          options: ["Slightly sensitive", "Moderately sensitive", "Very sensitive", "Custom"],
+          value: "slightly_sensitive",
+          options: ["slightly_sensitive", "moderately_sensitive", "very_sensitive", "custom"],
         },
         {
           key: "ww_cutoff_hey_jarvis",
@@ -488,8 +488,8 @@ describe("BatchController, Group Baseline Drawer & capability gates", () => {
       include_display: false,
       include_interface: false,
       device_config: {
-        wake_word_mode: "Always On",
-        tap_to_wake: "Single Tap",
+        wake_word_mode: "always_on",
+        tap_to_wake: "single_tap",
       },
     };
     store.openGroupIds.add("wall_panels");
@@ -502,11 +502,11 @@ describe("BatchController, Group Baseline Drawer & capability gates", () => {
     assert.equal(drawerHtml.includes("Okay Nabu custom cutoff"), false);
     assert.equal(drawerHtml.includes("Hey Jarvis custom cutoff"), false);
 
-    // 3. BatchController clears staged cutoff when switching sensitivity away from "Custom"
-    store.groups.stageBatchSetting("ww_sens_okay_nabu", "Custom");
+    // 3. BatchController clears staged cutoff when switching sensitivity away from "custom"
+    store.groups.stageBatchSetting("ww_sens_okay_nabu", "custom");
     store.groups.stageBatchSetting("ww_cutoff_okay_nabu", 235);
     assert.equal(store.batchDraft.get("ww_cutoff_okay_nabu"), 235);
-    store.groups.stageBatchSetting("ww_sens_okay_nabu", "Slightly sensitive");
+    store.groups.stageBatchSetting("ww_sens_okay_nabu", "slightly_sensitive");
     assert.equal(store.batchDraft.has("ww_cutoff_okay_nabu"), false);
     store.groups.resetBatchDraft();
 
@@ -520,10 +520,10 @@ describe("BatchController, Group Baseline Drawer & capability gates", () => {
         section_title: "Audio",
         subgroup: "voice_assistant",
         domain: "select",
-        options: ["Always On", "Docked Only", "Disabled"],
+        options: ["always_on", "docked_only", "disabled"],
         targets: [
-          { device_slug: "desk_assistant", device_group: "wall_panels", is_online: true, is_roaming: false, pref_key: "wake_word_mode", state: "Always On" },
-          { device_slug: "pocket_assistant", device_group: "pocket_carry", is_online: true, is_roaming: true, pref_key: "wake_word_mode", state: "Always On" },
+          { device_slug: "desk_assistant", device_group: "wall_panels", is_online: true, is_roaming: false, pref_key: "wake_word_mode", state: "always_on" },
+          { device_slug: "pocket_assistant", device_group: "pocket_carry", is_online: true, is_roaming: true, pref_key: "wake_word_mode", state: "always_on" },
         ],
       },
       {
@@ -534,10 +534,10 @@ describe("BatchController, Group Baseline Drawer & capability gates", () => {
         section_title: "Audio",
         subgroup: "wake_word_sensitivity",
         domain: "select",
-        options: ["Slightly sensitive", "Moderately sensitive", "Very sensitive", "Custom"],
+        options: ["slightly_sensitive", "moderately_sensitive", "very_sensitive", "custom"],
         targets: [
-          { device_slug: "desk_assistant", device_group: "wall_panels", is_online: true, is_roaming: false, pref_key: "ww_sens_okay_nabu", state: "Slightly sensitive" },
-          { device_slug: "pocket_assistant", device_group: "pocket_carry", is_online: true, is_roaming: true, pref_key: "ww_sens_okay_nabu", state: "Slightly sensitive" },
+          { device_slug: "desk_assistant", device_group: "wall_panels", is_online: true, is_roaming: false, pref_key: "ww_sens_okay_nabu", state: "slightly_sensitive" },
+          { device_slug: "pocket_assistant", device_group: "pocket_carry", is_online: true, is_roaming: true, pref_key: "ww_sens_okay_nabu", state: "slightly_sensitive" },
         ],
       },
       {
@@ -564,10 +564,10 @@ describe("BatchController, Group Baseline Drawer & capability gates", () => {
         section_title: "Audio",
         subgroup: "wake_word_sensitivity",
         domain: "select",
-        options: ["Slightly sensitive", "Moderately sensitive", "Very sensitive", "Custom"],
+        options: ["slightly_sensitive", "moderately_sensitive", "very_sensitive", "custom"],
         targets: [
-          { device_slug: "desk_assistant", device_group: "wall_panels", is_online: true, is_roaming: false, pref_key: "ww_sens_hey_jarvis", state: "Custom" },
-          { device_slug: "pocket_assistant", device_group: "pocket_carry", is_online: true, is_roaming: true, pref_key: "ww_sens_hey_jarvis", state: "Slightly sensitive" },
+          { device_slug: "desk_assistant", device_group: "wall_panels", is_online: true, is_roaming: false, pref_key: "ww_sens_hey_jarvis", state: "custom" },
+          { device_slug: "pocket_assistant", device_group: "pocket_carry", is_online: true, is_roaming: true, pref_key: "ww_sens_hey_jarvis", state: "slightly_sensitive" },
         ],
       },
       {
@@ -621,8 +621,8 @@ describe("BatchController, Group Baseline Drawer & capability gates", () => {
     assert.ok(batchHtmlPreset.includes("Hey Jarvis custom cutoff"));
     assert.ok(batchHtmlPreset.includes("247 (0.969)"));
 
-    // Staging "Custom" for okay_nabu reveals its cutoff slider immediately
-    store.groups.stageBatchSetting("ww_sens_okay_nabu", "Custom");
+    // Staging "custom" for okay_nabu reveals its cutoff slider immediately
+    store.groups.stageBatchSetting("ww_sens_okay_nabu", "custom");
     const batchHtmlStaged = flattenWithDirectives(
       renderBatchControlsCard(
         store,

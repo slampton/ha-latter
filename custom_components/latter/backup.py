@@ -22,10 +22,8 @@ from .const import (
     CONF_BLE_TARGET_ADDRESS,
     CONF_DEVICE_GROUP,
     CONF_DEVICE_SLUG,
-    CONF_GAMES_ITEMS,
     CONF_SECURITY_PIN_HASH,
     CONF_SITE_ID,
-    CONF_TOOLS_ITEMS,
     DEFAULT_DEVICE_GROUP,
     DEFAULT_SITE_ID,
     GLOBAL_CONFIG_KEYS,
@@ -130,10 +128,6 @@ def _serialize_device_snapshot(hass: HomeAssistant, coordinator: Any) -> dict[st
             dev_cfg[k] = val
         elif k in pref_keys:
             dev_cfg[k] = resolve_device_pref_value(coordinator.device_data, k)
-        elif k == CONF_TOOLS_ITEMS:
-            dev_cfg[k] = coordinator.prefs.tools_items_csv
-        elif k == CONF_GAMES_ITEMS:
-            dev_cfg[k] = coordinator.prefs.games_items_csv
     dev_cfg.setdefault(CONF_DEVICE_GROUP, DEFAULT_DEVICE_GROUP)
     backup_key, uid, mac = resolve_coordinator_backup_identity(hass, coordinator)
     return {
@@ -286,6 +280,13 @@ async def _async_apply_device_snapshot_locked(
     raw_area_id = str(dev_snap.get("active_area_id") or "").strip()
     if raw_area_id and ar.async_get(hass).async_get_area(raw_area_id) is not None:
         coord.presence.active_area_id = raw_area_id
+    raw_spk = str(dev_snap.get("active_speaker") or "").strip()
+    if raw_spk:
+        coord.media.apply_active_speaker_change(
+            raw_spk,
+            update_last_speaker=False,
+            clear_transfer_hold=False,
+        )
     raw_slot = dev_snap.get("active_remote_slot")
     if isinstance(raw_slot, int) and not isinstance(raw_slot, bool):
         coord.media.active_remote_slot = max(1, min(_MAX_REMOTE_SLOTS, int(raw_slot)))

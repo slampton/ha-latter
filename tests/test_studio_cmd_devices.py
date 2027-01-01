@@ -527,7 +527,7 @@ async def test_device_actions_telemetry_and_dnd_entities(
         coord,
         "device_telemetry",
         {
-            "link_json": '{"state":"active","tx":12}',
+            "link_json": {"state": "active", "tx": 12},
             "int_ram_free_kb": 184,
             "int_ram_min_kb": 140,
             "int_ram_largest_kb": 112,
@@ -639,7 +639,7 @@ async def test_save_device_config_group_change_plus_explicit_writes_once(
     assert coord.prefs.device_config_rev == orig_rev + 1
     assert coord.device_data.get("day_brightness") == 72
     # Wall & Desk Panels baseline merged alongside explicit override
-    assert coord.device_data.get("wake_word_mode") == "Always On"
+    assert coord.device_data.get("wake_word_mode") == "always_on"
 
     # Slim response omits unmutated heavy sections while preserving D-064 revisions & mutated sections
     payload = res["result"]

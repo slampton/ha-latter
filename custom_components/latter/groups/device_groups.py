@@ -25,19 +25,18 @@ from ..const import (
     CONF_AREA_FOLLOW_DWELL_S,
     CONF_AREA_HANDOFF,
     CONF_BLE_AUTO_SWITCH,
+    CONF_BLE_BEACON_ENABLED,
     CONF_BLE_TARGET_ADDRESS,
     CONF_BROADCAST_SPEAKER_ENTITIES,
     CONF_CAMERA_CAROUSEL_ENTITIES,
     CONF_CAMERA_PINNED_ENTITY,
     CONF_CAMERA_VISIBLE_ENTITIES,
-    CONF_DEVICE_CUSTOM_COLOR,
     CONF_DEVICE_GROUP,
     CONF_DEVICE_GROUPS,
     CONF_DEVICE_REMOTE_GROUP,
     CONF_DOCK_ITEMS,
     CONF_GAMES_ITEMS,
     CONF_HOME_CATEGORIES,
-    CONF_NATIVE_BLE_TRACKING,
     CONF_PINNED_ITEMS,
     CONF_PINNED_PAGE_TITLES,
     CONF_SCREENSAVER_CAMERA_ENTITY,
@@ -49,6 +48,7 @@ from ..const import (
     CONF_SCREENSAVER_SHUFFLE,
     CONF_SECURITY_PIN_POLICY,
     CONF_SYNC_DEVICE_AREA,
+    CONF_THEME_COLOR_HEX,
     CONF_TOOLS_ITEMS,
     CONF_WALLPAPER_COLLECTION,
     CONF_WALLPAPER_CYCLE_MINUTES,
@@ -59,13 +59,11 @@ from ..const import (
     DEFAULT_AREA_CATEGORIES,
     DEFAULT_DEVICE_GROUP,
     DEFAULT_DEVICE_REMOTE_GROUP,
-    DEFAULT_GAMES_ITEMS,
     DEFAULT_HOME_CATEGORIES,
     DEFAULT_SCREENSAVER_CYCLE_MINUTES,
     DEFAULT_SCREENSAVER_PHOTO_COLLECTION,
     DEFAULT_SCREENSAVER_PHOTO_MODE,
     DEFAULT_SCREENSAVER_SHUFFLE,
-    DEFAULT_TOOLS_ITEMS,
     DEFAULT_WALLPAPER_COLLECTION,
     DEFAULT_WALLPAPER_CYCLE_MINUTES,
     DEFAULT_WALLPAPER_MODE,
@@ -105,11 +103,9 @@ from ..protocol_specs import (
     normalize_activity_sources,
     normalize_area_categories,
     normalize_dock_items,
-    normalize_games_items,
     normalize_home_categories,
     normalize_pinned_items,
     normalize_pinned_page_titles,
-    normalize_tools_items,
     resolve_device_pref_value,
 )
 from ..studio.settings_cleaners import clean_device_settings
@@ -165,8 +161,12 @@ GROUP_DISPLAY_DEVICE_KEYS: Final[tuple[str, ...]] = (
     CONF_SCREENSAVER_SHUFFLE,
     CONF_SCREENSAVER_CAMERA_ENTITY,
     CONF_SCREENSAVER_CAMERA_GRID_ENTITIES,
-    CONF_DEVICE_CUSTOM_COLOR,
-    *tuple(s.key for s in DEVICE_PREF_SPECS if s.group_tier == "display"),
+    CONF_THEME_COLOR_HEX,
+    *tuple(
+        s.key
+        for s in DEVICE_PREF_SPECS
+        if s.group_tier == "display" and s.key != CONF_THEME_COLOR_HEX
+    ),
 )
 
 GROUP_INTERFACE_NON_PREF_KEYS: Final[tuple[str, ...]] = (
@@ -189,7 +189,12 @@ GROUP_INTERFACE_NON_PREF_KEYS: Final[tuple[str, ...]] = (
 
 GROUP_INTERFACE_DEVICE_KEYS: Final[tuple[str, ...]] = (
     *GROUP_INTERFACE_NON_PREF_KEYS,
-    *tuple(s.key for s in DEVICE_PREF_SPECS if s.group_tier == "interface"),
+    *tuple(
+        s.key
+        for s in DEVICE_PREF_SPECS
+        if s.group_tier == "interface"
+        and s.key not in GROUP_INTERFACE_NON_PREF_KEYS
+    ),
 )
 
 GROUP_ALL_DEVICE_KEYS: Final[tuple[str, ...]] = (
@@ -201,7 +206,7 @@ GROUP_ALL_DEVICE_KEYS: Final[tuple[str, ...]] = (
 BATCH_ALL_DEVICE_KEYS: Final[frozenset[str]] = frozenset(
     (
         *GROUP_ALL_DEVICE_KEYS,
-        CONF_NATIVE_BLE_TRACKING,
+        CONF_BLE_BEACON_ENABLED,
         CONF_BLE_AUTO_SWITCH,
         CONF_SYNC_DEVICE_AREA,
         CONF_AREA_FOLLOW_DWELL_S,
@@ -274,7 +279,6 @@ def default_group_baseline_config(
                 CONF_SCREENSAVER_SHUFFLE: DEFAULT_SCREENSAVER_SHUFFLE,
                 CONF_SCREENSAVER_CAMERA_ENTITY: "",
                 CONF_SCREENSAVER_CAMERA_GRID_ENTITIES: [],
-                CONF_DEVICE_CUSTOM_COLOR: "#3898FF",
             }
         )
         for spec in DEVICE_PREF_SPECS:
@@ -292,8 +296,6 @@ def default_group_baseline_config(
                 CONF_CAMERA_VISIBLE_ENTITIES: [],
                 CONF_CAMERA_CAROUSEL_ENTITIES: [],
                 CONF_CAMERA_PINNED_ENTITY: "",
-                CONF_TOOLS_ITEMS: DEFAULT_TOOLS_ITEMS,
-                CONF_GAMES_ITEMS: DEFAULT_GAMES_ITEMS,
                 CONF_ACTIVITY_CARD: DEFAULT_ACTIVITY_CARD,
                 CONF_ACTIVITY_SOURCES: DEFAULT_ACTIVITY_SOURCES,
                 CONF_DEVICE_REMOTE_GROUP: DEFAULT_DEVICE_REMOTE_GROUP,
@@ -331,8 +333,6 @@ _PHOTO_POOL_MODES: Final[frozenset[str]] = frozenset(
 _CSV_KEY_NORMS: Final[dict[str, tuple[Any, str]]] = {
     CONF_AREA_CATEGORIES: (normalize_area_categories, DEFAULT_AREA_CATEGORIES),
     CONF_HOME_CATEGORIES: (normalize_home_categories, DEFAULT_HOME_CATEGORIES),
-    CONF_TOOLS_ITEMS: (normalize_tools_items, DEFAULT_TOOLS_ITEMS),
-    CONF_GAMES_ITEMS: (normalize_games_items, DEFAULT_GAMES_ITEMS),
     CONF_ACTIVITY_SOURCES: (normalize_activity_sources, DEFAULT_ACTIVITY_SOURCES),
 }
 
@@ -364,6 +364,9 @@ _SHORTCUT_NORMALIZERS: Final[dict[str, Any]] = {
 
 def resolve_behavior_key_value(data: Mapping[str, Any], key: str) -> Any:
     """Resolve the effective normalized value for any group/batch `key` via `protocol_specs`."""
+    if key == CONF_THEME_COLOR_HEX:
+        raw_c = str(data.get(key) or "").strip().upper()
+        return raw_c if HEX_RGB_RE.fullmatch(raw_c) else "#3898FF"
     if key in DEVICE_PREF_SPEC_MAP:
         return resolve_device_pref_value(data, key)
     if key in _SHORTCUT_NORMALIZERS:
@@ -396,15 +399,17 @@ def resolve_behavior_key_value(data: Mapping[str, Any], key: str) -> Any:
     if key in (CONF_SCREENSAVER_SHUFFLE, CONF_ACTIVITY_CARD):
         dflt_b = DEFAULT_SCREENSAVER_SHUFFLE if key == CONF_SCREENSAVER_SHUFFLE else DEFAULT_ACTIVITY_CARD
         return parse_bool(data.get(key, dflt_b), dflt_b)
-    if key in (CONF_NATIVE_BLE_TRACKING, CONF_SYNC_DEVICE_AREA, CONF_AREA_HANDOFF):
+    if key in (CONF_SYNC_DEVICE_AREA, CONF_AREA_HANDOFF):
         return bool(data.get(key, False))
     if key == CONF_BLE_AUTO_SWITCH:
-        return bool(data.get(CONF_BLE_AUTO_SWITCH, bool(data.get(CONF_NATIVE_BLE_TRACKING, False))))
+        return bool(
+            data.get(
+                CONF_BLE_AUTO_SWITCH,
+                bool(data.get(CONF_BLE_BEACON_ENABLED, False)),
+            )
+        )
     if key == CONF_AREA_FOLLOW_DWELL_S:
         return max(_DWELL_MIN_S, min(_DWELL_MAX_S, parse_int(data.get(key, 10), 10)))
-    if key == CONF_DEVICE_CUSTOM_COLOR:
-        raw_c = str(data.get(key) or "").strip().upper()
-        return raw_c if HEX_RGB_RE.fullmatch(raw_c) else "#3898FF"
     if key == CONF_SECURITY_PIN_POLICY:
         pol = str(data.get(key) or "auto").strip().lower()
         return pol if pol in SECURITY_PIN_POLICIES else "auto"
@@ -645,7 +650,7 @@ def seed_group_baseline_from_coordinator(
                 getattr(vis, "configured_wallpaper_source", resolve_behavior_key_value(dev_data, k))
                 or ""
             ).strip()
-        elif k == CONF_DEVICE_CUSTOM_COLOR:
+        elif k == CONF_THEME_COLOR_HEX:
             prefs = getattr(coordinator, "prefs", coordinator)
             dev_cfg[k] = str(
                 getattr(prefs, "device_custom_color", resolve_behavior_key_value(dev_data, k))

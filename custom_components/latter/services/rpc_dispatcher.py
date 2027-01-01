@@ -34,7 +34,7 @@ from ..const import (
     CONF_ALARM_ENTITIES,
     CONF_CUSTOM_COLORS,
     CONF_DEFAULT_SPEAKER,
-    CONF_DEVICE_CUSTOM_COLOR,
+    CONF_THEME_COLOR_HEX,
     DOMAIN,
     RPC_AREA_ACTION,
     RPC_AREA_BROWSE,
@@ -120,7 +120,6 @@ _AREA_ACTION_STATE_WAIT_S = 0.15
 _ALARM_ARM_VERBS: frozenset[str] = frozenset(
     {"arm_home", "arm_away", "arm_night", "arm_vacation"}
 )
-_ALL_ALARM_VERBS: frozenset[str] = _ALARM_ARM_VERBS | {"disarm"}
 
 _AREA_CAT_TO_DOMAINS: Final[dict[str, tuple[str, ...]]] = {
     "scene": ("scene",),
@@ -545,10 +544,6 @@ async def async_enforce_perimeter_security_policy(
     hass = coord.hass
     act = action.strip().lower()
     resolved_ent = entity_id.strip()
-    if resolved_ent == "home_hub.alarm" or (
-        not resolved_ent and act in _ALL_ALARM_VERBS
-    ):
-        resolved_ent = coord.prefs.primary_alarm_entity or ""
     if not resolved_ent or "." not in resolved_ent:
         return
 
@@ -620,11 +615,13 @@ class LatterRpcDispatcher:
                 contract,
                 _EXPECTED_PROTOCOL_CONTRACT,
             )
+        raw_manifest = data.get("manifest")
+        raw_dirty = data.get("dirty_prefs")
         await coord.async_handle_device_hello(
             boot_id=str(data.get("boot_id") or "").strip(),
-            manifest_raw=str(data.get("manifest") or "").strip(),
+            manifest_raw=raw_manifest if isinstance(raw_manifest, Mapping) else None,
             prefs_seq=max(0, parse_int(data.get("prefs_seq"), 0)),
-            dirty_prefs=str(data.get("dirty_prefs") or ""),
+            dirty_prefs=raw_dirty if isinstance(raw_dirty, Mapping) else None,
             client_seq=max(0, parse_int(data.get("client_seq"), 0)),
         )
 
@@ -639,7 +636,6 @@ class LatterRpcDispatcher:
         coord.prefs.apply_display_state(
             data.get("power_state"),
             data.get("brightness_pct"),
-            data.get("screensaver_active"),
             data.get("remote_active"),
         )
 
@@ -700,7 +696,8 @@ class LatterRpcDispatcher:
         self, coord: LatterCoordinator, data: dict[str, object]
     ) -> None:
         base_seq = max(0, parse_int(data.get("base_seq"), 0))
-        changes = str(data.get("changes") or "")
+        raw_changes = data.get("changes")
+        changes = raw_changes if isinstance(raw_changes, Mapping) else None
         boot_id = str(data.get("boot_id") or "").strip()
         client_seq = max(0, parse_int(data.get("client_seq"), 0))
         await coord.async_handle_set_device_prefs(
@@ -1094,10 +1091,6 @@ class LatterRpcDispatcher:
         )
 
         entity_id = raw_entity_id
-        if entity_id == "home_hub.alarm" or (
-            not entity_id and action in _ALL_ALARM_VERBS
-        ):
-            entity_id = coord.prefs.primary_alarm_entity or ""
         if not entity_id:
             return
 
@@ -1231,8 +1224,8 @@ class LatterRpcDispatcher:
 
         await coord.async_update_device_prefs(
             {
-                CONF_DEVICE_CUSTOM_COLOR: raw_hex,
-                "accent_color": "Custom",
+                CONF_THEME_COLOR_HEX: raw_hex,
+                "accent_color": "custom",
             },
             force_bump=True,
             boot_id=boot_id,

@@ -6,8 +6,11 @@ from typing import Any
 
 import pytest
 
+from custom_components.latter.backup import (
+    async_restore_backup_bundle,
+    build_backup_bundle,
+)
 from custom_components.latter.const import (
-    ADMIN_UI_ONLY_STUDIO_COMMANDS,
     CONF_WEATHER_ENTITY,
     STUDIO_CONTRACT,
     STUDIO_REV,
@@ -97,7 +100,7 @@ def test_clean_entity_id_and_settings_cleaners_reject_malformed_ids_and_scope_ig
         {"camera_visible_entities": ["camera.foo|bar"]},
         {"screensaver_camera_entity": long_id},
         {"broadcast_speaker_entities": ["light.not_speaker"]},
-        {"device_custom_color": "#ZZZZZZ"},
+        {"theme_color_hex": "#ZZZZZZ"},
     ):
         with pytest.raises(SettingsScopeError):
             clean_device_settings(bad_dev)
@@ -195,15 +198,24 @@ async def test_wave7_command_guards_concurrency_and_square_wallpaper_dedup(
         )
     assert exc_conflict.value.code == "conflict"
 
-    # 3) MCP actor rejects all admin_ui_only_commands with not_allowed
+    # 3) MCP actor rejects all non-MCP-exposed / sensitive / privacy-shielded commands with not_allowed
     mcp_actor = ActorContext(origin="mcp")
-    assert {"set_security_pin", "rotate_signing_key", "remove_device"} <= set(
-        ADMIN_UI_ONLY_STUDIO_COMMANDS
-    )
+    non_mcp_cmds = {
+        cmd
+        for cmd, spec in STUDIO_CONTRACT["command_policies"].items()
+        if not spec.get("mcp_exposed", True)
+    }
+    assert {
+        "set_security_pin",
+        "rotate_signing_key",
+        "remove_device",
+        "mint_camera_preview_url",
+    } <= non_mcp_cmds
     for sensitive_cmd, payload in (
         ("set_security_pin", {"pin": "1234"}),
         ("rotate_signing_key", {}),
         ("remove_device", {"subentry_id": coord.subentry_id}),
+        ("mint_camera_preview_url", {"camera_entity": "camera.front"}),
     ):
         with pytest.raises(StudioCommandError) as exc_sens:
             await async_execute_studio_command(
@@ -214,6 +226,17 @@ async def test_wave7_command_guards_concurrency_and_square_wallpaper_dedup(
                 actor=mcp_actor,
             )
         assert exc_sens.value.code == "not_allowed"
+
+    # 3b) Device backup export & restore preserves runtime `active_speaker`
+    hass.states.async_set(
+        "media_player.office_sonos", "idle", {"friendly_name": "Office Sonos"}
+    )
+    coord.media.active_speaker = "media_player.office_sonos"
+    dev_bundle = build_backup_bundle(hass, "device", [coord], target_coordinator=coord)
+    assert dev_bundle["device"]["active_speaker"] == "media_player.office_sonos"
+    coord.media.active_speaker = coord.local_speaker
+    await async_restore_backup_bundle(hass, dev_bundle, [coord], target_coordinator=coord)
+    assert coord.media.active_speaker == "media_player.office_sonos"
 
     # 4) Allowed mutations return system_config_rev and (for device scope) device_config_rev
     sys_extra = await async_execute_studio_command(

@@ -37,7 +37,6 @@ import {
   TOOLS_ITEMS_CATALOG,
 } from "../../constants.js";
 import {
-  CALENDAR_LOOKAHEAD_VALUES,
   localizedRotationOptions,
   localizedSecurityPinPolicyOptions,
   SCREENSAVER_ROTATION_VALUES,
@@ -53,7 +52,6 @@ import type {
 import {
   fmtNumber,
   formatCatalogEntityLabel,
-  snapCalendarLookaheadDays,
 } from "../../utils/format.js";
 
 export { deriveGroupCapabilities };
@@ -181,8 +179,8 @@ function renderBaselineDisplaySection(
 
   const gid = group.id;
   const cfg = group.device_config || {};
-  const accentColor = String(cfg.accent_color || "Steel Blue");
-  const groupSsStyle = String(cfg.screensaver_style ?? "Clock Face");
+  const accentColor = String(cfg.accent_color || "steel_blue");
+  const groupSsStyle = String(cfg.screensaver_style ?? "clock_face");
   const missingSingleIds = [
     String(cfg.wallpaper_source || "").trim(),
     String(cfg.screensaver_photo_source || "").trim(),
@@ -209,11 +207,11 @@ function renderBaselineDisplaySection(
       ${h.renderLabeledSelect("wallpaper_cycle_minutes", cfg.wallpaper_cycle_minutes, rotationOptions, "0", true)}
       ${h.renderSpecSelect("wallpaper_scrim", cfg.wallpaper_scrim)}
       ${h.renderSpecSelect("screensaver_style", cfg.screensaver_style)}
-      ${groupSsStyle === "Clock Face"
+      ${groupSsStyle === "clock_face"
         ? h.renderSpecSelect("screensaver_clock_face", cfg.screensaver_clock_face)
         : nothing}
       ${renderUnifiedGroupScreensaverBrightness(store, group)}
-      ${groupSsStyle === "Photo Frame"
+      ${groupSsStyle === "photo_frame"
         ? html`${renderUnifiedGroupPhotoPoolRow(store, group, "group_screensaver")}
             ${h.renderLabeledSelect("screensaver_cycle_minutes", cfg.screensaver_cycle_minutes, ssRotationOptions, "5", true)}
             ${renderSwitchRow({
@@ -229,11 +227,11 @@ function renderBaselineDisplaySection(
             })}
             ${h.renderSpecSwitch("screensaver_photo_clock", cfg.screensaver_photo_clock)}`
         : nothing}
-      ${groupSsStyle === "Camera View"
+      ${groupSsStyle === "camera_view"
         ? renderUnifiedGroupCameraScreensaverRows(store, group, h.caps)
         : nothing}
       ${h.renderSpecSelect("accent_color", cfg.accent_color)}
-      ${accentColor === "Custom" ? renderUnifiedGroupCustomColorRow(store, group) : nothing}
+      ${accentColor === "custom" ? renderUnifiedGroupCustomColorRow(store, group) : nothing}
       ${h.renderSpecSelect("glass_style", cfg.glass_style)}
       ${h.renderSpecSelect("va_visual_profile", cfg.va_visual_profile)}
     </div>
@@ -249,10 +247,6 @@ function renderBaselineInterfaceSection(
 
   const gid = group.id;
   const cfg = group.device_config || {};
-  const lookaheadOptions = CALENDAR_LOOKAHEAD_VALUES.map((days) => ({
-    value: String(days),
-    label: store.t("dev_display.cal_days", { days: fmtNumber(days, store.hass, 0) }),
-  }));
   const remoteGroups = store.state?.system_config?.remote_groups || [];
   const remoteScopeOptions = [
     { value: "area_auto", label: store.t("groups.remote_match_area") },
@@ -294,9 +288,9 @@ function renderBaselineInterfaceSection(
   const groupCamViewRaw =
     typeof cfg.camera_default_view === "string" && camViewOpts.includes(cfg.camera_default_view)
       ? cfg.camera_default_view
-      : String(camViewSpec?.default ?? camViewOpts[0] ?? "Grid");
+      : String(camViewSpec?.default ?? camViewOpts[0] ?? "grid");
   const groupCamViewCur =
-    groupCamViewRaw === "Pinned" && !groupPinnedCam ? "Grid" : groupCamViewRaw;
+    groupCamViewRaw === "pinned" && !groupPinnedCam ? "grid" : groupCamViewRaw;
 
   const copyListRows: ReadonlyArray<{
     descId: string;
@@ -370,7 +364,7 @@ function renderBaselineInterfaceSection(
     <div class="card-content settings-list">
       <h4 class="subsection-title">${store.t("batch.sub_home_screen")}</h4>
       ${h.renderSpecSwitch("home_screen_enabled", cfg.home_screen_enabled)}
-      ${h.renderSpecSelect("start_screen", cfg.start_screen, homeScreenEnabled ? undefined : ["Home"])}
+      ${h.renderSpecSelect("start_screen", cfg.start_screen, homeScreenEnabled ? undefined : ["home"])}
       ${homeScreenEnabled ? h.renderSpecSelect("return_to_home_timeout", cfg.return_to_home_timeout) : nothing}
       ${homeScreenEnabled
         ? html`${h.renderSpecSwitch("home_show_time", cfg.home_show_time)}
@@ -420,13 +414,7 @@ function renderBaselineInterfaceSection(
 
       <h4 class="subsection-title">${store.t("batch.sub_calendar")}</h4>
       ${h.renderSpecSelect("calendar_default_tab", cfg.calendar_default_tab)}
-      ${h.renderLabeledSelect(
-        "calendar_lookahead_days",
-        snapCalendarLookaheadDays(cfg.calendar_lookahead_days ?? 30),
-        lookaheadOptions,
-        "30",
-        true,
-      )}
+      ${h.renderSpecSelect("calendar_lookahead_days", cfg.calendar_lookahead_days)}
       ${h.renderSpecSelect("calendar_week_start", cfg.calendar_week_start)}
 
       <h4 class="subsection-title">${store.t("batch.sub_music")}</h4>
@@ -451,8 +439,8 @@ function renderBaselineInterfaceSection(
                 gid,
                 val
                   ? { camera_pinned_entity: val }
-                  : cfg.camera_default_view === "Pinned"
-                    ? { camera_pinned_entity: "", camera_default_view: "Grid" }
+                  : cfg.camera_default_view === "pinned"
+                    ? { camera_pinned_entity: "", camera_default_view: "grid" }
                     : { camera_pinned_entity: "" },
               ),
           })
@@ -467,9 +455,9 @@ function renderBaselineInterfaceSection(
         value: groupCamViewCur,
         rawOptions: camViewOpts.map((opt) => ({
           value: opt,
-          disabled: opt === "Pinned" && !groupPinnedCam,
+          disabled: opt === "pinned" && !groupPinnedCam,
           label:
-            opt === "Pinned" && groupPinnedCam
+            opt === "pinned" && groupPinnedCam
               ? store.t("dialogs.camera_default_pinned_option", { camera: groupPinnedLabel })
               : store.tPrefOption("camera_default_view", opt),
         })),

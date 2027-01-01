@@ -204,24 +204,31 @@ async def test_multi_panel_alarms_studio_backup_repairs_and_per_panel_pin(
             {"entity_id": "alarm_control_panel.guest_house", "code": "2580"}
         ]
 
-        # Alias "home_hub.alarm" targets primary panel (alarm_entities[0]) with native numeric PIN
+        # Primary panel (alarm_entities[0]) disarms with native numeric PIN; retired "home_hub.alarm" alias is blocked
         disarm_calls.clear()
         good_main_pin = wrap_pin_code(
             coord.transport.pin_key_id,
             coord.transport.pin_key_bytes,
             3,
-            "home_hub.alarm",
+            "alarm_control_panel.main_house",
             "disarm",
             "4321",
         )
         await sys_obj.rpc_dispatcher.async_dispatch(
             coord,
             "area_action",
-            {"entity_id": "home_hub.alarm", "action": "disarm", "code": good_main_pin},
+            {"entity_id": "alarm_control_panel.main_house", "action": "disarm", "code": good_main_pin},
         )
         assert disarm_calls == [
             {"entity_id": "alarm_control_panel.main_house", "code": "4321"}
         ]
+        with pytest.raises(ServiceValidationError) as exc_retired_alias:
+            await sys_obj.rpc_dispatcher.async_dispatch(
+                coord,
+                "area_action",
+                {"entity_id": "home_hub.alarm", "action": "arm_home"},
+            )
+        assert exc_retired_alias.value.translation_key == "security_action_blocked"
 
         # Backup export/restore preserves alarm_entities
         bundle = build_backup_bundle(hass, "system", [coord])

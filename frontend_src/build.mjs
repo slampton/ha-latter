@@ -91,7 +91,7 @@ async function loadEnLocaleData(frontendDir) {
   }
   return {
     enStrings: mod.EN_STRINGS,
-    prefLabels: mod.PREF_LABELS ?? null,
+    nonPrefLabels: mod.NON_PREF_LABELS ?? null,
     prefOptionLabels: mod.PREF_OPTION_LABELS ?? null,
   };
 }
@@ -271,7 +271,7 @@ export async function buildBundles(frontendDir, { skipTsc = false } = {}) {
     verifyEsmSyntax(f.text, f.name);
   }
   verifyEsmSyntax(mdiBundle, "latter-studio-mdi.js");
-  const { enStrings, prefLabels, prefOptionLabels } = await loadEnLocaleData(frontendDir);
+  const { enStrings, nonPrefLabels, prefOptionLabels } = await loadEnLocaleData(frontendDir);
 
   return {
     bundle: entryFile.text,
@@ -282,7 +282,7 @@ export async function buildBundles(frontendDir, { skipTsc = false } = {}) {
     mdiBuf,
     mdiDigest,
     enStrings,
-    prefLabels,
+    nonPrefLabels,
     prefOptionLabels,
     metafile,
     srcModuleCount,
@@ -383,12 +383,12 @@ if (isMainCli) {
         mdiBuf,
         mdiDigest,
         enStrings,
-        prefLabels,
+        nonPrefLabels,
         prefOptionLabels,
         metafile,
         srcModuleCount,
       } = built;
-      const i18nData = { enStrings, prefLabels, prefOptionLabels };
+      const i18nData = { enStrings, nonPrefLabels, prefOptionLabels };
       const allBuiltBundles = [
         ...emittedFiles.map((f) => ({
           label: `custom_components/latter/frontend/${f.name}`,

@@ -73,15 +73,15 @@ function expandDevicePrefPatch(
 ): Record<string, unknown> {
   const expanded: Record<string, unknown> = { ...rawPatch };
   if (rawPatch.home_screen_enabled === false) {
-    const effStart = String(rawPatch.start_screen ?? currentCfg.start_screen ?? "Home");
-    if (effStart === "Home") {
-      expanded.start_screen = "Time App";
+    const effStart = String(rawPatch.start_screen ?? currentCfg.start_screen ?? "home");
+    if (effStart === "home") {
+      expanded.start_screen = "time_app";
     }
   }
   if (
-    rawPatch.native_ble_tracking === true &&
+    rawPatch.ble_beacon_enabled === true &&
     !("ble_auto_switch" in rawPatch) &&
-    currentCfg.native_ble_tracking === false
+    currentCfg.ble_beacon_enabled === false
   ) {
     expanded.ble_auto_switch = true;
   }

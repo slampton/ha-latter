@@ -349,9 +349,12 @@ export class ToolsController implements ToolsControllerContract {
     if (targetScope === "device" && !targetSubentryId) return;
     this.store.modalError = "";
     this.store.clearFieldError("latter-cw-hex");
+    const rawDevHex =
+      this.store.state?.config?.theme_color_hex ??
+      this.store.entity.getPref("theme_color_hex")?.value;
     const initial =
-      targetScope === "device" && isValidHexColor(this.store.state?.config?.device_custom_color)
-        ? String(this.store.state?.config?.device_custom_color).toUpperCase()
+      targetScope === "device" && isValidHexColor(typeof rawDevHex === "string" ? rawDevHex : null)
+        ? String(rawDevHex).toUpperCase()
         : defaultThemeHex(this.store.host);
     this.store.colorWheelModal = {
       open: true,

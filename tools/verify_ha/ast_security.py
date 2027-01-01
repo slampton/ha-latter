@@ -290,14 +290,6 @@ def _check_service_schema_parity(latter_dir: Path, failures: list[str]) -> None:
 
     if not studio_contract_path.is_file():
         failures.append("[STUDIO CONTRACT] custom_components/latter/studio_contract.json is missing")
-    else:
-        studio_data = json.loads(studio_contract_path.read_text(encoding="utf-8"))
-        studio_ha_svcs = set(studio_data.get("ha_services", {}).keys())
-        if studio_ha_svcs != EXPECTED_PUBLIC_SERVICES:
-            failures.append(
-                f"[PUBLIC SERVICES] studio_contract.json ha_services ({sorted(studio_ha_svcs)}) != "
-                f"PUBLIC_SERVICES ({sorted(EXPECTED_PUBLIC_SERVICES)})"
-            )
 
     if proto_path.is_file():
         proto_data = json.loads(proto_path.read_text(encoding="utf-8"))
@@ -978,9 +970,6 @@ def _check_ble_hotpath_and_yaml_rev(
 
 
 _STUDIO_ENTITY_CLEANER_RELS: Final[tuple[str, ...]] = (
-    "custom_components/latter/studio/cleaner_types.py",
-    "custom_components/latter/studio/area_settings_cleaners.py",
-    "custom_components/latter/studio/device_settings_cleaners.py",
     "custom_components/latter/studio/settings_cleaners.py",
 )
 

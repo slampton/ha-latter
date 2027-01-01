@@ -25,12 +25,12 @@ class TestLiveConditionalRows(unittest.TestCase):
               esphome: { sections: [{ id: "voice", title: "voice", items: [{ entity_id: "select.x_wake_word_mode", domain: "select", name: "Wake word mode", state }] }] },
             });
             const out = {};
-            pending.set("sub_x:select.x_wake_word_mode", { subentryId: "sub_x", state: "Always On", previousValue: "Disabled", seq: 1, inFlightCount: 0, expires: Date.now() + 5000 });
-            let p = payload("Disabled");
+            pending.set("sub_x:select.x_wake_word_mode", { subentryId: "sub_x", state: "always_on", previousValue: "disabled", seq: 1, inFlightCount: 0, expires: Date.now() + 5000 });
+            let p = payload("disabled");
             overlayPendingEntityStates(p, pending);
             out.staleAnswer = p.esphome.sections[0].items[0].state;
             out.stillPending = pending.size;
-            p = payload("Always On");
+            p = payload("always_on");
             overlayPendingEntityStates(p, pending);
             out.confirmed = p.esphome.sections[0].items[0].state;
             out.clearedAfterConfirm = pending.size;
@@ -38,8 +38,8 @@ class TestLiveConditionalRows(unittest.TestCase):
             p = { subentry_id: "sub_x", esphome: { sections: [{ id: "sound", title: "sound", items: [{ entity_id: "number.x_volume", domain: "number", name: "Volume", state: "70.0" }] }] } };
             overlayPendingEntityStates(p, pending);
             out.numericMatch = pending.size;
-            pending.set("sub_x:select.x_wake_word_mode", { subentryId: "sub_x", state: "Always On", previousValue: "Disabled", seq: 3, inFlightCount: 0, expires: Date.now() - 1 });
-            p = payload("Disabled");
+            pending.set("sub_x:select.x_wake_word_mode", { subentryId: "sub_x", state: "always_on", previousValue: "disabled", seq: 3, inFlightCount: 0, expires: Date.now() - 1 });
+            p = payload("disabled");
             overlayPendingEntityStates(p, pending);
             out.expired = [p.esphome.sections[0].items[0].state, pending.size];
             process.stdout.write(JSON.stringify(out));
@@ -48,12 +48,12 @@ class TestLiveConditionalRows(unittest.TestCase):
         self.assertEqual(
             got,
             {
-                "staleAnswer": "Always On",
+                "staleAnswer": "always_on",
                 "stillPending": 1,
-                "confirmed": "Always On",
+                "confirmed": "always_on",
                 "clearedAfterConfirm": 0,
                 "numericMatch": 0,
-                "expired": ["Disabled", 0],
+                "expired": ["disabled", 0],
             },
         )
 
@@ -304,7 +304,7 @@ class TestStudioInteractiveFlows(unittest.TestCase):
                 kind: "device",
                 device_slug: "mobile_assistant",
                 device_group: "custom",
-                native_ble_tracking: true,
+                ble_beacon_enabled: true,
               },
               live: {
                 timer_running: true,
@@ -327,7 +327,7 @@ class TestStudioInteractiveFlows(unittest.TestCase):
 
             store.groups.stageBatchSetting("bedtime_active", true);
             const detachBedtimeOnly = store.groups.previewBatchDetachmentCount();
-            store.groups.stageBatchSetting("tap_to_wake", "Double Tap");
+            store.groups.stageBatchSetting("tap_to_wake", "double_tap");
             const detachWithPolicy = store.groups.previewBatchDetachmentCount();
             store.groups.resetBatchDraft();
 

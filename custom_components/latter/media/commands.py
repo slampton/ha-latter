@@ -465,7 +465,7 @@ def _resolve_podcast_start_item(
         return None
     get_pref = getattr(coordinator, "get_device_pref", None)
     pod_sort = str(get_pref("podcast_sort_order") or "").strip().lower() if callable(get_pref) else ""
-    return None if pod_sort == "oldest on top" else "latest"
+    return None if pod_sort == "oldest_on_top" else "latest"
 
 
 async def _async_execute_play_slot_command(

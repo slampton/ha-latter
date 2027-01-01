@@ -352,7 +352,7 @@ def commit_snapshot_locked(
 
 
 def _encode_opened_original_image(img: Image.Image) -> tuple[bytes, int, int]:
-    """Validate, EXIF-transpose, downscale to `<= 1600 px` long edge, and encode Baseline JPEG."""
+    """Validate, EXIF-transpose, downscale to `<= MAX_ORIGINAL_LONG_EDGE` long edge, and encode Baseline JPEG."""
     validate_pil_image_dimensions(img)
     if img.format == "JPEG":
         draft_dim = MAX_ORIGINAL_LONG_EDGE * 2

@@ -413,7 +413,7 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
     !hasPin &&
     (curPinPolicy === "require_pin" ||
       effectivePinPolicy === "require_pin" ||
-      (showSettingsAccessPolicy && curSettingsAccessPolicy === "Require PIN"));
+      (showSettingsAccessPolicy && curSettingsAccessPolicy === "require_pin"));
   const hasOpenInHa = Boolean(links.esphome_device_id || links.latter_device_id);
 
   return html`<section id="view-system">
@@ -657,7 +657,7 @@ export function renderDeviceSystemView(store: StudioStore): TemplateResult {
                         disabled: !canWriteDevices,
                         value: settingsAccessOptions.includes(curSettingsAccessPolicy)
                           ? curSettingsAccessPolicy
-                          : settingsAccessOptions[0] || "Open",
+                          : settingsAccessOptions[0] || "open",
                         rawOptions: settingsAccessOptions.map((opt) => ({
                           value: opt,
                           label: store.tPrefOption("settings_access_policy", opt),

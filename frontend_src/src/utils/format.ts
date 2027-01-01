@@ -39,8 +39,8 @@ const REL_TIME_FMT_CACHE = new Map<string, Intl.RelativeTimeFormat>();
 const DATE_TIME_FMT_CACHE = new Map<string, Intl.DateTimeFormat>();
 const CLOCK_FMT_CACHE = new Map<string, Intl.DateTimeFormat>();
 const COLLATOR_CACHE = new Map<string, Intl.Collator>();
-const DEFAULT_TIME_FMT_CACHE = new Map<string, "24-Hour" | "12-Hour (AM/PM)">();
-const FIRST_WEEKDAY_CACHE = new Map<string, "Sunday" | "Monday">();
+const DEFAULT_TIME_FMT_CACHE = new Map<string, "24h" | "12h">();
+const FIRST_WEEKDAY_CACHE = new Map<string, "sunday" | "monday">();
 const UTF8_ENCODER = typeof TextEncoder !== "undefined" ? new TextEncoder() : null;
 const NUMERIC_PART_TYPES = new Set([
   "minusSign",
@@ -156,19 +156,19 @@ function resolveHour12(hass: HomeAssistant | null | undefined): boolean | undefi
 
 export function defaultLocaleTimeFormat(
   hass: HomeAssistant | null | undefined,
-): "24-Hour" | "12-Hour (AM/PM)" {
+): "24h" | "12h" {
   const tf = getLocaleObj(hass)?.time_format;
-  if (tf === "24") return "24-Hour";
-  if (tf === "am_pm") return "12-Hour (AM/PM)";
+  if (tf === "24") return "24h";
+  if (tf === "am_pm") return "12h";
   const lang = getLocaleObj(hass)?.language || hass?.language || "";
   const cacheKey = lang || "sys";
   const cached = DEFAULT_TIME_FMT_CACHE.get(cacheKey);
   if (cached) return cached;
-  let result: "24-Hour" | "12-Hour (AM/PM)" = "12-Hour (AM/PM)";
+  let result: "24h" | "12h" = "12h";
   try {
     const hour12 = new Intl.DateTimeFormat(lang || undefined, { hour: "numeric" }).resolvedOptions().hour12;
     if (hour12 === false) {
-      result = "24-Hour";
+      result = "24h";
     }
   } catch {
     // Fall back to 12-hour wire token when Intl options are unavailable.
@@ -255,14 +255,14 @@ function getDateTimeFormatter(
   return setBoundedCache(DATE_TIME_FMT_CACHE, key, new Intl.DateTimeFormat(locale, opts));
 }
 
-export function hassFirstWeekday(hass?: HomeAssistant | null): "Sunday" | "Monday" {
+export function hassFirstWeekday(hass?: HomeAssistant | null): "sunday" | "monday" {
   const fw = String(getLocaleObj(hass)?.first_weekday || "language").toLowerCase();
-  if (fw === "monday") return "Monday";
-  if (fw === "sunday") return "Sunday";
+  if (fw === "monday") return "monday";
+  if (fw === "sunday") return "sunday";
   const lang = hassLanguage(hass);
   const cached = FIRST_WEEKDAY_CACHE.get(lang);
   if (cached) return cached;
-  let result: "Sunday" | "Monday" = "Sunday";
+  let result: "sunday" | "monday" = "sunday";
   try {
     const loc = new Intl.Locale(lang) as Intl.Locale & {
       getWeekInfo?: () => { firstDay?: number };
@@ -270,10 +270,10 @@ export function hassFirstWeekday(hass?: HomeAssistant | null): "Sunday" | "Monda
     };
     const firstDay = loc.getWeekInfo?.()?.firstDay ?? loc.weekInfo?.firstDay;
     if (firstDay === 1) {
-      result = "Monday";
+      result = "monday";
     }
   } catch {
-    // Default to Sunday when Intl.Locale weekInfo is unavailable.
+    // Default to sunday when Intl.Locale weekInfo is unavailable.
   }
   return setBoundedCache(FIRST_WEEKDAY_CACHE, lang, result);
 }
@@ -826,12 +826,6 @@ export function parseBoolPref(raw: unknown, fallback: boolean): boolean {
     return !["", "0", "false", "off", "disabled"].includes(raw.trim().toLowerCase());
   }
   return Boolean(raw);
-}
-
-export function snapCalendarLookaheadDays(raw: unknown): number {
-  const n = Number(raw);
-  if (!Number.isFinite(n)) return 30;
-  return n <= 10 ? 7 : n <= 21 ? 14 : n <= 45 ? 30 : 60;
 }
 
 /**

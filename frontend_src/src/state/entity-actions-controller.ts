@@ -1100,9 +1100,9 @@ export class EntityController implements EntityControllerContract {
 
   applyDeviceCustomColor(hex: string, switchAccentColor = true): void {
     if (!isValidHexColor(hex)) return;
-    this.stageDeviceSetting("device_custom_color", hex.toUpperCase());
+    this.stageDeviceSetting("theme_color_hex", hex.toUpperCase());
     if (switchAccentColor) {
-      this.stageDeviceSetting("accent_color", "Custom");
+      this.stageDeviceSetting("accent_color", "custom");
     }
   }
 

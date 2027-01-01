@@ -77,11 +77,11 @@ function shouldShowBatchCutoffControl(
   const sensCtrl = systemControls.find((c) => c.pref_key === meta.sensKey);
   if (!sensCtrl) return false;
   const sensEff = store.groups.getEffectiveBatchValue(sensCtrl);
-  if (sensEff.staged) return sensEff.value === "Custom";
-  if (!sensEff.mixed) return sensEff.value === "Custom";
+  if (sensEff.staged) return sensEff.value === "custom";
+  if (!sensEff.mixed) return sensEff.value === "custom";
   return store.groups
     .filteredControlTargets(sensCtrl)
-    .some((target) => String(target.state) === "Custom");
+    .some((target) => String(target.state) === "custom");
 }
 
 function formatBatchSelectOptionLabel(
@@ -142,7 +142,7 @@ function renderBatchControlRow(
       : undefined;
   const autoBrtEff = autoBrtCtrl ? store.groups.getEffectiveBatchValue(autoBrtCtrl) : null;
   const isUnanimousAmbient = Boolean(
-    autoBrtEff && (autoBrtEff.staged || !autoBrtEff.mixed) && autoBrtEff.value === "Ambient Light",
+    autoBrtEff && (autoBrtEff.staged || !autoBrtEff.mixed) && autoBrtEff.value === "ambient_light",
   );
   const label =
     isUnanimousAmbient && prefKey === "day_brightness"

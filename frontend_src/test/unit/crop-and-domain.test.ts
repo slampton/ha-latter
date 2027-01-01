@@ -177,26 +177,34 @@ describe("crop-math, alarms, world-clocks, MDI catalog & combobox ranking", () =
   it("maintains 7,447-icon MDI firmware parity, solid route preview icons, style filters, synonyms, and STUDIO_REV contract", () => {
     assert.ok(Number.isInteger(STUDIO_REV) && STUDIO_REV >= 1);
     assert.deepEqual(DEVICE_PREF_SPECS_MAP.home_clock_tap_action?.options, [
-      "Time App",
-      "Clock Face",
-      "None",
+      "time_app",
+      "clock_face",
+      "none",
     ]);
     assert.deepEqual(DEVICE_PREF_SPECS_MAP.home_date_tap_action?.options, [
-      "Day View",
-      "Overview",
-      "None",
+      "day_view",
+      "overview",
+      "none",
     ]);
     assert.deepEqual(DEVICE_PREF_SPECS_MAP.home_weather_tap_action?.options, [
-      "Current Weather",
-      "5-Day Forecast",
-      "None",
+      "current_weather",
+      "forecast_5d",
+      "none",
+    ]);
+    assert.equal(DEVICE_PREF_SPECS_MAP.calendar_lookahead_days?.domain, "select");
+    assert.equal(DEVICE_PREF_SPECS_MAP.calendar_lookahead_days?.default, "14");
+    assert.deepEqual(DEVICE_PREF_SPECS_MAP.calendar_lookahead_days?.options, [
+      "7",
+      "14",
+      "30",
+      "60",
     ]);
     assert.equal(DEVICE_PREF_SPECS_MAP.home_show_battery?.capability, "battery");
     const glassSpec = DEVICE_PREF_SPECS_MAP.glass_style;
     assert.ok(glassSpec);
     assert.equal(glassSpec.domain, "select");
-    assert.equal(glassSpec.default, "Auto");
-    assert.deepEqual(glassSpec.options, ["Auto", "Clear", "Dark"]);
+    assert.equal(glassSpec.default, "auto");
+    assert.deepEqual(glassSpec.options, ["auto", "clear", "dark"]);
     assert.equal(glassSpec.section, "display");
     assert.equal(glassSpec.group_tier, "display");
     assert.equal(glassSpec.capability, "always");
@@ -237,8 +245,8 @@ describe("crop-math, alarms, world-clocks, MDI catalog & combobox ranking", () =
     assert.ok(NATIVE_DOCK_APP_TOKENS.includes("app:calendar"));
     assert.equal(NATIVE_DOCK_CONFIG_APP_MAP["app:cameras"], "cameras");
     assert.equal(NATIVE_DOCK_CONFIG_APP_MAP["app:weather"], "weather");
-    assert.equal(START_SCREEN_CONFIG_APP_MAP.Cameras, "cameras");
-    assert.equal(START_SCREEN_CONFIG_APP_MAP.Weather, "weather");
+    assert.equal(START_SCREEN_CONFIG_APP_MAP.cameras, "cameras");
+    assert.equal(START_SCREEN_CONFIG_APP_MAP.weather, "weather");
 
     assert.deepEqual(
       SHORTCUT_BADGE_STYLES_CATALOG.map((c) => c.token),

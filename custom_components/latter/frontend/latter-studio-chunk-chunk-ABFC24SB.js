@@ -1,0 +1,2 @@
+// AUTO-GENERATED FILE — DO NOT EDIT DIRECTLY.
+import{a as o}from"./latter-studio-chunk-chunk-J56WCRRA.js";var n=o`:host{display:block;box-sizing:border-box;min-inline-size:0}:host([hidden]){display:none}*{box-sizing:border-box}.hidden{display:none!important}h1,h2,h3,h4,p{margin:0}code,.mono{font-family:var(--studio-font-code);font-size:var(--studio-font-secondary)}a{color:var(--studio-btn-tonal-text)}dialog:modal,dialog::backdrop{overscroll-behavior:contain}`;export{n as a};

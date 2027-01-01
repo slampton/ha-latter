@@ -32,11 +32,11 @@ describe("group-overlay, URL routing & pending entity state controllers", () => 
     assert.equal(payload.config.device_group, "wall_panels");
 
     // 3. Editing `clock_face` (`group_tier: "interface"`) when `include_interface: false` keeps group
-    applyDevicePatchToPayload(payload, { clock_face: "Split-Flap" });
+    applyDevicePatchToPayload(payload, { clock_face: "split_flap" });
     assert.equal(payload.config.device_group, "wall_panels");
 
     // 4. Editing `wake_word_mode` (`group_tier: "behavior"`) away from baseline detaches to `"custom"`
-    applyDevicePatchToPayload(payload, { wake_word_mode: "Disabled" });
+    applyDevicePatchToPayload(payload, { wake_word_mode: "disabled" });
     assert.equal(payload.config.device_group, "custom");
     assert.equal(
       payload.system_devices.find((d) => d.subentry_id === "sub_desk")?.device_group,
@@ -46,11 +46,11 @@ describe("group-overlay, URL routing & pending entity state controllers", () => 
     // 5. Reassigning `device_group: "wall_panels"` overlays enforced baseline values back onto config
     applyDevicePatchToPayload(payload, { device_group: "wall_panels" });
     assert.equal(payload.config.device_group, "wall_panels");
-    assert.equal(payload.config.wake_word_mode, "Always On");
+    assert.equal(payload.config.wake_word_mode, "always_on");
 
-    // 6. Single-App Mode (`home_screen_enabled: false`) coerces `start_screen: "Home"` -> `"Time App"`
+    // 6. Single-App Mode (`home_screen_enabled: false`) coerces `start_screen: "home"` -> `"time_app"`
     applyDevicePatchToPayload(payload, { home_screen_enabled: false });
-    assert.equal(payload.config.start_screen, "Time App");
+    assert.equal(payload.config.start_screen, "time_app");
   });
 
   it("overlays pending entity states, blank draft slots, and capability gates accurately", () => {
@@ -167,7 +167,7 @@ describe("group-overlay, URL routing & pending entity state controllers", () => 
         bedtime_brightness: 15,
         screensaver_brightness: 0,
         alert_volume: 80,
-        tap_to_wake: "Single Tap",
+        tap_to_wake: "single_tap",
       },
       device_groups: [
         {
@@ -181,7 +181,7 @@ describe("group-overlay, URL routing & pending entity state controllers", () => 
             bedtime_brightness: 15,
             screensaver_brightness: 0,
             alert_volume: 80,
-            tap_to_wake: "Single Tap",
+            tap_to_wake: "single_tap",
           },
         },
       ],
@@ -189,7 +189,7 @@ describe("group-overlay, URL routing & pending entity state controllers", () => 
         { key: "day_brightness", group_tier: null, value: 90 },
         { key: "screensaver_brightness", group_tier: "display", value: 0 },
         { key: "alert_volume", group_tier: null, value: 80 },
-        { key: "tap_to_wake", group_tier: "behavior", value: "Single Tap" },
+        { key: "tap_to_wake", group_tier: "behavior", value: "single_tap" },
       ],
       system_devices: [{ subentry_id: "sub_desk", device_group: "handhelds" }],
     } as unknown as StudioStatePayload;
@@ -197,10 +197,10 @@ describe("group-overlay, URL routing & pending entity state controllers", () => 
       day_brightness: 55,
       alert_volume: 60,
       screensaver_brightness: 25,
-      native_ble_tracking: false,
+      ble_beacon_enabled: false,
     });
     assert.equal(payload.config?.device_group, "handhelds");
-    applyDevicePatchToPayload(payload, { tap_to_wake: "Double Tap" });
+    applyDevicePatchToPayload(payload, { tap_to_wake: "double_tap" });
     assert.equal(payload.config?.device_group, "custom");
 
     // 3. Device System view renders settings_access_policy & missing-PIN warning alert
@@ -209,7 +209,7 @@ describe("group-overlay, URL routing & pending entity state controllers", () => 
       config: {
         device_slug: "desk_panel",
         security_pin_policy: "auto",
-        settings_access_policy: "Require PIN",
+        settings_access_policy: "require_pin",
         has_security_pin: false,
       } as StudioStatePayload["config"],
       live: { effective_security_pin_policy: "allow" },
@@ -411,15 +411,15 @@ describe("group-overlay, URL routing & pending entity state controllers", () => 
     assert.equal(store.pendingEntityStates.has(`sub_desk:${speakerEid}`), false);
   });
 
-  it("rolls back all expanded device_group keys (protecting newer edits) and mirrors native_ble_tracking -> ble_auto_switch", async () => {
+  it("rolls back all expanded device_group keys (protecting newer edits) and mirrors ble_beacon_enabled -> ble_auto_switch", async () => {
     const { store } = createHeadlessStore({
       config: {
         device_slug: "desk_assistant",
         device_group: "custom",
-        wake_word_mode: "Always On",
-        tap_to_wake: "Always On",
-        pickup_to_wake: "Enabled",
-        native_ble_tracking: false,
+        wake_word_mode: "always_on",
+        tap_to_wake: "single_tap",
+        pickup_to_wake: "always_on",
+        ble_beacon_enabled: false,
         ble_auto_switch: false,
       } as StudioStatePayload["config"],
       device_prefs: [
@@ -429,8 +429,8 @@ describe("group-overlay, URL routing & pending entity state controllers", () => 
           section: "voice",
           group_tier: "behavior",
           domain: "select",
-          value: "Always On",
-          options: ["Always On", "Docked Only", "Disabled"],
+          value: "always_on",
+          options: ["always_on", "docked_only", "disabled"],
         },
         {
           key: "tap_to_wake",
@@ -438,8 +438,8 @@ describe("group-overlay, URL routing & pending entity state controllers", () => 
           section: "power",
           group_tier: "behavior",
           domain: "select",
-          value: "Always On",
-          options: ["Always On", "Docked Only", "Never"],
+          value: "single_tap",
+          options: ["single_tap", "docked_only", "disabled"],
         },
         {
           key: "pickup_to_wake",
@@ -447,8 +447,8 @@ describe("group-overlay, URL routing & pending entity state controllers", () => 
           section: "power",
           group_tier: "behavior",
           domain: "select",
-          value: "Enabled",
-          options: ["Enabled", "Disabled"],
+          value: "always_on",
+          options: ["always_on", "disabled"],
         },
       ],
     });
@@ -465,7 +465,7 @@ describe("group-overlay, URL routing & pending entity state controllers", () => 
       }
       if (
         msg.command === "save_device_config" &&
-        ((msg.payload as { config?: Record<string, unknown> })?.config?.native_ble_tracking ===
+        ((msg.payload as { config?: Record<string, unknown> })?.config?.ble_beacon_enabled ===
           true)
       ) {
         return Promise.reject(new Error("ble save failed"));
@@ -481,34 +481,34 @@ describe("group-overlay, URL routing & pending entity state controllers", () => 
     // Switch device_group custom -> pocket_carry (expands wake_word_mode, tap_to_wake, pickup_to_wake)
     store.entity.stageDeviceSetting("device_group", "pocket_carry", undefined, 0);
     assert.equal(store.state?.config.device_group, "pocket_carry");
-    assert.equal(store.state?.config.wake_word_mode, "Docked Only");
-    assert.equal(store.state?.config.tap_to_wake, "Docked Only");
-    assert.equal(store.state?.config.pickup_to_wake, "Disabled");
+    assert.equal(store.state?.config.wake_word_mode, "docked_only");
+    assert.equal(store.state?.config.tap_to_wake, "docked_only");
+    assert.equal(store.state?.config.pickup_to_wake, "disabled");
 
     const flushPromise = store.entity.flushDeviceBucket("sub_desk");
     await Promise.resolve();
     // While Call 1 is in-flight, user edits tap_to_wake to a newer value
-    store.entity.stageDeviceSetting("tap_to_wake", "Never", undefined, 0);
-    assert.equal(store.state?.config.tap_to_wake, "Never");
+    store.entity.stageDeviceSetting("tap_to_wake", "disabled", undefined, 0);
+    assert.equal(store.state?.config.tap_to_wake, "disabled");
 
     rejectGroupSave(new Error("group save failed"));
     await flushPromise;
 
     // Failed expanded keys roll back; newer tap_to_wake edit is preserved
     assert.equal(store.state?.config.device_group, "custom");
-    assert.equal(store.state?.config.wake_word_mode, "Always On");
-    assert.equal(store.state?.config.pickup_to_wake, "Enabled");
-    assert.equal(store.state?.config.tap_to_wake, "Never");
+    assert.equal(store.state?.config.wake_word_mode, "always_on");
+    assert.equal(store.state?.config.pickup_to_wake, "always_on");
+    assert.equal(store.state?.config.tap_to_wake, "disabled");
 
     // Flush the newer tap_to_wake edit so bucket is clean
     await store.entity.flushDeviceBucket("sub_desk");
 
-    // native_ble_tracking false -> true optimistically enables ble_auto_switch, and rolls both back on failure
-    store.entity.stageDeviceSetting("native_ble_tracking", true, undefined, 0);
-    assert.equal(store.state?.config.native_ble_tracking, true);
+    // ble_beacon_enabled false -> true optimistically enables ble_auto_switch, and rolls both back on failure
+    store.entity.stageDeviceSetting("ble_beacon_enabled", true, undefined, 0);
+    assert.equal(store.state?.config.ble_beacon_enabled, true);
     assert.equal(store.state?.config.ble_auto_switch, true);
     await store.entity.flushDeviceBucket("sub_desk");
-    assert.equal(store.state?.config.native_ble_tracking, false);
+    assert.equal(store.state?.config.ble_beacon_enabled, false);
     assert.equal(store.state?.config.ble_auto_switch, false);
   });
 

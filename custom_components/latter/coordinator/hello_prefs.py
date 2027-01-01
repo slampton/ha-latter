@@ -17,12 +17,12 @@ from ..areas.telemetry import bind_coordinator_area_listeners
 from ..const import (
     CONF_AREA_PINNED_ENTITIES,
     CONF_BLE_AREA_SIGNATURES,
+    CONF_BLE_BEACON_ENABLED,
     CONF_BLE_BEACON_UUID,
     CONF_BLE_CATEGORY,
     CONF_BLE_TARGET_ADDRESS,
     CONF_CAMERA_ENTITIES,
     CONF_DEFAULT_AREA,
-    CONF_DEVICE_CUSTOM_COLOR,
     CONF_DEVICE_GROUP,
     CONF_DEVICE_GROUPS,
     CONF_DEVICE_SLUG,
@@ -30,12 +30,9 @@ from ..const import (
     CONF_DOCK_ITEMS,
     CONF_DOORBELL_NOISE_REDUCTION,
     CONF_ESPHOME_DEVICE_ID,
-    CONF_GAMES_ITEMS,
-    CONF_NATIVE_BLE_TRACKING,
     CONF_PINNED_ITEMS,
     CONF_PINNED_PAGE_TITLES,
     CONF_SYSTEM_BLE_UUID,
-    CONF_TOOLS_ITEMS,
 )
 from ..doorbell import bind_coordinator_doorbell_listener
 from ..groups.device_groups import resolve_effective_device_group
@@ -111,7 +108,7 @@ from .prefs_accessors import (
     resolve_pinned_page_titles,
     resolve_remote_entities_list,
     resolve_remote_groups,
-    resolve_screensaver_cameras_wire,
+    resolve_screensaver_cameras,
     resolve_security_pin_hash,
     resolve_system_broadcast_speakers,
     resolve_thermostat_entities,
@@ -438,12 +435,11 @@ class CoordinatorPrefs:
         self,
         power_state: Any,
         brightness_pct: Any,
-        screensaver_active: Any = None,
         remote_active: Any = None,
     ) -> None:
         """Apply live `display_state` RPC telemetry (`0`=awake, `1`=screensaver, `2`=off)."""
         next_power = resolve_next_display_power(
-            self.display_power_state, power_state, screensaver_active
+            self.display_power_state, power_state
         )
         next_bri = self.display_brightness_pct
         if brightness_pct is not None and not isinstance(brightness_pct, bool):
@@ -747,20 +743,14 @@ class CoordinatorPrefs:
                         bump_prefs_seq=False,
                         mark_applied=True,
                     )
-                    ble_tracking_changed = CONF_NATIVE_BLE_TRACKING in cleaned
+                    ble_tracking_changed = CONF_BLE_BEACON_ENABLED in cleaned
                     if not ble_tracking_changed:
                         self.mark_options_applied()
             self.prefs_seq = max(
                 1, dev_seq + (1 if incoming_prefs and dev_seq > 0 else 0)
             )
             cur_sub = self._coord.live_subentry_data()
-            for key in (
-                *DEVICE_PREF_KEYS,
-                CONF_NATIVE_BLE_TRACKING,
-                CONF_DEVICE_CUSTOM_COLOR,
-                CONF_TOOLS_ITEMS,
-                CONF_GAMES_ITEMS,
-            ):
+            for key in DEVICE_PREF_KEYS:
                 if key in cur_sub:
                     self.prefs_key_seq.setdefault(key, self.prefs_seq)
             self._persist_subentry_version_metadata()
@@ -797,7 +787,7 @@ class CoordinatorPrefs:
                     bump_prefs_seq=False,
                     mark_applied=True,
                 )
-                ble_tracking_changed = CONF_NATIVE_BLE_TRACKING in cleaned
+                ble_tracking_changed = CONF_BLE_BEACON_ENABLED in cleaned
                 if not ble_tracking_changed:
                     self.mark_options_applied()
         if self.prefs_seq != new_seq:
@@ -808,9 +798,9 @@ class CoordinatorPrefs:
     async def async_handle_device_hello(
         self,
         boot_id: str,
-        manifest_raw: str,
+        manifest_raw: Mapping[str, Any] | None = None,
         prefs_seq: int = 0,
-        dirty_prefs: str = "",
+        dirty_prefs: Mapping[str, Any] | None = None,
         client_seq: int = 0,
     ) -> None:
         """Process firmware `device_hello`, reset boot-scoped timers on reboot, and converge prefs."""
@@ -914,7 +904,7 @@ class CoordinatorPrefs:
             prev_seq = self.prefs_seq
             needs_apply = False
             if cleaned:
-                needs_apply = CONF_NATIVE_BLE_TRACKING in cleaned
+                needs_apply = CONF_BLE_BEACON_ENABLED in cleaned
                 self.update_device_config(
                     {**self._coord.device_data, **cleaned},
                     bump_prefs_seq=True,
@@ -962,7 +952,7 @@ class CoordinatorPrefs:
     async def async_handle_set_device_prefs(
         self,
         base_seq: int,
-        changes_raw: str,
+        changes_raw: Mapping[str, Any] | None = None,
         *,
         boot_id: str = "",
         client_seq: int = 0,
@@ -1064,7 +1054,7 @@ class CoordinatorPrefs:
         ) and self._coord.transport.rpc_receiver is not None:
             self._coord.transport.rpc_receiver.rebind()
         if changed_keys is None or bool(
-            changed_keys & {CONF_BLE_BEACON_UUID, CONF_NATIVE_BLE_TRACKING}
+            changed_keys & {CONF_BLE_BEACON_UUID, CONF_BLE_BEACON_ENABLED}
         ):
             await self._coord.transport.async_push_beacon_uuid()
         if self._coord.is_cleaned_up:
@@ -1272,9 +1262,9 @@ class CoordinatorPrefs:
     def configured_screensaver_camera_grid_entities(self) -> list[str]:
         return resolve_configured_screensaver_camera_grid_entities(self._coord)
 
-    def build_screensaver_cameras_wire(self) -> str:
-        """Encode optional Camera View screensaver camera picks as '<single>|<grid_csv>'."""
-        return resolve_screensaver_cameras_wire(self._coord)
+    def build_screensaver_cameras(self) -> dict[str, Any]:
+        """Return optional Camera View screensaver camera picks as `{"single": str, "grid": list[str]}`."""
+        return resolve_screensaver_cameras(self._coord)
 
     @property
     def system_broadcast_speakers(self) -> list[str]:

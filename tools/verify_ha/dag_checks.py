@@ -21,9 +21,6 @@ STDLIB_LEAF_MODULES: Final[frozenset[str]] = frozenset(
         "protocol_policy.py",
         "protocol_shortcuts.py",
         "presence/ble_math.py",
-        "studio/cleaner_types.py",
-        "studio/area_settings_cleaners.py",
-        "studio/device_settings_cleaners.py",
         "studio/settings_cleaners.py",
     }
 )

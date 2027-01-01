@@ -147,8 +147,8 @@ async def test_studio_commands_photo_library_pools_and_media_import(
         "save_device_config",
         {
             "config": {
-                "screensaver_mode": "Always",
-                "screensaver_style": "Photo Frame",
+                "screensaver_mode": "always",
+                "screensaver_style": "photo_frame",
                 "screensaver_photo_clock": True,
                 "weather_app_background": False,
             }
@@ -307,8 +307,8 @@ async def test_studio_commands_photo_library_pools_and_media_import(
         "save_device_config",
         {
             "config": {
-                "screensaver_mode": "Docked Only",
-                "screensaver_style": "Clock Face",
+                "screensaver_mode": "docked_only",
+                "screensaver_style": "clock_face",
             }
         },
     )

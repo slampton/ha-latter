@@ -109,7 +109,7 @@ async def test_services_rbac_and_validation_errors(
         RPC_SAVE_CUSTOM_COLOR,
         {"hex_color": "33AAFF", "name": "Ocean"},
     )
-    assert coord.device_data.get("device_custom_color") == "#33AAFF"
+    assert coord.device_data.get("theme_color_hex") == "#33AAFF"
 
     with pytest.raises(ServiceValidationError) as exc_hex:
         await sys_obj.rpc_dispatcher.async_dispatch(

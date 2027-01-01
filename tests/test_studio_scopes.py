@@ -118,7 +118,7 @@ class TestShortcutPolicy(unittest.TestCase):
         ):
             self.assertEqual(protocol_specs.SHORTCUT_ROUTE_MAP[music_tok]["label"], music_lbl)
         studio_contract = protocol_specs.STUDIO_CONTRACT_DATA
-        self.assertNotIn("shortcut_action", studio_contract["ha_services"])
+        self.assertNotIn("ha_services", studio_contract)
         self.assertEqual(
             protocol_json["rpc_methods"]["shortcut_action"]["fields"],
             ["entity_id", "action", "code"],
@@ -240,9 +240,9 @@ class TestShortcutPolicy(unittest.TestCase):
     def test_media_handoff_is_one_latter_setting(self) -> None:
         protocol_json = protocol_specs.PROTOCOL_V1_DATA
         studio_contract = protocol_specs.STUDIO_CONTRACT_DATA
-        self.assertNotIn(
-            "handoff_media", studio_contract["ha_services"]["set_active_area"]["fields"]
-        )
+        self.assertNotIn("ha_services", studio_contract)
+        services_yaml = (LATTER_DIR / "services.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("handoff_media:", services_yaml)
         for rpc in ("set_active_area", "area_browse"):
             self.assertNotIn("handoff_media", protocol_json["rpc_methods"][rpc]["fields"])
         self.assertIn("area_handoff", settings.DEVICE_SETTING_KEYS)
@@ -369,7 +369,7 @@ class TestSaveScopes(unittest.TestCase):
             out["volume_overrides"],
             [{"speaker": "media_player.a", "target": "media_player.avr"}],
         )
-        self.assertEqual(out["doorbell_noise_reduction"], "strong")
+        self.assertEqual(out["doorbell_noise_reduction"], "light")
         self.assertEqual(out["custom_colors"], [{"name": "#00FF88", "hex": "#00FF88"}])
         self.assertEqual(
             out["remote_groups"],
@@ -411,7 +411,7 @@ class TestSaveScopes(unittest.TestCase):
         out = settings.clean_device_settings(
             {
                 "area_categories": " Media , light , media , PINNED ",
-                "nav_bar_overflow": "More Menu",
+                "nav_bar_overflow": "more_menu",
                 "wallpaper_cycle_minutes": -5,
                 "area_handoff": 1,
                 "assigned_person": " person.a ",
@@ -421,7 +421,7 @@ class TestSaveScopes(unittest.TestCase):
             out,
             {
                 "area_categories": "media,light,pinned",
-                "nav_bar_overflow": "More Menu",
+                "nav_bar_overflow": "more_menu",
                 "wallpaper_cycle_minutes": 0,
                 "area_handoff": True,
                 "assigned_person": "person.a",
@@ -446,8 +446,8 @@ class TestSaveScopes(unittest.TestCase):
         with self.assertRaises(settings.SettingsScopeError):
             settings.clean_device_settings({"nav_bar_overflow": "Invalid"})
         self.assertEqual(
-            settings.clean_device_settings({"device_custom_color": "#3898ff"}),
-            {"device_custom_color": "#3898FF"},
+            settings.clean_device_settings({"theme_color_hex": "#3898ff"}),
+            {"theme_color_hex": "#3898FF"},
         )
         self.assertEqual(
             settings.clean_device_settings({"device_remote_group": " group:living_tv "}),
@@ -460,7 +460,7 @@ class TestSaveScopes(unittest.TestCase):
         with self.assertRaises(settings.SettingsScopeError):
             settings.clean_device_settings({"device_remote_group": "bogus"})
         with self.assertRaises(settings.SettingsScopeError):
-            settings.clean_device_settings({"device_custom_color": "red"})
+            settings.clean_device_settings({"theme_color_hex": "red"})
         with self.assertRaises(settings.SettingsScopeError):
             settings.clean_device_settings({"area_categories": ""})
         with self.assertRaises(settings.SettingsScopeError):
@@ -600,7 +600,7 @@ class TestSaveScopes(unittest.TestCase):
         self.assertEqual(view["camera_entities"], ["camera.door"])
         self.assertEqual(view["weather_entity"], "weather.home")
         self.assertEqual(view["alarm_entities"], [])
-        self.assertEqual(view["doorbell_noise_reduction"], "strong")
+        self.assertEqual(view["doorbell_noise_reduction"], "light")
         self.assertEqual(view["ble_attenuation"], 2.2)
         self.assertEqual(view["ble_max_radius_m"], 12.0)
         self.assertEqual(view["ble_max_velocity_mps"], 3.5)

@@ -11,9 +11,9 @@ from homeassistant.setup import async_setup_component
 
 from custom_components.latter.areas.telemetry import build_area_telemetry_payload
 from custom_components.latter.const import (
+    CONF_BLE_BEACON_ENABLED,
     CONF_DEVICE_SLUG,
     CONF_ESPHOME_DEVICE_ID,
-    CONF_NATIVE_BLE_TRACKING,
     CONF_SYSTEM_BLE_UUID,
     DEFAULT_BLE_AWAY_TIMEOUT_S as AWAY_TIMEOUT_SECONDS,
     DEFAULT_BLE_BEACON_UUID,
@@ -225,9 +225,26 @@ async def test_static_ibeacon_roaming_wake_sticky_hot_swap_and_ble_sleep_hold(
     # 1) device_hello with compile-time DEFAULT_BLE_BEACON_UUID MUST NOT clobber derived per-device UUID
     await coord.async_handle_device_hello(
         "42",
-        '{"v":2,"contract":1,"board":"waveshare_s3_175c","w":466,"h":466,"shape":"circle",'
-        '"display":1,"touch":1,"audio":1,"mic":1,"spk":1,"imu":1,"battery":1,"stationary":0,"wearable":0,'
-        f'"beacon":{{"uuid":"{DEFAULT_BLE_BEACON_UUID}","major":1,"minor":1}},"core_rev":{TEST_CORE_REV},"proto_rev":{SUPPORTED_PROTOCOL_REV}}}',
+        {
+            "v": 2,
+            "contract": 1,
+            "board": "waveshare_s3_175c",
+            "w": 466,
+            "h": 466,
+            "shape": "circle",
+            "display": 1,
+            "touch": 1,
+            "audio": 1,
+            "mic": 1,
+            "spk": 1,
+            "imu": 1,
+            "battery": 1,
+            "stationary": 0,
+            "wearable": 0,
+            "beacon": {"uuid": DEFAULT_BLE_BEACON_UUID, "major": 1, "minor": 1},
+            "core_rev": TEST_CORE_REV,
+            "proto_rev": SUPPORTED_PROTOCOL_REV,
+        },
     )
     assert tracker._target_uuid_hex == expected_dev_uuid.replace("-", "").lower()
 
@@ -325,7 +342,7 @@ async def test_static_ibeacon_roaming_wake_sticky_hot_swap_and_ble_sleep_hold(
         original_name="Wi-Fi Signal",
     )
     hass.states.async_set("sensor.pocket_assistant_wi_fi_signal", "-58")
-    coord.prefs.apply_device_telemetry({"link_json": '{"state":"ok"}', "ble_active": False})
+    coord.prefs.apply_device_telemetry({"link_json": {"state": "ok"}, "ble_active": False})
 
     t_hold = tracker.last_packet_monotonic + AWAY_TIMEOUT_SECONDS + 60.0
     tracker.check_away_timeout(t_hold)
@@ -335,7 +352,7 @@ async def test_static_ibeacon_roaming_wake_sticky_hot_swap_and_ble_sleep_hold(
     assert cur_name == "Bedroom"
 
     # Battery hibernation latch via device_telemetry RPC holds Area when Wi-Fi goes unavailable
-    coord.prefs.apply_device_telemetry({"link_json": '{"state":"hibernating"}'})
+    coord.prefs.apply_device_telemetry({"link_json": {"state": "hibernating"}})
     await hass.async_block_till_done()
     hass.states.async_set("sensor.pocket_assistant_wi_fi_signal", "unavailable")
     tracker.check_away_timeout(t_hold + 60.0)
@@ -344,7 +361,7 @@ async def test_static_ibeacon_roaming_wake_sticky_hot_swap_and_ble_sleep_hold(
 
     # Actively advertising unseen while still on Wi-Fi marks tracker away & Area Unassigned (staying Home, [B-3])
     hass.states.async_set("sensor.pocket_assistant_wi_fi_signal", "-60")
-    coord.prefs.apply_device_telemetry({"link_json": '{"state":"ok"}', "ble_active": True, "int_ram_free_kb": 120})
+    coord.prefs.apply_device_telemetry({"link_json": {"state": "ok"}, "ble_active": True, "int_ram_free_kb": 120})
     await hass.async_block_till_done()
     tracker.check_away_timeout(t_hold + 120.0)
     assert tracker.is_away is True
@@ -449,7 +466,7 @@ async def test_coprocessor_ble_mac_persists_across_sleep_and_ble_radio_wake_grac
                     CONF_DEVICE_SLUG: "remote_assistant",
                     CONF_ESPHOME_DEVICE_ID: esp_dev.id,
                     "mac": mac,
-                    CONF_NATIVE_BLE_TRACKING: True,
+                    CONF_BLE_BEACON_ENABLED: True,
                     "ble_auto_switch": True,
                     "sync_device_area": True,
                 },
@@ -495,9 +512,30 @@ async def test_coprocessor_ble_mac_persists_across_sleep_and_ble_radio_wake_grac
     tracker.is_away = True
     await coord.async_handle_device_hello(
         "2053920193",
-        '{"v":2,"contract":1,"board":"waveshare_p4_35","w":320,"h":480,"shape":"square",'
-        '"display":1,"touch":1,"audio":1,"mic":1,"spk":1,"imu":0,"battery":1,"stationary":0,"wearable":0,'
-        f'"beacon":{{"uuid":"4C415454-4552-434F-5245-000000000220","major":1,"minor":4}},"core_rev":{TEST_CORE_REV},"proto_rev":{SUPPORTED_PROTOCOL_REV}}}',
+        {
+            "v": 2,
+            "contract": 1,
+            "board": "waveshare_p4_35",
+            "w": 320,
+            "h": 480,
+            "shape": "square",
+            "display": 1,
+            "touch": 1,
+            "audio": 1,
+            "mic": 1,
+            "spk": 1,
+            "imu": 0,
+            "battery": 1,
+            "stationary": 0,
+            "wearable": 0,
+            "beacon": {
+                "uuid": "4C415454-4552-434F-5245-000000000220",
+                "major": 1,
+                "minor": 4,
+            },
+            "core_rev": TEST_CORE_REV,
+            "proto_rev": SUPPORTED_PROTOCOL_REV,
+        },
     )
     coord.prefs.apply_device_telemetry({"link": {"state": "ok"}, "ble_active": True})
     await hass.async_block_till_done()
@@ -666,7 +704,7 @@ async def test_apply_device_telemetry_ble_active_rising_edge_only(
     await seed_ble_proxies(hass)
     entry, _sys_obj, coord = await setup_latter_hub(
         hass,
-        extra_device_data={CONF_NATIVE_BLE_TRACKING: True},
+        extra_device_data={CONF_BLE_BEACON_ENABLED: True},
     )
     tracker = coord.presence.ble_tracker
     assert tracker is not None

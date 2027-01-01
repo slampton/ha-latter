@@ -639,9 +639,9 @@ export function setPinnedCameraOp(store: StudioStoreContext, entityId: string): 
   if (!nextVal) {
     const liveView = store.entity.getPref("camera_default_view")?.value;
     const cfgView = store.state?.config?.camera_default_view;
-    const curView = String(liveView ?? cfgView ?? "Grid").trim();
-    if (curView === "Pinned") {
-      store.entity.stageDeviceSetting("camera_default_view", "Grid");
+    const curView = String(liveView ?? cfgView ?? "grid").trim();
+    if (curView === "pinned") {
+      store.entity.stageDeviceSetting("camera_default_view", "grid");
     }
   }
 }

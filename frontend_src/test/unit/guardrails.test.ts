@@ -24,7 +24,7 @@ interface GuardrailMod {
     entries: GuardrailEntry[],
     i18nData: {
       enStrings?: Record<string, string> | null;
-      prefLabels?: Record<string, string> | null;
+      nonPrefLabels?: Record<string, string> | null;
       prefOptionLabels?: Record<string, string> | null;
     } | null,
     errors: string[],

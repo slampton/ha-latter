@@ -137,7 +137,7 @@ async def test_wave5_b2_same_boot_delta_sync_vs_cold_boot(
     """Verify [B-2] same-boot reconnect skips unchanged domains while re-provisioning PIN session key."""
     entry, _sys_obj, coord = await setup_latter_hub(hass, with_device=True)
     calls = get_service_calls(hass)
-    manifest_raw = json.dumps(coord.hardware_manifest, separators=(",", ":"))
+    manifest_raw = dict(coord.hardware_manifest)
 
     with patch(
         "custom_components.latter.coordinator.protocol_transport.async_call_later",
@@ -149,7 +149,7 @@ async def test_wave5_b2_same_boot_delta_sync_vs_cold_boot(
             boot_id="b007aa01",
             manifest_raw=manifest_raw,
             prefs_seq=coord.prefs.prefs_seq,
-            dirty_prefs="",
+            dirty_prefs=None,
         )
         await flush_debouncers(hass)
         initial_domains = {
@@ -177,7 +177,6 @@ async def test_wave5_b2_same_boot_delta_sync_vs_cold_boot(
                 "boot_id": "b007aa01",
                 "manifest": manifest_raw,
                 "prefs_seq": coord.prefs.prefs_seq,
-                "dirty_prefs": "",
             },
         )
         await hass.async_block_till_done()
@@ -205,7 +204,6 @@ async def test_wave5_b2_same_boot_delta_sync_vs_cold_boot(
                 "boot_id": "b007aa02",
                 "manifest": manifest_raw,
                 "prefs_seq": coord.prefs.prefs_seq,
-                "dirty_prefs": "",
             },
         )
         await hass.async_block_till_done()
@@ -234,7 +232,7 @@ async def test_wave5_b4_battery_display_off_deferral_and_wake_flush(
         hass,
         coord,
         RPC_DISPLAY_STATE,
-        {"power_state": 2, "brightness_pct": 0, "screensaver_active": False},
+        {"power_state": 2, "brightness_pct": 0},
     )
     assert coord.prefs.is_battery_display_off_deferral_active() is True
     calls.clear()
@@ -258,7 +256,7 @@ async def test_wave5_b4_battery_display_off_deferral_and_wake_flush(
         hass,
         coord,
         RPC_DISPLAY_STATE,
-        {"power_state": 0, "brightness_pct": 70, "screensaver_active": False},
+        {"power_state": 0, "brightness_pct": 70},
     )
     await hass.async_block_till_done()
     await flush_debouncers(hass)
@@ -285,12 +283,12 @@ async def test_wave5_a7_a8_zero_seq_dirty_merge_and_client_ack_guard(
     assert coord.prefs.record_pref_client_ack("1001", 5) is True
 
     # [A-7] prefs_seq == 0 with non-empty dirty_prefs merges offline edit instead of dropping it
-    manifest_raw = json.dumps(coord.hardware_manifest, separators=(",", ":"))
+    manifest_raw = dict(coord.hardware_manifest)
     await coord.async_handle_device_hello(
         boot_id="boot_zero_seq",
         manifest_raw=manifest_raw,
         prefs_seq=0,
-        dirty_prefs=json.dumps({"night_brightness": 42}),
+        dirty_prefs={"night_brightness": 42},
         client_seq=3,
     )
     assert coord.get_device_pref("night_brightness") == 42
@@ -387,20 +385,22 @@ async def test_wave5_b5_a14_hkdf_subkeys_stream_caps_and_lan_wallpaper(
     assert signer.verify_resource("wallpaper:preset:ocean|466|466|circle|wallpaper", asset_sig) is True
     assert signer.verify_resource("camera:camera.porch|466|466|circle", cam_sig) is False
 
-    # [A-14] CameraStreamHub enforces per-Device (2, evicts oldest) & global (32) subscriber caps and revokes cleanly
+    # [A-14] CameraStreamHub enforces per-Device (4, evicts oldest) & global (32) subscriber caps and revokes cleanly
     hub = get_camera_stream_hub(hass)
-    assert MAX_STREAM_SUBSCRIBERS_PER_DEVICE == 2
+    assert MAX_STREAM_SUBSCRIBERS_PER_DEVICE == 4
     assert MAX_TOTAL_STREAM_SUBSCRIBERS == 32
     ev1 = hub._register_stream_handle(coord.subentry_id)
     ev2 = hub._register_stream_handle(coord.subentry_id)
-    assert not ev1.is_set() and not ev2.is_set()
-    # 3rd handle for same device evicts oldest (ev1)
     ev3 = hub._register_stream_handle(coord.subentry_id)
-    assert ev1.is_set() and not ev2.is_set() and not ev3.is_set()
-    assert hub.revoke_device_streams(coord.subentry_id) == 2
-    assert ev2.is_set() and ev3.is_set()
-    hub._unregister_stream_handle(coord.subentry_id, ev2)
-    hub._unregister_stream_handle(coord.subentry_id, ev3)
+    ev4 = hub._register_stream_handle(coord.subentry_id)
+    assert not any(ev.is_set() for ev in (ev1, ev2, ev3, ev4))
+    # 5th handle for same device evicts oldest (ev1)
+    ev5 = hub._register_stream_handle(coord.subentry_id)
+    assert ev1.is_set() and not any(ev.is_set() for ev in (ev2, ev3, ev4, ev5))
+    assert hub.revoke_device_streams(coord.subentry_id) == 4
+    assert all(ev.is_set() for ev in (ev2, ev3, ev4, ev5))
+    for ev in (ev2, ev3, ev4, ev5):
+        hub._unregister_stream_handle(coord.subentry_id, ev)
 
     # [A-14] Device wallpaper view rejects non-LAN client IPs with 403 while `"system"` preview allows Studio
     view = LatterWallpaperProxyView(hass)

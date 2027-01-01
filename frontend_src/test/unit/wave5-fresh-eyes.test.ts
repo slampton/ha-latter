@@ -123,24 +123,24 @@ describe("Fresh-Eyes Wave 5 Studio regressions", () => {
 
   it("M-19: enforces required_cap='games' on game_sound_effects and Configure Games pills", () => {
     assert.equal(DEVICE_PREF_SPECS_MAP.game_sound_effects?.required_cap, "games");
-    const noGamesMask = (1 << PROTOCOL_CAP_BITS.json_v1) | (1 << PROTOCOL_CAP_BITS.hkdf_pin);
+    const noGamesMask = (1 << PROTOCOL_CAP_BITS.icon_cache) | (1 << PROTOCOL_CAP_BITS.two_way_audio);
     const withGamesMask = noGamesMask | (1 << PROTOCOL_CAP_BITS.games);
 
     const unsupported = checkPrefProtocolSupport(
       DEVICE_PREF_SPECS_MAP.game_sound_effects,
-      { proto_rev: 2, proto_caps: noGamesMask },
+      { proto_rev: 3, proto_caps: noGamesMask },
     );
     assert.equal(unsupported.supported, false);
     assert.ok(unsupported.hint);
 
     const supported = checkPrefProtocolSupport(
       DEVICE_PREF_SPECS_MAP.game_sound_effects,
-      { proto_rev: 2, proto_caps: withGamesMask },
+      { proto_rev: 3, proto_caps: withGamesMask },
     );
     assert.equal(supported.supported, true);
 
     const { store } = createHeadlessStore({
-      live: { proto_rev: 2, proto_caps: noGamesMask },
+      live: { proto_rev: 3, proto_caps: noGamesMask },
     });
     const prefHtml = flattenWithDirectives(
       renderUnifiedDevicePrefRow(store, {
@@ -161,7 +161,7 @@ describe("Fresh-Eyes Wave 5 Studio regressions", () => {
   it("M-20: disables write controls in read-only RBAC sessions across Group Baseline, Assignments, and System Groups", () => {
     const { store } = createHeadlessStore({
       session: {
-        role: "viewer",
+        role: "guest",
         permissions: ["system.read"],
         sites: [{ id: "primary", name: "Primary", is_default: true }],
         active_site_id: "primary",
@@ -179,8 +179,8 @@ describe("Fresh-Eyes Wave 5 Studio regressions", () => {
       include_display: true,
       include_interface: true,
       device_config: {
-        accent_color: "Custom",
-        screensaver_style: "Photo Frame",
+        accent_color: "custom",
+        screensaver_style: "photo_frame",
         screensaver_brightness: 25,
       },
     };

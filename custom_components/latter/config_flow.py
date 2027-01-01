@@ -32,6 +32,7 @@ from .const import (
     CONF_AUTO_BLE_PENDING,
     CONF_AUTO_GROUP_PENDING,
     CONF_BLE_AUTO_SWITCH,
+    CONF_BLE_BEACON_ENABLED,
     CONF_BLE_CATEGORY,
     CONF_BLE_TARGET_ADDRESS,
     CONF_DEFAULT_AREA,
@@ -40,7 +41,6 @@ from .const import (
     CONF_DEVICE_SLUG,
     CONF_ESPHOME_DEVICE_ID,
     CONF_MA_PLAYER_ENTITY,
-    CONF_NATIVE_BLE_TRACKING,
     CONF_SYNC_DEVICE_AREA,
     CONF_WEATHER_ENTITY,
     DEFAULT_BLE_CATEGORY,
@@ -209,7 +209,7 @@ def _apply_onboarding_profile_and_defaults(
             merged[CONF_AUTO_GROUP_PENDING] = True
         else:
             merged.pop(CONF_AUTO_GROUP_PENDING, None)
-        if bool(user_input.get(CONF_NATIVE_BLE_TRACKING, True)):
+        if bool(user_input.get(CONF_BLE_BEACON_ENABLED, True)):
             merged[CONF_AUTO_BLE_PENDING] = True
         else:
             merged.pop(CONF_AUTO_BLE_PENDING, None)
@@ -239,9 +239,9 @@ def _apply_onboarding_profile_and_defaults(
         hass, merged, hw_defaults, user_input, existing
     )
 
-    if CONF_NATIVE_BLE_TRACKING in user_input:
-        is_roaming = bool(user_input[CONF_NATIVE_BLE_TRACKING])
-        merged[CONF_NATIVE_BLE_TRACKING] = is_roaming
+    if CONF_BLE_BEACON_ENABLED in user_input:
+        is_roaming = bool(user_input[CONF_BLE_BEACON_ENABLED])
+        merged[CONF_BLE_BEACON_ENABLED] = is_roaming
         merged[CONF_BLE_AUTO_SWITCH] = is_roaming
         merged[CONF_SYNC_DEVICE_AREA] = is_roaming and not is_stationary_hw
         if not existing or CONF_DEFAULT_AREA not in existing or rebind_hardware:
@@ -303,8 +303,8 @@ def _build_schema(
     hw_defs = detect_hardware_defaults(hass, default_dev, hw_manifest)
     is_roaming_default = bool(
         current.get(
-            CONF_NATIVE_BLE_TRACKING,
-            hw_defs.get(CONF_NATIVE_BLE_TRACKING, True),
+            CONF_BLE_BEACON_ENABLED,
+            hw_defs.get(CONF_BLE_BEACON_ENABLED, True),
         )
     )
 
@@ -368,10 +368,10 @@ def _build_schema(
                     mode=selector.SelectSelectorMode.DROPDOWN,
                 )
             ),
-            vol.Optional(CONF_NATIVE_BLE_TRACKING, default=is_roaming_default)
+            vol.Optional(CONF_BLE_BEACON_ENABLED, default=is_roaming_default)
             if optional_device
             else vol.Required(
-                CONF_NATIVE_BLE_TRACKING, default=is_roaming_default
+                CONF_BLE_BEACON_ENABLED, default=is_roaming_default
             ): selector.BooleanSelector(),
         }
     )

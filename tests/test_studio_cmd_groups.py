@@ -85,19 +85,19 @@ async def test_studio_commands_device_groups_and_backup_restore(
         "update_group_baseline",
         {
             "group_id": "guest_suites",
-            "config": {"docked_idle_timeout": "2 min", "screensaver_mode": "Always"},
+            "config": {"docked_idle_timeout": "2_min", "screensaver_mode": "always"},
         },
     )
     assert coord.device_group == "guest_suites"
-    assert coord.get_device_pref("docked_idle_timeout") == "2 min"
-    assert coord.get_device_pref("screensaver_mode") == "Always"
+    assert coord.get_device_pref("docked_idle_timeout") == "2_min"
+    assert coord.get_device_pref("screensaver_mode") == "always"
     sys_ctrl_by_pref = {
         c["pref_key"]: c
         for c in baseline_state["system_controls"]
         if c.get("pref_key")
     }
     for op_key in (
-        "native_ble_tracking",
+        "ble_beacon_enabled",
         "ble_auto_switch",
         "sync_device_area",
         "area_handoff",
@@ -166,7 +166,7 @@ async def test_studio_commands_device_groups_and_backup_restore(
     assert coord.device_group == "guest_suites"
     await _sys_cmd(
         "apply_batch_device_setting",
-        {"target": "group:guest_suites", "config": {"tap_to_wake": "Double Tap"}},
+        {"target": "group:guest_suites", "config": {"tap_to_wake": "double_tap"}},
     )
     assert coord.device_group == "custom"
 
@@ -185,7 +185,7 @@ async def test_studio_commands_device_groups_and_backup_restore(
     vip_grp = next(
         g for g in saved_grp_state["device_groups"] if g["id"] == "vip_suites"
     )
-    assert vip_grp["device_config"]["tap_to_wake"] == "Double Tap"
+    assert vip_grp["device_config"]["tap_to_wake"] == "double_tap"
     assert "alert_volume" not in vip_grp["device_config"]
     assert vip_grp["device_config"]["pinned_items"][0]["badge_style"] == "inverted"
     assert vip_grp["device_config"]["pinned_items"][0]["accent"] == "gold"
@@ -410,7 +410,7 @@ async def test_builtin_group_reset_preset_and_reload_normalization(
     entry, _sys_obj, coord = await setup_latter_hub(hass, stationary=1)
     conn = make_ws_connection(hass)
 
-    # Wall & Desk Panels default: `screensaver_mode == "Never"`, `docked_idle_timeout == "Never"`, `glass_style == "Auto"`
+    # Wall & Desk Panels default: `screensaver_mode == "never"`, `docked_idle_timeout == "never"`, `glass_style == "auto"`
     await call_ws(
         hass,
         conn,
@@ -423,9 +423,9 @@ async def test_builtin_group_reset_preset_and_reload_normalization(
     )
     assert not conn.errors
     assert coord.device_group == "wall_panels"
-    assert coord.get_device_pref("screensaver_mode") == "Never"
-    assert coord.get_device_pref("docked_idle_timeout") == "Never"
-    assert coord.get_device_pref("glass_style") == "Auto"
+    assert coord.get_device_pref("screensaver_mode") == "never"
+    assert coord.get_device_pref("docked_idle_timeout") == "never"
+    assert coord.get_device_pref("glass_style") == "auto"
 
     # Mutate `wall_panels` baseline, then reset it via `reset_to_default: True`
     await call_ws(
@@ -438,17 +438,17 @@ async def test_builtin_group_reset_preset_and_reload_normalization(
             "group_id": "wall_panels",
             "include_display": True,
             "config": {
-                "screensaver_mode": "Always",
-                "docked_idle_timeout": "5 min",
-                "glass_style": "Dark",
+                "screensaver_mode": "always",
+                "docked_idle_timeout": "5_min",
+                "glass_style": "dark",
             },
         },
         studio_rev=STUDIO_REV,
     )
     assert not conn.errors
-    assert coord.get_device_pref("screensaver_mode") == "Always"
-    assert coord.get_device_pref("docked_idle_timeout") == "5 min"
-    assert coord.get_device_pref("glass_style") == "Dark"
+    assert coord.get_device_pref("screensaver_mode") == "always"
+    assert coord.get_device_pref("docked_idle_timeout") == "5_min"
+    assert coord.get_device_pref("glass_style") == "dark"
 
     await call_ws(
         hass,
@@ -461,8 +461,8 @@ async def test_builtin_group_reset_preset_and_reload_normalization(
     )
     assert not conn.errors
     assert coord.device_group == "wall_panels"
-    assert coord.get_device_pref("screensaver_mode") == "Never"
-    assert coord.get_device_pref("docked_idle_timeout") == "Never"
+    assert coord.get_device_pref("screensaver_mode") == "never"
+    assert coord.get_device_pref("docked_idle_timeout") == "never"
 
     # Custom groups reject `reset_to_default: True` with `not_allowed`
     await call_ws(
@@ -496,7 +496,7 @@ async def test_builtin_group_reset_preset_and_reload_normalization(
             "builtin": False,
             "include_interface": True,
             "device_config": {
-                "wake_word_mode": "Disabled",
+                "wake_word_mode": "disabled",
                 "dock_items": [
                     {
                         "kind": "route",
@@ -528,16 +528,16 @@ async def test_builtin_group_reset_preset_and_reload_normalization(
     for grp in reloaded_groups.values():
         assert "preset_version" not in grp
     assert (
-        reloaded_groups["handhelds"]["device_config"]["wake_word_mode"] == "Docked Only"
+        reloaded_groups["handhelds"]["device_config"]["wake_word_mode"] == "docked_only"
     )
-    assert reloaded_groups["handhelds"]["device_config"]["tap_to_wake"] == "Single Tap"
-    assert reloaded_groups["handhelds"]["device_config"]["battery_hibernate_timeout"] == "30 min"
+    assert reloaded_groups["handhelds"]["device_config"]["tap_to_wake"] == "single_tap"
+    assert reloaded_groups["handhelds"]["device_config"]["battery_hibernate_timeout"] == "30_min"
     assert "day_brightness" not in reloaded_groups["handhelds"]["device_config"]
-    assert reloaded_groups["wearables"]["device_config"]["tap_to_wake"] == "Double Tap"
+    assert reloaded_groups["wearables"]["device_config"]["tap_to_wake"] == "double_tap"
     assert reloaded_groups["wearables"]["device_config"]["battery_screen_timeout"] == "15s"
     assert "day_brightness" not in reloaded_groups["wearables"]["device_config"]
     assert (
-        reloaded_groups["nightstands"]["device_config"]["wake_word_mode"] == "Disabled"
+        reloaded_groups["nightstands"]["device_config"]["wake_word_mode"] == "disabled"
     )
     assert reloaded_groups["nightstands"]["device_config"]["dock_items"][0]["badge_style"] == ""
     assert reloaded_groups["nightstands"]["device_config"]["dock_items"][0]["accent"] == ""
@@ -656,20 +656,20 @@ async def test_group_baseline_reset_releases_system_lock_and_batch_setting_paral
             command="apply_batch_device_setting",
             payload={
                 "target": "all",
-                "config": {"glass_style": "Dark"},
+                "config": {"glass_style": "dark"},
             },
             studio_rev=STUDIO_REV,
         )
     assert not conn.errors
     assert batch_res is not None and batch_res["success"] is True
     assert in_flight == 2
-    assert coord1.device_data.get("glass_style") == "Dark"
-    assert coord2.device_data.get("glass_style") == "Dark"
+    assert coord1.device_data.get("glass_style") == "dark"
+    assert coord2.device_data.get("glass_style") == "dark"
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
 
 def test_va_visual_profile_8_options_and_stale_group_coercion() -> None:
-    """Verify D-095/D-097/D-100/D-109: 9 canonical VA profiles validate cleanly and retired group options coerce to Nebula."""
+    """Verify D-095/D-097/D-100/D-109: 9 canonical VA profiles validate cleanly and retired group options coerce to nebula."""
     from custom_components.latter.groups.device_groups import _normalize_group_entry
     from custom_components.latter.studio.settings_cleaners import (
         SettingsScopeError,
@@ -677,15 +677,15 @@ def test_va_visual_profile_8_options_and_stale_group_coercion() -> None:
     )
 
     canonical = (
-        "Nebula",
-        "Solaris",
-        "Reticle",
-        "Filament",
-        "Mirage",
-        "Ridge",
-        "Bloom",
-        "Rim Aura",
-        "Jazzy",
+        "nebula",
+        "solaris",
+        "reticle",
+        "filament",
+        "mirage",
+        "ridge",
+        "bloom",
+        "rim_aura",
+        "jazzy",
     )
     for opt in canonical:
         cleaned = clean_device_settings({"va_visual_profile": opt})
@@ -703,14 +703,14 @@ def test_va_visual_profile_8_options_and_stale_group_coercion() -> None:
                 "device_config": {"va_visual_profile": invalid_opt},
             }
         )
-        assert normalized["device_config"]["va_visual_profile"] == "Nebula"
+        assert normalized["device_config"]["va_visual_profile"] == "nebula"
 
     preserved = _normalize_group_entry(
         {
             "id": "custom_va_keep",
             "name": "Custom VA Keep",
             "include_display": True,
-            "device_config": {"va_visual_profile": "Jazzy"},
+            "device_config": {"va_visual_profile": "jazzy"},
         }
     )
-    assert preserved["device_config"]["va_visual_profile"] == "Jazzy"
+    assert preserved["device_config"]["va_visual_profile"] == "jazzy"

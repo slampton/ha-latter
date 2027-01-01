@@ -16,8 +16,6 @@ from typing import Any, Final
 import unicodedata
 
 from .protocol_specs import (
-    DEFAULT_GAMES_ITEMS,
-    DEFAULT_TOOLS_ITEMS,
     DEVICE_PREF_SPEC_MAP,
     HEX_RGB_RE,
     PROTOCOL_LIMITS,
@@ -35,7 +33,6 @@ from .protocol_specs import (
     parse_world_clocks_spec,
     resolve_device_pref_value,
     sanitize_clock_label,
-    snap_calendar_lookahead_days,
 )
 
 SHORTCUTS_CHUNK_SIZE: Final = PROTOCOL_LIMITS["shortcuts_chunk_size"]
@@ -1152,25 +1149,73 @@ class DomainPayloadPacker:
             frames.append(self._envelope(cur_rev, data_obj))
         return cur_rev, tuple(frames)
 
+    @staticmethod
+    def _normalize_screensaver_cameras_obj(
+        screensaver_cameras: Mapping[str, Any] | None,
+    ) -> dict[str, Any] | None:
+        if not isinstance(screensaver_cameras, Mapping):
+            return None
+        ss_single = clean_proto_text(screensaver_cameras.get("single"))
+        raw_grid = screensaver_cameras.get("grid")
+        ss_grid = (
+            [g for item in raw_grid if (g := clean_proto_text(item))]
+            if isinstance(raw_grid, (list, tuple))
+            else []
+        )
+        return {"single": ss_single, "grid": ss_grid} if (ss_single or ss_grid) else None
+
+    @staticmethod
+    def _cameras_chunk0_extras(
+        snap_s: str,
+        stream_s: str,
+        grid_s: str,
+        replies_list: list[str],
+        ss_obj: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        extras: dict[str, Any] = {}
+        if snap_s:
+            extras["camera_snapshot_url"] = snap_s
+        if stream_s:
+            extras["camera_stream_url"] = stream_s
+        if grid_s:
+            extras["camera_grid_url"] = grid_s
+        if replies_list:
+            extras["doorbell_reply_phrases"] = replies_list
+        if ss_obj is not None:
+            extras["screensaver_cameras"] = ss_obj
+        return extras
+
     def pack_cameras_catalog(
         self,
         camera_snapshot_url: str,
         camera_stream_url: str,
         cameras_summary: Sequence[Mapping[str, Any]],
         doorbell_reply_phrases: Sequence[str] | None = None,
-        screensaver_cameras: str = "",
+        screensaver_cameras: Mapping[str, Any] | None = None,
         *,
+        camera_grid_url: str = "",
         chunk_size: int = CAMERAS_CHUNK_SIZE,
     ) -> tuple[int, tuple[str, ...]]:
         """Pack byte-budgeted chunked `cameras_catalog` frames sharing one content-hashed revision."""
         eff_chunk = max(1, int(chunk_size))
         snap_s = clean_proto_text(camera_snapshot_url)
         stream_s = clean_proto_text(camera_stream_url)
+        grid_s = clean_proto_text(camera_grid_url)
         cams_list = list(cameras_summary)
         replies_list = list(doorbell_reply_phrases) if doorbell_reply_phrases else []
-        ss_s = clean_proto_text(screensaver_cameras)
+        ss_obj = self._normalize_screensaver_cameras_obj(screensaver_cameras)
+        chunk0_extras = self._cameras_chunk0_extras(
+            snap_s, stream_s, grid_s, replies_list, ss_obj
+        )
         digest_src = encode_proto_json(
-            {"sn": snap_s, "st": stream_s, "cs": cams_list, "dr": replies_list, "sc": ss_s}
+            {
+                "sn": snap_s,
+                "st": stream_s,
+                "gr": grid_s,
+                "cs": cams_list,
+                "dr": replies_list,
+                "sc": ss_obj,
+            }
         )
         digest = hashlib.sha256(digest_src.encode("utf-8")).hexdigest()[:16]
         cur_rev = self._bump_or_keep_rev("cameras_catalog", digest)
@@ -1187,14 +1232,7 @@ class DomainPayloadPacker:
                 "cameras_summary": cand_bucket,
             }
             if cidx == 0:
-                if snap_s:
-                    probe["camera_snapshot_url"] = snap_s
-                if stream_s:
-                    probe["camera_stream_url"] = stream_s
-                if replies_list:
-                    probe["doorbell_reply_phrases"] = replies_list
-                if ss_s:
-                    probe["screensaver_cameras"] = ss_s
+                probe.update(chunk0_extras)
             if len(cur_bucket) < eff_chunk and self._fits_domain_budget(
                 "cameras_catalog", cur_rev, probe
             ):
@@ -1215,14 +1253,7 @@ class DomainPayloadPacker:
                 "chunk_count": chunk_count,
             }
             if cidx == 0:
-                if snap_s:
-                    data_obj["camera_snapshot_url"] = snap_s
-                if stream_s:
-                    data_obj["camera_stream_url"] = stream_s
-                if replies_list:
-                    data_obj["doorbell_reply_phrases"] = replies_list
-                if ss_s:
-                    data_obj["screensaver_cameras"] = ss_s
+                data_obj.update(chunk0_extras)
             if chunk_slice:
                 data_obj["cameras_summary"] = chunk_slice
             frames.append(self._envelope(cur_rev, data_obj))
@@ -1369,13 +1400,6 @@ class DomainPayloadPacker:
         self._domain_hashes.pop(domain, None)
 
 
-def _safe_launcher_csv(raw: object, normalizer: Any, fallback: str) -> str:
-    try:
-        return str(normalizer(raw))
-    except ValueError:
-        return fallback
-
-
 def _apply_pref_trait_clamps(
     name: str,
     val: bool | int | str,
@@ -1383,10 +1407,10 @@ def _apply_pref_trait_clamps(
     home_enabled: bool,
     supports_hw_jpeg: bool,
 ) -> bool | int | str:
-    if name == "start_screen" and not home_enabled and val == "Home":
-        return "Time App"
+    if name == "start_screen" and not home_enabled and val == "home":
+        return "time_app"
     if name == "camera_doorbell_popup" and not supports_hw_jpeg:
-        return "Snapshot"
+        return "snapshot"
     return val
 
 
@@ -1400,10 +1424,6 @@ def _resolve_pref_body_field(
 ) -> bool | int | str:
     if name in overrides:
         return overrides[name]
-    if name == "tools_items":
-        return _safe_launcher_csv(cfg.get("tools_items", DEFAULT_TOOLS_ITEMS), normalize_tools_items, DEFAULT_TOOLS_ITEMS)
-    if name == "games_items":
-        return _safe_launcher_csv(cfg.get("games_items", DEFAULT_GAMES_ITEMS), normalize_games_items, DEFAULT_GAMES_ITEMS)
     val = resolve_device_pref_value(cfg, name)
     return _apply_pref_trait_clamps(
         name, val, home_enabled=home_enabled, supports_hw_jpeg=supports_hw_jpeg
@@ -1414,8 +1434,6 @@ def pack_device_prefs_fields(
     prefs_seq: int,
     cfg: Mapping[str, Any],
     *,
-    native_ble_tracking: bool,
-    custom_color_hex: str,
     supports_hw_jpeg: bool = True,
     do_not_disturb: bool | None = None,
     acked_boot_id: int = 0,
@@ -1423,13 +1441,8 @@ def pack_device_prefs_fields(
 ) -> tuple[Any, ...]:
     """Return the ordered body fields for Protocol v1 `device_prefs`."""
     home_enabled = bool(resolve_device_pref_value(cfg, "home_screen_enabled"))
-    clean_hex = str(custom_color_hex or "").strip().upper()
-    if clean_hex and not HEX_RGB_RE.fullmatch(clean_hex):
-        clean_hex = ""
     overrides: dict[str, bool | int | str] = {
         "prefs_seq": max(0, int(prefs_seq)),
-        "ble_beacon_enabled": bool(native_ble_tracking),
-        "theme_color_hex": clean_hex,
         "acked_boot_id": max(0, int(acked_boot_id)),
         "acked_client_seq": max(0, int(acked_client_seq)),
     }
@@ -1455,8 +1468,6 @@ _DEVICE_PREFS_META_FIELDS: Final[frozenset[str]] = frozenset(
 def build_device_prefs_map(
     cfg: Mapping[str, Any],
     *,
-    native_ble_tracking: bool,
-    custom_color_hex: str,
     supports_hw_jpeg: bool = True,
     do_not_disturb: bool | None = None,
 ) -> dict[str, Any]:
@@ -1464,8 +1475,6 @@ def build_device_prefs_map(
     fields = pack_device_prefs_fields(
         0,
         cfg,
-        native_ble_tracking=native_ble_tracking,
-        custom_color_hex=custom_color_hex,
         supports_hw_jpeg=supports_hw_jpeg,
         do_not_disturb=do_not_disturb,
     )
@@ -1485,27 +1494,6 @@ def _parse_strict_switch_token(val: object) -> bool | None:
     return False if low in _SWITCH_FALSE_TOKENS else None
 
 
-def _parse_dirty_special_key(key: str, val: object, out: dict[str, Any]) -> bool:
-    if key == "ble_beacon_enabled":
-        sw_val = _parse_strict_switch_token(val)
-        if sw_val is not None:
-            out["native_ble_tracking"] = sw_val
-        return True
-    if key == "theme_color_hex":
-        s = str(val).strip()
-        if HEX_RGB_RE.fullmatch(s):
-            out["device_custom_color"] = s.upper()
-        return True
-    if key in ("tools_items", "games_items"):
-        norm = normalize_tools_items if key == "tools_items" else normalize_games_items
-        try:
-            out[key] = norm(str(val).strip())
-        except ValueError:
-            pass
-        return True
-    return False
-
-
 def _parse_dirty_text_spec_value(key: str, val: str) -> str | None:
     if key == "world_clocks":
         return normalize_world_clocks_spec(val, strict=False)
@@ -1516,6 +1504,18 @@ def _parse_dirty_text_spec_value(key: str, val: str) -> str | None:
             return normalize_alarms_summary(val, strict=True)
         except ValueError:
             return None
+    if key == "tools_items":
+        try:
+            return normalize_tools_items(val)
+        except ValueError:
+            return None
+    if key == "games_items":
+        try:
+            return normalize_games_items(val)
+        except ValueError:
+            return None
+    if key == "theme_color_hex":
+        return val.upper() if HEX_RGB_RE.fullmatch(val) else None
     return None
 
 
@@ -1529,8 +1529,6 @@ def _parse_dirty_number_spec_value(spec: DevicePrefSpec, val: object) -> int | N
         ival = int(fval)
     except (TypeError, ValueError, OverflowError):
         return None
-    if spec.key == "calendar_lookahead_days":
-        return snap_calendar_lookahead_days(ival)
     if spec.key == "screensaver_brightness":
         return normalize_screensaver_brightness(ival)
     if spec.min_val is not None:
@@ -1576,8 +1574,6 @@ def parse_dirty_prefs_records(raw: str | Mapping[str, Any] | None) -> dict[str, 
         if not key:
             continue
         val: object = raw_val.strip() if isinstance(raw_val, str) else raw_val
-        if _parse_dirty_special_key(key, val, out):
-            continue
         spec = DEVICE_PREF_SPEC_MAP.get(key)
         if spec is not None and (parsed := _parse_dirty_spec_value(spec, val)) is not None:
             out[key] = parsed

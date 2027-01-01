@@ -57,7 +57,7 @@ async function mountAndAuditRoutes(
         { name: "Ocean Teal", hex: "#0088AA" },
         { name: "Warm Amber", hex: "#D97706" },
       ];
-      hub.devices["sub_desk"]!.config.ww_sens_okay_nabu = "Custom";
+      hub.devices["sub_desk"]!.config.ww_sens_okay_nabu = "custom";
       hub.devices["sub_desk"]!.config.pinned_items = [
         {
           kind: "route",
@@ -620,7 +620,7 @@ test.describe("WCAG 2.2 AA axe-core, Light/Dark Themes, Mobile 360x800 & RTL E2E
     await expectZeroHorizontalOverflow(page, "RTL 360x800 :: Device Interface");
   });
 
-  test("Phase 6: lazy custom-element islands mount with open Shadow DOM, viewer RBAC locks writes, and multi-site scope re-subscribes", async ({
+  test("Phase 6: lazy custom-element islands mount with open Shadow DOM, guest RBAC locks writes, and multi-site scope re-subscribes", async ({
     page,
   }) => {
     // 1. Mount default admin session on System Presence -> lazy <latter-system-presence-view> island mounts
@@ -654,12 +654,12 @@ test.describe("WCAG 2.2 AA axe-core, Light/Dark Themes, Mobile 360x800 & RTL E2E
     await expectZeroAxeViolations(page, "Phase 6 :: Lazy <latter-pinned-grid-editor>");
     await page.locator("#latter-app-config-modal").getByRole("button", { name: "Done" }).click();
 
-    // 3. Viewer RBAC + multi-site selector
+    // 3. Guest RBAC + multi-site selector
     const ctrl = await mountStudio(page, {
       path: "/latter/system/tools",
       customizeHub: (hub) => {
         hub.session = {
-          role: "viewer",
+          role: "guest",
           permissions: ["system.read"],
           sites: [
             { id: "primary", name: "Primary", is_default: true },
@@ -687,6 +687,6 @@ test.describe("WCAG 2.2 AA axe-core, Light/Dark Themes, Mobile 360x800 & RTL E2E
 
     await navigateStudio(page, "/latter/devices/sub_desk/display");
     await expect(page.locator("#cfg-glass_style")).toBeDisabled();
-    await expectZeroAxeViolations(page, "Phase 6 :: Viewer RBAC & Multi-site");
+    await expectZeroAxeViolations(page, "Phase 6 :: Guest RBAC & Multi-site");
   });
 });

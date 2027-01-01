@@ -17,10 +17,10 @@ import pytest
 from custom_components.latter.config_defaults import compute_hardware_defaults
 from custom_components.latter.const import (
     CONF_BLE_AUTO_SWITCH,
+    CONF_BLE_BEACON_ENABLED,
     CONF_DEFAULT_AREA,
     CONF_DEVICE_GROUP,
     CONF_GLASS_STYLE,
-    CONF_NATIVE_BLE_TRACKING,
     CONF_SYNC_DEVICE_AREA,
     DOMAIN,
     MIN_PROTOCOL_REV,
@@ -103,16 +103,16 @@ def test_studio_contract_split_and_pref_ui_merge() -> None:
     proto_keys = {spec["key"] for spec in proto["device_pref_specs"]}
     ui_keys = set(contract["device_pref_ui"])
     assert proto_keys == ui_keys
-    assert len(DEVICE_PREF_SPECS) == 87
+    assert len(DEVICE_PREF_SPECS) == 91
     for raw_spec in proto["device_pref_specs"]:
         for ui_only in ("label", "section", "group_tier", "unit"):
             assert ui_only not in raw_spec
 
+    assert "world_clock_aliases" not in contract
+    assert "ha_services" not in contract
     assert len(WORLD_CLOCK_ZONES) == len(contract["world_clock_zones"])
-    assert len(WORLD_CLOCK_CATALOG) == len(contract["world_clock_zones"]) + len(
-        contract["world_clock_aliases"]
-    )
-    assert GLASS_STYLE_OPTIONS == ("Auto", "Clear", "Dark")
+    assert WORLD_CLOCK_CATALOG == WORLD_CLOCK_ZONES
+    assert GLASS_STYLE_OPTIONS == ("auto", "clear", "dark")
 
 
 def test_proto_compact_json_sanitization_and_shortcuts_packing() -> None:
@@ -144,9 +144,9 @@ def test_rpc_deduplicator_atomic_frames_boot_rollover_and_16k_limit() -> None:
     assert MAX_RPC_BYTES == 16384
 
     dedup = RpcDeduplicator()
-    payload = json.dumps({"s": "device_hello", "d": {"boot_id": "b1", "manifest": "{}"}})
+    payload = json.dumps({"s": "device_hello", "d": {"boot_id": "b1", "manifest": {}}})
     frame = _encode_rpc_frame("b1", 7, payload)
-    assert dedup.feed(frame) == ("device_hello", {"boot_id": "b1", "manifest": "{}"})
+    assert dedup.feed(frame) == ("device_hello", {"boot_id": "b1", "manifest": {}})
     # Replay of exact same (boot_id, seq) is suppressed
     assert dedup.feed(frame) is None
 
@@ -189,21 +189,19 @@ async def test_outdated_firmware_repair_non_blocking_and_auto_clearing(
     calls.clear()
     await coord.async_handle_device_hello(
         boot_id="boot_old",
-        manifest_raw=json.dumps(
-            {
-                "v": 2,
-                "contract": 1,
-                "w": 466,
-                "h": 466,
-                "shape": "circle",
-                "display": 1,
-                "audio": 1,
-                "mic": 1,
-                "spk": 1,
-                "core_rev": TEST_CORE_REV - 1,
-                "proto_rev": old_proto,
-            }
-        ),
+        manifest_raw={
+            "v": 2,
+            "contract": 1,
+            "w": 466,
+            "h": 466,
+            "shape": "circle",
+            "display": 1,
+            "audio": 1,
+            "mic": 1,
+            "spk": 1,
+            "core_rev": TEST_CORE_REV - 1,
+            "proto_rev": old_proto,
+        },
     )
     await flush_debouncers(hass)
 
@@ -249,18 +247,16 @@ async def test_outdated_firmware_repair_non_blocking_and_auto_clearing(
     future_proto = SUPPORTED_PROTOCOL_REV + 1
     await coord.async_handle_device_hello(
         boot_id="boot_future",
-        manifest_raw=json.dumps(
-            {
-                "v": 2,
-                "contract": 1,
-                "w": 466,
-                "h": 466,
-                "shape": "circle",
-                "display": 1,
-                "core_rev": TEST_CORE_REV,
-                "proto_rev": future_proto,
-            }
-        ),
+        manifest_raw={
+            "v": 2,
+            "contract": 1,
+            "w": 466,
+            "h": 466,
+            "shape": "circle",
+            "display": 1,
+            "core_rev": TEST_CORE_REV,
+            "proto_rev": future_proto,
+        },
     )
     assert coord.firmware_outdated is False
     assert coord.firmware_newer_than_integration is True
@@ -272,21 +268,19 @@ async def test_outdated_firmware_repair_non_blocking_and_auto_clearing(
     # Upgrade to matching SUPPORTED_PROTOCOL_REV auto-clears both Repairs
     await coord.async_handle_device_hello(
         boot_id="boot_upgraded",
-        manifest_raw=json.dumps(
-            {
-                "v": 2,
-                "contract": 1,
-                "w": 466,
-                "h": 466,
-                "shape": "circle",
-                "display": 1,
-                "audio": 1,
-                "mic": 1,
-                "spk": 1,
-                "core_rev": TEST_CORE_REV,
-                "proto_rev": SUPPORTED_PROTOCOL_REV,
-            }
-        ),
+        manifest_raw={
+            "v": 2,
+            "contract": 1,
+            "w": 466,
+            "h": 466,
+            "shape": "circle",
+            "display": 1,
+            "audio": 1,
+            "mic": 1,
+            "spk": 1,
+            "core_rev": TEST_CORE_REV,
+            "proto_rev": SUPPORTED_PROTOCOL_REV,
+        },
     )
     assert coord.firmware_outdated is False
     assert coord.firmware_newer_than_integration is False
@@ -296,9 +290,14 @@ async def test_outdated_firmware_repair_non_blocking_and_auto_clearing(
     # Re-trigger outdated issue, then verify unload preserves it across config-entry reloads ([B-4])
     await coord.async_handle_device_hello(
         boot_id="boot_downgraded",
-        manifest_raw=json.dumps(
-            {"v": 2, "w": 466, "h": 466, "display": 1, "core_rev": TEST_CORE_REV, "proto_rev": old_proto}
-        ),
+        manifest_raw={
+            "v": 2,
+            "w": 466,
+            "h": 466,
+            "display": 1,
+            "core_rev": TEST_CORE_REV,
+            "proto_rev": old_proto,
+        },
     )
     assert iss_reg.async_get_issue(DOMAIN, issue_id) is not None
     assert await hass.config_entries.async_unload(entry.entry_id) is True
@@ -310,20 +309,17 @@ async def test_reconnect_storm_deduplicated_across_rpc_receiver_and_device_hello
 ) -> None:
     """Verify a single ESPHome reconnect derives PIN key locally (no set_pin_key RPC) and publishes each domain once."""
     entry, _sys_obj, coord = await setup_latter_hub(hass, with_device=True)
-    compact_manifest = json.dumps(
-        {
-            "v": 2,
-            "w": 466,
-            "h": 466,
-            "shape": "circle",
-            "display": 1,
-            "stationary": 0,
-            "battery": 1,
-            "core_rev": TEST_CORE_REV,
-            "proto_rev": SUPPORTED_PROTOCOL_REV,
-        },
-        separators=(",", ":"),
-    )
+    compact_manifest = {
+        "v": 2,
+        "w": 466,
+        "h": 466,
+        "shape": "circle",
+        "display": 1,
+        "stationary": 0,
+        "battery": 1,
+        "core_rev": TEST_CORE_REV,
+        "proto_rev": SUPPORTED_PROTOCOL_REV,
+    }
     calls = get_service_calls(hass)
 
     # Case A: unavailable -> available (transport reconnect) followed immediately by cold-boot device_hello
@@ -436,46 +432,48 @@ async def test_glass_style_end_to_end_pref_select_wire_and_studio(
 
     assert CONF_GLASS_STYLE == "glass_style"
     assert CONF_GLASS_STYLE in GROUP_DISPLAY_DEVICE_KEYS
-    assert coord.get_device_pref("glass_style") == "Auto"
+    assert coord.get_device_pref("glass_style") == "auto"
 
     # Settings cleaner accepts valid options and rejects invalid values
-    assert clean_device_settings({"glass_style": "Clear"}) == {"glass_style": "Clear"}
-    assert clean_device_settings({"glass_style": "Dark"}) == {"glass_style": "Dark"}
+    assert clean_device_settings({"glass_style": "clear"}) == {"glass_style": "clear"}
+    assert clean_device_settings({"glass_style": "dark"}) == {"glass_style": "dark"}
     with pytest.raises(SettingsScopeError):
         clean_device_settings({"glass_style": "Frosted"})
 
     # HA Select entity works and updates packed wire field 72 (body[69])
     glass_sel = find_entity_instance(hass, "select", f"select.{slug}_glass_style")
-    assert glass_sel.current_option == "Auto"
-    assert glass_sel.options == ["Auto", "Clear", "Dark"]
-    await glass_sel.async_select_option("Dark")
+    assert glass_sel.current_option == "auto"
+    assert glass_sel.options == ["auto", "clear", "dark"]
+    await glass_sel.async_select_option("dark")
     await hass.async_block_till_done()
-    assert coord.get_device_pref("glass_style") == "Dark"
-    assert hass.states.get(f"select.{slug}_glass_style").state == "Dark"
+    assert coord.get_device_pref("glass_style") == "dark"
+    assert hass.states.get(f"select.{slug}_glass_style").state == "dark"
 
     packed_fields = pack_device_prefs_fields(
         max(1, coord.prefs.prefs_seq),
-        coord.device_data,
-        native_ble_tracking=coord.presence.native_ble_tracking_enabled,
-        custom_color_hex=coord.prefs.device_custom_color,
+        {
+            **coord.device_data,
+            "ble_beacon_enabled": coord.presence.native_ble_tracking_enabled,
+            "theme_color_hex": coord.prefs.device_custom_color,
+        },
         supports_hw_jpeg=coord.supports_hw_jpeg,
         do_not_disturb=coord.prefs.do_not_disturb,
     )
     assert len(packed_fields) == 94  # indices 3..96 inclusive
-    assert packed_fields[31] == "Dark"  # wire index 34: glass_style
+    assert packed_fields[31] == "dark"  # wire index 34: glass_style
     assert packed_fields[38:42] == (True, True, True, True)  # wire 41..44: home_show_{date,time,weather,battery}
-    assert packed_fields[44] == "Current Weather"  # wire 47: home_weather_tap_action
+    assert packed_fields[44] == "current_weather"  # wire 47: home_weather_tap_action
     _seq, prefs_payload = coord.domain_cache.get_device_prefs_payload()
     wire_d = json.loads(str(prefs_payload["payload"]))["d"]
     assert len(wire_d) == 94
-    assert wire_d["glass_style"] == "Dark"
+    assert wire_d["glass_style"] == "dark"
     assert (
         wire_d["home_show_date"],
         wire_d["home_show_time"],
         wire_d["home_show_weather"],
         wire_d["home_show_battery"],
     ) == (True, True, True, True)
-    assert wire_d["home_weather_tap_action"] == "Current Weather"
+    assert wire_d["home_weather_tap_action"] == "current_weather"
 
     # Studio payload and WS save_device_config / apply_batch_control
     conn = make_ws_connection(hass)
@@ -486,13 +484,13 @@ async def test_glass_style_end_to_end_pref_select_wire_and_studio(
         "latter/device/command",
         subentry_id=coord.subentry_id,
         command="save_device_config",
-        payload={"config": {"glass_style": "Clear"}},
+        payload={"config": {"glass_style": "clear"}},
         studio_rev=STUDIO_REV,
     )
     assert not conn.errors
-    assert coord.get_device_pref("glass_style") == "Clear"
+    assert coord.get_device_pref("glass_style") == "clear"
     payload = build_studio_state_payload(hass, coord)
-    assert payload["config"]["glass_style"] == "Clear"
+    assert payload["config"]["glass_style"] == "clear"
 
     await call_ws(
         hass,
@@ -500,11 +498,11 @@ async def test_glass_style_end_to_end_pref_select_wire_and_studio(
         2,
         "latter/system/command",
         command="apply_batch_device_setting",
-        payload={"target": "all", "config": {"glass_style": "Dark"}},
+        payload={"target": "all", "config": {"glass_style": "dark"}},
         studio_rev=STUDIO_REV,
     )
     assert not conn.errors
-    assert coord.get_device_pref("glass_style") == "Dark"
+    assert coord.get_device_pref("glass_style") == "dark"
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
 
@@ -537,19 +535,17 @@ async def test_hardware_capability_entity_pruning_and_manifest_v1(
     # 1) Stationary non-IMU wall panel manifest (`imu=0, stationary=1, battery=0`) prunes portable/IMU entities
     await coord.async_handle_device_hello(
         boot_id="boot_wall_panel",
-        manifest_raw=json.dumps(
-            {
-                "v": 1,
-                "w": 720,
-                "h": 720,
-                "shape": "square",
-                "imu": 0,
-                "battery": 0,
-                "stationary": 1,
-                "core_rev": TEST_CORE_REV,
-                "proto_rev": SUPPORTED_PROTOCOL_REV,
-            }
-        ),
+        manifest_raw={
+            "v": 1,
+            "w": 720,
+            "h": 720,
+            "shape": "square",
+            "imu": 0,
+            "battery": 0,
+            "stationary": 1,
+            "core_rev": TEST_CORE_REV,
+            "proto_rev": SUPPORTED_PROTOCOL_REV,
+        },
     )
     assert coord.has_imu is False
     assert coord.is_roaming_device is False
@@ -594,7 +590,7 @@ def test_compute_hardware_defaults_stationary_and_portable_edges() -> None:
         esp_area_id="",
     )
     assert panel_no_area[CONF_DEVICE_GROUP] == "wall_panels"
-    assert panel_no_area[CONF_NATIVE_BLE_TRACKING] is False
+    assert panel_no_area[CONF_BLE_BEACON_ENABLED] is False
     assert panel_no_area[CONF_BLE_AUTO_SWITCH] is False
     assert panel_no_area[CONF_SYNC_DEVICE_AREA] is False
     assert panel_no_area[CONF_DEFAULT_AREA] == ""
@@ -613,7 +609,7 @@ def test_compute_hardware_defaults_stationary_and_portable_edges() -> None:
         esp_area_id="office",
     )
     assert panel_with_area[CONF_DEVICE_GROUP] == "wall_panels"
-    assert panel_with_area[CONF_NATIVE_BLE_TRACKING] is False
+    assert panel_with_area[CONF_BLE_BEACON_ENABLED] is False
     assert panel_with_area[CONF_BLE_AUTO_SWITCH] is False
     assert panel_with_area[CONF_SYNC_DEVICE_AREA] is False
     assert panel_with_area[CONF_DEFAULT_AREA] == "office"
@@ -632,7 +628,7 @@ def test_compute_hardware_defaults_stationary_and_portable_edges() -> None:
         esp_area_id="",
     )
     assert portable_roaming[CONF_DEVICE_GROUP] == "pocket_carry"
-    assert portable_roaming[CONF_NATIVE_BLE_TRACKING] is True
+    assert portable_roaming[CONF_BLE_BEACON_ENABLED] is True
     assert portable_roaming[CONF_BLE_AUTO_SWITCH] is True
     assert portable_roaming[CONF_SYNC_DEVICE_AREA] is True
 
@@ -655,25 +651,22 @@ async def test_reconnect_deferral_hello_fallback_and_unload_cleanup(
     coord.prefs.prefs_key_seq.clear()
     await flush_debouncers(hass)
 
-    full_manifest = json.dumps(
-        {
-            "v": 2,
-            "contract": 1,
-            "w": 1024,
-            "h": 600,
-            "shape": "square",
-            "display": 1,
-            "stationary": 0,
-            "battery": 1,
-            "audio": 1,
-            "mic": 1,
-            "spk": 1,
-            "core_rev": TEST_CORE_REV,
-            "proto_rev": SUPPORTED_PROTOCOL_REV,
-            "video": {"hw_jpeg": 1, "max_w": 768, "max_h": 592, "max_fps": 10, "grid_fps": 5},
-        },
-        separators=(",", ":"),
-    )
+    full_manifest = {
+        "v": 2,
+        "contract": 1,
+        "w": 1024,
+        "h": 600,
+        "shape": "square",
+        "display": 1,
+        "stationary": 0,
+        "battery": 1,
+        "audio": 1,
+        "mic": 1,
+        "spk": 1,
+        "core_rev": TEST_CORE_REV,
+        "proto_rev": SUPPORTED_PROTOCOL_REV,
+        "video": {"hw_jpeg": 1, "max_w": 768, "max_h": 592, "max_fps": 10, "grid_fps": 5},
+    }
 
     # 1) Disconnect -> reconnect arms deferral timer without pushing stale `device_prefs`; atomic `device_hello` cancels timer & merges dirty_prefs
     with patch("custom_components.latter.coordinator.protocol_transport.async_call_later", return_value=lambda: None):
@@ -697,7 +690,7 @@ async def test_reconnect_deferral_hello_fallback_and_unload_cleanup(
                 "boot_id": "cafe4401",
                 "manifest": full_manifest,
                 "prefs_seq": 6,
-                "dirty_prefs": json.dumps({"night_brightness": 55}),
+                "dirty_prefs": {"night_brightness": 55},
             },
         )
         await hass.async_block_till_done()
@@ -764,7 +757,7 @@ async def test_reconnect_deferral_hello_fallback_and_unload_cleanup(
             boot_id="cafe4402",
             manifest_raw=full_manifest,
             prefs_seq=7,
-            dirty_prefs="",
+            dirty_prefs=None,
         )
         await hass.async_block_till_done()
         await flush_debouncers(hass)
@@ -790,7 +783,7 @@ async def test_reconnect_deferral_hello_fallback_and_unload_cleanup(
             boot_id="cafe4402",
             manifest_raw=full_manifest,
             prefs_seq=7,
-            dirty_prefs="",
+            dirty_prefs=None,
         )
         await hass.async_block_till_done()
         await flush_debouncers(hass)
@@ -827,20 +820,20 @@ async def test_async_execute_studio_command_public_seam(
     await async_execute_studio_command(
         hass,
         "save_device_config",
-        {"config": {"glass_style": "Clear"}},
+        {"config": {"glass_style": "clear"}},
         subentry_id=coord.subentry_id,
     )
-    assert coord.get_device_pref("glass_style") == "Clear"
+    assert coord.get_device_pref("glass_style") == "clear"
 
     # 3) Device command with explicit `coordinator` and `scope`
     await async_execute_studio_command(
         hass,
         "save_device_config",
-        {"config": {"glass_style": "Dark"}},
+        {"config": {"glass_style": "dark"}},
         scope="device",
         coordinator=coord,
     )
-    assert coord.get_device_pref("glass_style") == "Dark"
+    assert coord.get_device_pref("glass_style") == "dark"
 
     # 4) Error contracts: unknown command, wrong explicit scope, missing device, invalid schema
     with pytest.raises(StudioCommandError) as exc_unk:

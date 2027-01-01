@@ -1154,7 +1154,7 @@ export function runStaticGuardrails(
   const i18nData =
     i18nInput && typeof i18nInput === "object" && "enStrings" in i18nInput
       ? i18nInput
-      : { enStrings, prefLabels: null, prefOptionLabels: null };
+      : { enStrings, nonPrefLabels: null, prefOptionLabels: null };
   const errors = [];
   const srcDir = path.join(frontendDir, "src");
 

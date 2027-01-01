@@ -17,7 +17,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 
-from ..const import DOMAIN
+from ..const import CONF_BLE_BEACON_ENABLED, CONF_THEME_COLOR_HEX, DOMAIN
 from ..feeds import async_fetch_calendar_window
 from ..http.signing import UrlSigner
 from ..hub_registry import peek_domain_data, resolve_entity_display_name
@@ -226,11 +226,14 @@ def build_device_prefs_payload(
 ) -> tuple[int, dict[str, Any]]:
     """Build and pack the Protocol v1 `device_prefs` domain payload."""
     eff_seq = max(1, coord.prefs.prefs_seq)
+    eff_cfg = {
+        **raw_subentry_data,
+        CONF_BLE_BEACON_ENABLED: coord.presence.native_ble_tracking_enabled,
+        CONF_THEME_COLOR_HEX: coord.prefs.device_custom_color,
+    }
     fields = pack_device_prefs_fields(
         eff_seq,
-        raw_subentry_data,
-        native_ble_tracking=coord.presence.native_ble_tracking_enabled,
-        custom_color_hex=coord.prefs.device_custom_color,
+        eff_cfg,
         supports_hw_jpeg=coord.supports_hw_jpeg,
         do_not_disturb=coord.prefs.do_not_disturb,
         acked_boot_id=acked_boot_id,
@@ -536,7 +539,9 @@ class CoordinatorTransport:
         camera_stream_url: str,
         cameras_summary: Sequence[Mapping[str, Any]],
         doorbell_reply_phrases: Sequence[str] | None = None,
-        screensaver_cameras: str = "",
+        screensaver_cameras: Mapping[str, Any] | None = None,
+        *,
+        camera_grid_url: str = "",
     ) -> tuple[int, tuple[str, ...]]:
         """Pack chunked `cameras_catalog` frames."""
         return self.packer.pack_cameras_catalog(
@@ -545,6 +550,7 @@ class CoordinatorTransport:
             cameras_summary,
             doorbell_reply_phrases,
             screensaver_cameras,
+            camera_grid_url=camera_grid_url,
         )
 
     def pack_remote_catalog_frames(
@@ -897,10 +903,13 @@ class CoordinatorTransport:
         prefs = self._coord.prefs
         eff_seq = max(1, prefs.prefs_seq)
         ack_pair = prefs.get_prefs_ack_pair()
+        eff_cfg = {
+            **self._coord.live_subentry_data(),
+            CONF_BLE_BEACON_ENABLED: self._coord.presence.native_ble_tracking_enabled,
+            CONF_THEME_COLOR_HEX: prefs.device_custom_color,
+        }
         cur_map = build_device_prefs_map(
-            self._coord.live_subentry_data(),
-            native_ble_tracking=self._coord.presence.native_ble_tracking_enabled,
-            custom_color_hex=prefs.device_custom_color,
+            eff_cfg,
             supports_hw_jpeg=self._coord.supports_hw_jpeg,
             do_not_disturb=prefs.do_not_disturb,
         )
@@ -1010,7 +1019,7 @@ class CoordinatorTransport:
             return
         for raw_slug in slug_list:
             clean = str(raw_slug or "").strip().lower()
-            if clean.startswith(("mdi:", "mdi-")):
+            if clean.startswith("mdi:"):
                 clean = clean[4:]
             if not clean:
                 continue

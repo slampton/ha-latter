@@ -10,12 +10,13 @@ import {
   EN_STRINGS,
   formatHaEntityState,
   localizeRepairIssue,
-  PREF_LABELS,
+  NON_PREF_LABELS,
   PREF_OPTION_LABELS,
   t,
   tPrefLabel,
   tPrefOption,
 } from "../../src/i18n/index.js";
+import { DEVICE_PREF_SPECS_CATALOG } from "../../src/protocol-schema.js";
 import {
   createDialogBackdropHandlers,
   isImeSafeEnter,
@@ -70,7 +71,10 @@ describe("i18n catalogs, UTF-8 byte bounds, locale formatters & telemetry parser
     const expectedCatalog = buildStudioEnLocaleCatalog();
     assert.equal(
       Object.keys(expectedCatalog).length,
-      enKeys.length + Object.keys(PREF_LABELS).length + Object.keys(PREF_OPTION_LABELS).length,
+      enKeys.length +
+        DEVICE_PREF_SPECS_CATALOG.length +
+        Object.keys(NON_PREF_LABELS).length +
+        Object.keys(PREF_OPTION_LABELS).length,
     );
   });
 
@@ -79,8 +83,8 @@ describe("i18n catalogs, UTF-8 byte bounds, locale formatters & telemetry parser
       "action.cancel": "Annuler",
       "confirm.blast_radius_many": "Affecte {count} appareils",
       "pref.clock_face": "Cadran d'horloge",
-      "pref_option.Minimal Digital": "Numérique minimal",
-      "pref_option.clock_face.Minimal Digital": "Cadran numérique épuré",
+      "pref_option.minimal_digital": "Numérique minimal",
+      "pref_option.clock_face.minimal_digital": "Cadran numérique épuré",
     };
 
     assert.equal(t("action.cancel"), "Cancel");
@@ -113,26 +117,36 @@ describe("i18n catalogs, UTF-8 byte bounds, locale formatters & telemetry parser
     assert.equal(tPrefLabel("do_not_disturb"), "Do not disturb");
     assert.equal(tPrefLabel("music_auto_open"), "Auto-open on play");
     assert.equal(tPrefLabel("glass_style"), "Glass style");
+    assert.equal(tPrefLabel("ble_beacon_enabled"), "Track Area with BLE proxies");
+    assert.equal(tPrefLabel("theme_color_hex"), "Custom color");
+    assert.equal(tPrefLabel("tools_items"), "Enabled tools");
+    assert.equal(tPrefLabel("games_items"), "Enabled games");
+    assert.equal(tPrefLabel("ble_auto_switch"), "Auto-switch active Area");
     assert.equal(tPrefLabel("custom_unknown_pref"), "Custom unknown pref");
     assert.equal(tPrefLabel("", "Fallback label"), "Fallback label");
 
     assert.equal(
-      tPrefOption("clock_face", "Minimal Digital", frOverlay),
+      tPrefOption("clock_face", "minimal_digital", frOverlay),
       "Cadran numérique épuré",
     );
-    assert.equal(tPrefOption("other_pref", "Minimal Digital", frOverlay), "Numérique minimal");
-    assert.equal(tPrefOption("clock_face", "Minimal Digital"), "Minimal digital");
-    assert.equal(tPrefOption("screensaver_style", "Photo Frame"), "Photo frame");
-    assert.equal(tPrefOption("screensaver_mode", "Docked Only"), "Docked only");
-    assert.equal(tPrefOption("camera_stream_mode", "Low Bandwidth"), "Low bandwidth");
+    assert.equal(tPrefOption("other_pref", "minimal_digital", frOverlay), "Numérique minimal");
+    assert.equal(tPrefOption("clock_face", "minimal_digital"), "Minimal digital");
+    assert.equal(tPrefOption("screensaver_style", "photo_frame"), "Photo frame");
+    assert.equal(tPrefOption("screensaver_mode", "docked_only"), "Docked only");
+    assert.equal(tPrefOption("camera_stream_mode", "low_bandwidth"), "Low bandwidth");
     assert.equal(tPrefOption("camera_carousel_interval", "60s"), "60 seconds");
-    assert.equal(tPrefOption("auto_brightness_mode", "Ambient Light"), "Ambient light");
-    assert.equal(tPrefOption("music_auto_open", "Now Playing"), "Now playing");
-    assert.equal(tPrefOption("music_auto_open", "Lyrics"), "Lyrics");
-    assert.equal(tPrefOption("music_auto_open", "Off"), "Off");
-    assert.equal(tPrefOption("glass_style", "Auto"), "Auto");
-    assert.equal(tPrefOption("glass_style", "Clear"), "Clear");
-    assert.equal(tPrefOption("glass_style", "Dark"), "Dark");
+    assert.equal(tPrefOption("auto_brightness_mode", "ambient_light"), "Ambient light");
+    assert.equal(tPrefOption("music_auto_open", "now_playing"), "Now playing");
+    assert.equal(tPrefOption("music_auto_open", "lyrics"), "Lyrics");
+    assert.equal(tPrefOption("music_auto_open", "off"), "Off");
+    assert.equal(tPrefOption("glass_style", "auto"), "Auto");
+    assert.equal(tPrefOption("glass_style", "clear"), "Clear");
+    assert.equal(tPrefOption("glass_style", "dark"), "Dark");
+    assert.equal(tPrefOption("security_pin_policy", "auto"), "Auto (recommended)");
+    assert.equal(tPrefOption("calendar_lookahead_days", "7"), "7 days");
+    assert.equal(tPrefOption("calendar_lookahead_days", "14"), "14 days");
+    assert.equal(tPrefOption("calendar_lookahead_days", "30"), "30 days");
+    assert.equal(tPrefOption("calendar_lookahead_days", "60"), "60 days");
   });
 
   it("truncates UTF-8 strings strictly on codepoint boundaries across ASCII, Latin, CJK, and surrogates", () => {
@@ -174,11 +188,11 @@ describe("i18n catalogs, UTF-8 byte bounds, locale formatters & telemetry parser
     const hassDe = { locale: { language: "de-DE", time_format: "language" } } as unknown as HomeAssistant;
     const hassUs = { locale: { language: "en-US", time_format: "language" } } as unknown as HomeAssistant;
 
-    assert.equal(defaultLocaleTimeFormat(hass24), "24-Hour");
-    assert.equal(defaultLocaleTimeFormat(hass12), "12-Hour (AM/PM)");
-    assert.equal(defaultLocaleTimeFormat(hassDe), "24-Hour");
-    assert.equal(defaultLocaleTimeFormat(hassUs), "12-Hour (AM/PM)");
-    assert.equal(defaultLocaleTimeFormat(null), "12-Hour (AM/PM)");
+    assert.equal(defaultLocaleTimeFormat(hass24), "24h");
+    assert.equal(defaultLocaleTimeFormat(hass12), "12h");
+    assert.equal(defaultLocaleTimeFormat(hassDe), "24h");
+    assert.equal(defaultLocaleTimeFormat(hassUs), "12h");
+    assert.equal(defaultLocaleTimeFormat(null), "12h");
 
     assert.equal(formatClockHhMm("00:05", false), "12:05 AM");
     assert.equal(formatClockHhMm("12:30", false), "12:30 PM");
@@ -196,11 +210,11 @@ describe("i18n catalogs, UTF-8 byte bounds, locale formatters & telemetry parser
 
     assert.equal(
       hassFirstWeekday({ locale: { first_weekday: "monday" } } as unknown as HomeAssistant),
-      "Monday",
+      "monday",
     );
     assert.equal(
       hassFirstWeekday({ locale: { first_weekday: "sunday" } } as unknown as HomeAssistant),
-      "Sunday",
+      "sunday",
     );
   });
 
@@ -458,21 +472,21 @@ describe("i18n catalogs, UTF-8 byte bounds, locale formatters & telemetry parser
     ];
     for (const [prefKey, [s, m, v]] of expected) {
       assert.equal(
-        formatWakeWordPresetOption(prefKey, "Slightly sensitive", "Slightly sensitive"),
+        formatWakeWordPresetOption(prefKey, "slightly_sensitive", "Slightly sensitive"),
         `Slightly sensitive (${(s / 255).toFixed(3)} · ${s})`,
       );
       assert.equal(
-        formatWakeWordPresetOption(prefKey, "Moderately sensitive", "Moderately sensitive"),
+        formatWakeWordPresetOption(prefKey, "moderately_sensitive", "Moderately sensitive"),
         `Moderately sensitive (${(m / 255).toFixed(3)} · ${m})`,
       );
       assert.equal(
-        formatWakeWordPresetOption(prefKey, "Very sensitive", "Very sensitive"),
+        formatWakeWordPresetOption(prefKey, "very_sensitive", "Very sensitive"),
         `Very sensitive (${(v / 255).toFixed(3)} · ${v})`,
       );
-      assert.equal(formatWakeWordPresetOption(prefKey, "Custom", "Custom"), "Custom");
+      assert.equal(formatWakeWordPresetOption(prefKey, "custom", "Custom"), "Custom");
     }
     assert.equal(
-      formatWakeWordPresetOption("clock_face", "Slightly sensitive", "Slightly sensitive"),
+      formatWakeWordPresetOption("clock_face", "slightly_sensitive", "Slightly sensitive"),
       "Slightly sensitive",
     );
   });

@@ -382,7 +382,7 @@ def _refresh_coordinators_ambient_light(
 ) -> None:
     """Clear ambient-light deadband caches, optionally rebind Area listeners, and notify coordinators."""
     for coord in iter_coordinators(hass):
-        coord.domain_cache.last_ambient_light = ("", None, "")
+        coord.domain_cache.last_ambient_light = ("", None, None)
         if rebind_listeners and not coord.is_ble_tag:
             bind_coordinator_area_listeners(coord)
         coord.invalidate_domains("area_telemetry")

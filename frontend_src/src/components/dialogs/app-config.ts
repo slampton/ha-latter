@@ -27,11 +27,9 @@ import { createDialogBackdropHandlers, isDialogSuspended } from "../controls/ari
 import type { DeviceCapabilities } from "../../types.js";
 import {
   defaultLocaleTimeFormat,
-  fmtNumber,
   formatCatalogEntityLabel,
   hassFirstWeekday,
   parseBoolPref,
-  snapCalendarLookaheadDays,
 } from "../../utils/format.js";
 import {
   type PillListItem,
@@ -328,12 +326,12 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
             id: "cfg-modal-camera_default_view",
             label: store.tPrefLabel("camera_default_view"),
             description: store.t("dialogs.camera_default_view_desc"),
-            value: curDefaultView === "Pinned" && !pinnedCamera ? "Grid" : curDefaultView,
+            value: curDefaultView === "pinned" && !pinnedCamera ? "grid" : curDefaultView,
             rawOptions: defaultViewOptions.map((opt) => ({
               value: opt,
-              disabled: opt === "Pinned" && !pinnedCamera,
+              disabled: opt === "pinned" && !pinnedCamera,
               label:
-                opt === "Pinned" && pinnedCamera
+                opt === "pinned" && pinnedCamera
                   ? store.t("dialogs.camera_default_pinned_option", { camera: pinnedLabel })
                   : store.tPrefOption("camera_default_view", opt),
             })),
@@ -632,9 +630,13 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
       })}
     </div>`;
   } else if (app === "calendar") {
-    const lookaheadPref = store.entity.getPref("calendar_lookahead_days");
-    const lookaheadDays = snapCalendarLookaheadDays(
-      lookaheadPref?.value ?? cfg.calendar_lookahead_days ?? 30,
+    const rawLookaheadOpts = resolvePrefOptions(store, "calendar_lookahead_days", caps);
+    const lookaheadOpts =
+      rawLookaheadOpts.length > 0 ? rawLookaheadOpts : CALENDAR_LOOKAHEAD_VALUES;
+    const lookaheadVal = resolvePrefStringValue(
+      store,
+      "calendar_lookahead_days",
+      lookaheadOpts,
     );
 
     const weekStartOpts = resolvePrefOptions(store, "calendar_week_start", caps);
@@ -649,7 +651,7 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
         : hassFirstWeekday(store.hass);
     const weekStartVal = resolvedWeekOpts.includes(effectiveWeekStart)
       ? effectiveWeekStart
-      : resolvedWeekOpts[0] || "Sunday";
+      : resolvedWeekOpts[0] || "sunday";
 
     body = html`<div class="settings-list">
       ${renderEditableSelectPref(
@@ -663,17 +665,15 @@ export function renderAppConfigModalBody(store: StudioStore): TemplateResult | t
         id: "cfg-modal-calendar_lookahead_days",
         label: store.t("dialogs.calendar_lookahead_label"),
         description: store.t("dialogs.calendar_lookahead_desc"),
-        value: String(lookaheadDays),
-        rawOptions: CALENDAR_LOOKAHEAD_VALUES.map((days) => ({
-          value: String(days),
-          label: store.t("dev_display.cal_days", {
-            days: fmtNumber(days, store.hass, 0),
-          }),
+        value: lookaheadVal,
+        rawOptions: lookaheadOpts.map((opt) => ({
+          value: opt,
+          label: store.tPrefOption("calendar_lookahead_days", opt),
         })),
         onChange: (val) =>
           store.entity.stageDeviceSetting(
             "calendar_lookahead_days",
-            Number(val),
+            val,
             "cfg-modal-calendar_lookahead_days",
           ),
       })}

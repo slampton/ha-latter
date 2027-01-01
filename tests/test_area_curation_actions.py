@@ -454,7 +454,7 @@ async def test_home_hub_strict_shared_entities_no_auto_discovery(
     assert empty_attrs["vacuums"] == []
     assert json.loads(rc_empty_attrs["payload"])["d"].get("home_categories", "") == ""
 
-    # Unassigned home_hub.alarm must NOT command unconfigured HA entities
+    # Empty or unknown target entity_id must NOT command unconfigured HA entities
     dispatched: list[tuple[str, str, dict[str, Any]]] = []
     mock_service(
         hass,
@@ -462,7 +462,7 @@ async def test_home_hub_strict_shared_entities_no_auto_discovery(
         "return_to_base",
         lambda call: dispatched.append(("vacuum", "return_to_base", dict(call.data))),
     )
-    await async_execute_area_action(hass, "home_hub.alarm", "disarm")
+    await async_execute_area_action(hass, "", "disarm")
     assert dispatched == []
 
     # 2. Explicitly assigning each Shared Entity immediately enables only its corresponding category

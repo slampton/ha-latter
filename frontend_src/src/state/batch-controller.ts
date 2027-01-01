@@ -250,7 +250,7 @@ export class BatchController {
     this.batchPillDrafts.delete(cleanKey);
     this.store.batchDraft.set(cleanKey, value);
     const wwMeta = WAKE_WORD_BY_SENS_KEY[cleanKey];
-    if (wwMeta && String(value ?? "") !== "Custom") {
+    if (wwMeta && String(value ?? "") !== "custom") {
       this.store.batchDraft.delete(wwMeta.cutoffKey);
     }
     this.store.host.requestUpdate();
@@ -260,7 +260,7 @@ export class BatchController {
     const cleaned = String(hex || "").trim().toUpperCase();
     if (!ctrl.pref_key || !isValidHexColor(cleaned)) return;
     this.store.batchDraft.set(ctrl.pref_key, cleaned);
-    this.store.batchDraft.set("accent_color", "Custom");
+    this.store.batchDraft.set("accent_color", "custom");
     this.store.host.requestUpdate();
   }
 

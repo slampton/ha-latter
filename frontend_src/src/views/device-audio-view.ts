@@ -1,6 +1,6 @@
 /**
  * Device Audio View (`audio_voice`, `D-008`, `D-031`, `D-036`, `D-066`, `D-106`):
- * - Column 1: Voice assistant & wake word (hides `Voice Follows Me` & delay when `native_ble_tracking` is Off).
+ * - Column 1: Voice assistant & wake word (hides `Voice Follows Me` & delay when `ble_beacon_enabled` is Off).
  * - Column 2: Two separate cards — `Music playback` (`Default music speaker`, conditional built-in MA pairing
  *   only when unmatched or manually overridden, and `Media Area handoff`) above `Built-in speaker & alerts`
  *   (live `Speaker volume`, `Alert volume`, `Local volume step`, and `Game sound effects`).
@@ -29,7 +29,7 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
 
   const canWriteDev = store.can("devices.write");
   const wwModePref = store.entity.getPref("wake_word_mode");
-  const wwDisabled = wwModePref ? String(wwModePref.value) === "Disabled" : false;
+  const wwDisabled = wwModePref ? String(wwModePref.value) === "disabled" : false;
 
   const wakeScreenPref = store.entity.getPref("wake_screen_on_assist");
 
@@ -80,7 +80,7 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
         const sensPref = store.entity.getPref(meta.sensKey);
         if (!sensPref) return [];
         const cutoffPref = store.entity.getPref(meta.cutoffKey);
-        const curSens = String(sensPref.value ?? "Slightly sensitive");
+        const curSens = String(sensPref.value ?? "slightly_sensitive");
         const opts = sensPref.options || [];
         const label = store.tPrefLabel(meta.sensKey, sensPref.label);
         const isActive = activeWakeWords.has(normalizeWakeWordToken(meta.wakeWordName));
@@ -114,7 +114,7 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
             </select>`,
           }),
         ];
-        if (curSens === "Custom" && cutoffPref) {
+        if (curSens === "custom" && cutoffPref) {
           const min = cutoffPref.min ?? 77;
           const max = cutoffPref.max ?? 254;
           const step = cutoffPref.step ?? 1;
@@ -155,9 +155,11 @@ export function renderDeviceAudioView(store: StudioStore): TemplateResult {
   };
   const wakeWordGroup = store.entity.isDevicePrefManagedByGroup("wake_word_mode");
 
-  // Hide `Voice Follows Me` & dwell delay when `native_ble_tracking` is Off (Static mode)
+  // Hide `Voice Follows Me` & dwell delay when `ble_beacon_enabled` is Off (Static mode)
+  const rawBleEnabled =
+    cfg.ble_beacon_enabled ?? store.entity.getPref("ble_beacon_enabled")?.value;
   const showVoiceFollowsMe =
-    Boolean(cfg.native_ble_tracking) && caps.is_roaming_device !== false;
+    Boolean(rawBleEnabled) && caps.is_roaming_device !== false;
   const dwellSeconds = Number(cfg.area_follow_dwell_s ?? 10);
 
   const savedMa = String(cfg.ma_player_entity || "").trim();

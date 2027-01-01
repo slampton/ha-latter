@@ -192,10 +192,10 @@ def test_protocol_codec_escaping_records_and_dirty_prefs() -> None:
         {
             "tools_items": "not_a_real_tool",
             "games_items": "",
-            "camera_doorbell_popup": "Live Video",
+            "camera_doorbell_popup": "live_video",
+            "ble_beacon_enabled": False,
+            "theme_color_hex": "not-hex-color",
         },
-        native_ble_tracking=False,
-        custom_color_hex="not-hex-color",
         supports_hw_jpeg=False,
     )
     names = [
@@ -206,26 +206,24 @@ def test_protocol_codec_escaping_records_and_dirty_prefs() -> None:
     assert by_name["theme_color_hex"] == ""
     assert by_name["tools_items"] == protocol_specs.DEFAULT_TOOLS_ITEMS
     assert by_name["games_items"] == protocol_specs.DEFAULT_GAMES_ITEMS
-    assert by_name["camera_doorbell_popup"] == "Snapshot"
+    assert by_name["camera_doorbell_popup"] == "snapshot"
 
-    # parse_dirty_prefs_records edge branches (compact JSON object)
-    raw_dirty = json.dumps(
-        {
-            "theme_color_hex": "#12abef",
-            "alarms_summary": "bad_alarm_string",
-            "alert_volume": "nan",
-            "volume_step_size": "not_a_number",
-            "calendar_lookahead_days": 12,
-        }
-    )
+    # parse_dirty_prefs_records edge branches (native dict)
+    raw_dirty = {
+        "theme_color_hex": "#12abef",
+        "alarms_summary": "bad_alarm_string",
+        "alert_volume": "nan",
+        "volume_step_size": "not_a_number",
+        "calendar_lookahead_days": "14",
+    }
     parsed = protocol_codec.parse_dirty_prefs_records(raw_dirty)
     assert parsed == {
-        "device_custom_color": "#12ABEF",
-        "calendar_lookahead_days": 14,
+        "theme_color_hex": "#12ABEF",
+        "calendar_lookahead_days": "14",
     }
-    assert protocol_codec.parse_dirty_prefs_records("not-json") == {}
-    assert protocol_codec.parse_dirty_prefs_records("[1,2,3]") == {}
-    assert protocol_codec.parse_dirty_prefs_records(json.dumps({"theme_color_hex": "invalid_hex"})) == {}
+    assert protocol_codec.parse_dirty_prefs_records(None) == {}
+    assert protocol_codec.parse_dirty_prefs_records({}) == {}
+    assert protocol_codec.parse_dirty_prefs_records({"theme_color_hex": "invalid_hex"}) == {}
     assert protocol_codec._parse_dirty_text_spec_value("unhandled_text_key", "abc") is None
 
 
@@ -358,14 +356,26 @@ def test_protocol_codec_timezone_dst_fallback_and_offset_abbr() -> None:
 
 
 def test_protocol_specs_lookahead_tz_cache_and_humanize() -> None:
-    """Exercise lookahead snapping, ZoneInfo cache fallbacks, IANA validation, and model label humanization."""
-    assert protocol_specs.snap_calendar_lookahead_days(True) == 30
-    assert protocol_specs.snap_calendar_lookahead_days(None) == 30
-    assert protocol_specs.snap_calendar_lookahead_days("not_a_number") == 30
-    assert protocol_specs.snap_calendar_lookahead_days(5) == 7
-    assert protocol_specs.snap_calendar_lookahead_days(14) == 14
-    assert protocol_specs.snap_calendar_lookahead_days(30) == 30
-    assert protocol_specs.snap_calendar_lookahead_days(90) == 60
+    """Exercise calendar_lookahead_days select resolution, ZoneInfo cache fallbacks, IANA validation, and model label humanization."""
+    assert protocol_specs.DEVICE_PREF_SPEC_MAP["calendar_lookahead_days"].options == (
+        "7",
+        "14",
+        "30",
+        "60",
+    )
+    assert protocol_specs.resolve_device_pref_value({}, "calendar_lookahead_days") == "14"
+    assert (
+        protocol_specs.resolve_device_pref_value(
+            {"calendar_lookahead_days": "90"}, "calendar_lookahead_days"
+        )
+        == "14"
+    )
+    assert (
+        protocol_specs.resolve_device_pref_value(
+            {"calendar_lookahead_days": "30"}, "calendar_lookahead_days"
+        )
+        == "30"
+    )
 
     assert protocol_specs.get_cached_zoneinfo("") is None
     assert protocol_specs.is_valid_iana_zone("") is False
@@ -475,7 +485,9 @@ def test_protocol_specs_world_clocks_alarms_shortcuts_and_prefs() -> None:
     )
     assert len(long_lbl) <= protocol_specs.SHORTCUT_LABEL_MAX
 
-    assert protocol_specs.normalize_mdi_icon("mdi-lightbulb") == "mdi:lightbulb"
+    assert protocol_specs.normalize_mdi_icon("lightbulb") == "mdi:lightbulb"
+    assert protocol_specs.normalize_mdi_icon("mdi:lightbulb") == "mdi:lightbulb"
+    assert protocol_specs.normalize_mdi_icon("mdi-lightbulb") == "mdi:mdi-lightbulb"
     assert protocol_specs.normalize_mdi_icon("bad icon!!", strict=False) == ""
     with pytest.raises(ValueError, match="Invalid MDI icon"):
         protocol_specs.normalize_mdi_icon("bad icon!!", strict=True)
@@ -1001,7 +1013,7 @@ async def test_areas_actions_alarm_climate_vacuum_and_light_edges(hass: Any) -> 
 
     calls = get_service_calls(hass)
 
-    # Alarm: empty entity_id maps to home_hub.alarm -> configured CONF_ALARM_ENTITIES[0]
+    # Alarm: explicit alarm_control_panel entity_id validates PIN format & required PIN
     get_global_config(hass)[CONF_ALARM_ENTITIES] = ["alarm_control_panel.site_alarm"]
     hass.states.async_set(
         "alarm_control_panel.site_alarm",
@@ -1009,17 +1021,21 @@ async def test_areas_actions_alarm_climate_vacuum_and_light_edges(hass: Any) -> 
         {"code_format": "number", "code_arm_required": True},
     )
     with pytest.raises(ServiceValidationError) as exc_req:
-        await area_actions.async_execute_area_action(hass, "", "disarm", code="")
+        await area_actions.async_execute_area_action(
+            hass, "alarm_control_panel.site_alarm", "disarm", code=""
+        )
     assert exc_req.value.translation_key == "security_pin_required"
 
     with pytest.raises(ServiceValidationError) as exc_inv:
         await area_actions.async_execute_area_action(
-            hass, "", "arm_away", code="abcd"
+            hass, "alarm_control_panel.site_alarm", "arm_away", code="abcd"
         )
     assert exc_inv.value.translation_key == "security_pin_invalid"
 
     calls.clear()
-    await area_actions.async_execute_area_action(hass, "", "disarm", code="2468")
+    await area_actions.async_execute_area_action(
+        hass, "alarm_control_panel.site_alarm", "disarm", code="2468"
+    )
     assert calls[-1].domain == "alarm_control_panel"
     assert calls[-1].service == "alarm_disarm"
     assert calls[-1].data == {
@@ -1511,7 +1527,7 @@ async def test_areas_registry_curation_catalogs_and_sync_edges(hass: Any) -> Non
     study_amb = resolve_area_ambient_light(hass, "study")
     assert study_amb["resolved_entity"] == "sensor.study_unavail_lux"
     assert study_amb["resolved_name"] == "Study Lux"
-    assert study_amb["wire"] == ""
+    assert study_amb["wire"] is None
 
     assert find_area_media_entities(hass, "study", "") == {
         "speaker": "",

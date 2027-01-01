@@ -242,8 +242,8 @@ async def test_pillar53_command_bus_rbac_site_scope_mcp_privacy_and_declarative_
     assert coord is not None
     bus = get_command_bus(hass)
 
-    # 1) Viewer role denied on operator and admin commands
-    viewer = ActorContext(user_id="u_viewer", role="viewer", origin="studio")
+    # 1) Guest role denied on member and admin commands
+    guest = ActorContext(user_id="u_guest_role", role="guest", origin="studio")
     for cmd, scope, payload in (
         ("device_action", "device", {"action": "find_my"}),
         ("save_system_config", "system", {"config": {CONF_WEATHER_ENTITY: ""}}),
@@ -253,14 +253,14 @@ async def test_pillar53_command_bus_rbac_site_scope_mcp_privacy_and_declarative_
             await bus.async_execute(
                 cmd,
                 payload,
-                actor=viewer,
+                actor=guest,
                 scope=scope,  # type: ignore[arg-type]
                 coordinator=coord if scope == "device" else None,
             )
         assert exc.value.code == "not_allowed"
 
-    # 2) Operator role denied on admin-only commands
-    operator = ActorContext(user_id="u_op", role="operator", origin="studio")
+    # 2) Member role denied on admin-only commands
+    member = ActorContext(user_id="u_mem", role="member", origin="studio")
     for admin_cmd, scope, payload in (
         ("save_system_config", "system", {"config": {CONF_WEATHER_ENTITY: ""}}),
         ("rotate_signing_key", "system", {}),
@@ -270,11 +270,39 @@ async def test_pillar53_command_bus_rbac_site_scope_mcp_privacy_and_declarative_
             await bus.async_execute(
                 admin_cmd,
                 payload,
-                actor=operator,
+                actor=member,
                 scope=scope,  # type: ignore[arg-type]
                 coordinator=coord if scope == "device" else None,
             )
         assert exc.value.code == "not_allowed"
+
+    # 2b) msp_admin allowed on sensitive_admin & perimeter in interactive Studio, DENIED on privacy_shielded & MCP
+    msp_admin = ActorContext(
+        user_id="u_msp", role="msp_admin", site_scope="*", origin="studio"
+    )
+    await bus.async_execute("rotate_signing_key", {}, actor=msp_admin, scope="system")
+    await bus.async_execute(
+        "save_device_config",
+        {"config": {CONF_SECURITY_PIN_POLICY: "auto"}},
+        actor=msp_admin,
+        scope="device",
+        coordinator=coord,
+    )
+    with pytest.raises(StudioCommandError) as exc_msp_priv:
+        await bus.async_execute(
+            "mint_camera_preview_url",
+            {"camera_entity": "camera.front"},
+            actor=msp_admin,
+            scope="system",
+        )
+    assert exc_msp_priv.value.code == "not_allowed"
+
+    msp_mcp = ActorContext(
+        user_id="u_msp_mcp", role="msp_admin", site_scope="*", origin="mcp"
+    )
+    with pytest.raises(StudioCommandError) as exc_msp_mcp:
+        await bus.async_execute("rotate_signing_key", {}, actor=msp_mcp, scope="system")
+    assert exc_msp_mcp.value.code == "not_allowed"
 
     # 3) Cross-site boundary enforcement (device in primary vs actor scoped to guest_house)
     guest_admin = ActorContext(
@@ -322,11 +350,31 @@ async def test_pillar53_command_bus_rbac_site_scope_mcp_privacy_and_declarative_
             )
         assert exc_mcp.value.code == "not_allowed"
 
-    # Non-secret JSON backup export is allowed for MCP (and audited), while perimeter restore is blocked
-    mcp_exp = await bus.async_execute("export_system_backup", {}, actor=mcp, scope="system")
-    assert mcp_exp["bundle"]["scope"] == "system"
+    # Backup export/import are blocked for MCP (`mcp_exposed=False`), while MCP can edit non-perimeter device config
+    with pytest.raises(StudioCommandError) as exc_mcp_exp:
+        await bus.async_execute("export_system_backup", {}, actor=mcp, scope="system")
+    assert exc_mcp_exp.value.code == "not_allowed"
 
-    # Backup bundle carrying perimeter key blocked for MCP
+    mcp_save = await bus.async_execute(
+        "save_device_config",
+        {"config": {"manual_brightness": 61}},
+        actor=mcp,
+        scope="device",
+        coordinator=coord,
+    )
+    assert mcp_save["device_config_rev"] == coord.prefs.device_config_rev
+
+    with pytest.raises(StudioCommandError) as exc_mcp_perim:
+        await bus.async_execute(
+            "save_device_config",
+            {"config": {CONF_SECURITY_PIN_POLICY: "allow"}},
+            actor=mcp,
+            scope="device",
+            coordinator=coord,
+        )
+    assert exc_mcp_perim.value.code == "not_allowed"
+
+    # Backup bundle carrying perimeter key also blocked for MCP
     perimeter_bundle = {
         "scope": "device",
         "version": 1,
@@ -413,29 +461,29 @@ async def test_pillar53_query_bus_typed_queries_and_rbac(
     assert coord is not None
     qbus = get_query_bus(hass)
 
-    viewer = ActorContext(user_id="u_v", role="viewer", origin="studio")
+    guest = ActorContext(user_id="u_v", role="guest", origin="studio")
     admin = ActorContext(user_id="u_a", role="admin", origin="studio")
 
-    # Viewer can read standard operational views
-    assert qbus.query("studio_state", {"subentry_id": coord.subentry_id}, actor=viewer)["type"] == "state"
+    # Guest can read standard operational views
+    assert qbus.query("studio_state", {"subentry_id": coord.subentry_id}, actor=guest)["type"] == "state"
     assert qbus.query(
         "studio_partial_state",
         {"subentry_id": coord.subentry_id, "sections": ["issues"]},
-        actor=viewer,
+        actor=guest,
     )["partial_sections"] is True
-    assert "system_devices" in qbus.query("system", actor=viewer)
-    assert "discovered_latter_devices" in qbus.query("devices", actor=viewer)
-    assert qbus.query("device_detail", {"subentry_id": coord.subentry_id}, actor=viewer)["subentry_id"] == coord.subentry_id
-    assert "device_groups" in qbus.query("groups", actor=viewer)
-    assert "area_presence_grid" in qbus.query("presence", actor=viewer)
-    assert "photo_collections" in qbus.query("photos", actor=viewer)
-    assert "catalog" in qbus.query("catalog", {"subentry_id": coord.subentry_id}, actor=viewer)
-    assert "issues" in qbus.query("issues", actor=viewer)
+    assert "system_devices" in qbus.query("system", actor=guest)
+    assert "discovered_latter_devices" in qbus.query("devices", actor=guest)
+    assert qbus.query("device_detail", {"subentry_id": coord.subentry_id}, actor=guest)["subentry_id"] == coord.subentry_id
+    assert "device_groups" in qbus.query("groups", actor=guest)
+    assert "area_presence_grid" in qbus.query("presence", actor=guest)
+    assert "photo_collections" in qbus.query("photos", actor=guest)
+    assert "catalog" in qbus.query("catalog", {"subentry_id": coord.subentry_id}, actor=guest)
+    assert "issues" in qbus.query("issues", actor=guest)
 
-    # Viewer denied on admin-only queries (logs, backup_export)
+    # Guest denied on admin-only queries (logs, backup_export)
     for restricted in ("logs", "backup_export"):
         with pytest.raises(StudioCommandError) as exc_q:
-            qbus.query(restricted, actor=viewer)
+            qbus.query(restricted, actor=guest)
         assert exc_q.value.code == "not_allowed"
 
     # Admin succeeds on logs and backup_export (system + device)
@@ -459,9 +507,9 @@ async def test_pillar53_query_bus_typed_queries_and_rbac(
         qbus.query("backup_export", {"scope": "device", "subentry_id": "missing_id"}, actor=admin)
     assert exc_bmiss.value.code == "not_found"
 
-    other_site_viewer = ActorContext(role="viewer", site_scope="beach_house")
+    other_site_guest = ActorContext(role="guest", site_scope="beach_house")
     with pytest.raises(StudioCommandError) as exc_qsite:
-        qbus.query("device_detail", {"subentry_id": coord.subentry_id}, actor=other_site_viewer)
+        qbus.query("device_detail", {"subentry_id": coord.subentry_id}, actor=other_site_guest)
     assert exc_qsite.value.code == "not_allowed"
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True
@@ -668,7 +716,7 @@ async def test_pillar53_persistent_security_audit_store_ring_reload_and_diagnost
             "rotate_signing_key",
             {},
             scope="system",
-            actor=ActorContext(user_id="viewer_1", role="viewer"),
+            actor=ActorContext(user_id="guest_1", role="guest"),
         )
 
     audit_rows = store.entries()
@@ -961,7 +1009,7 @@ async def test_phase5_multi_site_isolation_mcp_shield_and_mid_commit_rollback(
             "include_interface": True,
             "device_config": {
                 CONF_SECURITY_PIN_POLICY: "allow",
-                "clock_face": "Word Clock",
+                "clock_face": "word_clock",
             },
         }
     ]
@@ -1566,8 +1614,8 @@ async def test_phase5_query_bus_log_rbac_and_site_scope_normalization(
     narrow_devs = qbus.query("devices", {"site_id": "guest_house"}, actor=padded_wild)
     assert [d["subentry_id"] for d in narrow_devs["system_devices"]] == [coord2.subentry_id]
 
-    # 3) Non-admin roles (viewer & operator) cannot bypass admin-only logs via studio_state/partial/system
-    for non_admin_role in ("viewer", "operator"):
+    # 3) Non-admin roles (guest & member) cannot bypass admin-only logs via studio_state/partial/system
+    for non_admin_role in ("guest", "member"):
         actor = ActorContext(user_id="u_low", role=non_admin_role, site_scope="primary")  # type: ignore[arg-type]
         # Normal non-log reads remain allowed
         ok_state = qbus.query("studio_state", {"include_logs": False}, actor=actor)

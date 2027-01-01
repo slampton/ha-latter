@@ -1,6 +1,6 @@
 {
   "studio_contract": {
-    "studio_rev": 92,
+    "studio_rev": 93,
     "admin_ui_only_commands": [
       "set_security_pin",
       "rotate_signing_key",
@@ -91,7 +91,7 @@
         "requires_rev": false,
         "audit": false,
         "mcp_exposed": true,
-        "read_only": true
+        "read_only": false
       },
       "clear_internal_logs": {
         "scope": "system",
@@ -156,7 +156,7 @@
       "device_action": {
         "scope": "device",
         "domain": "devices",
-        "min_role": "operator",
+        "min_role": "member",
         "privacy_scope": "standard",
         "requires_rev": false,
         "audit": true,
@@ -166,7 +166,7 @@
       "esphome_entity_action": {
         "scope": "device",
         "domain": "devices",
-        "min_role": "operator",
+        "min_role": "member",
         "privacy_scope": "standard",
         "requires_rev": false,
         "audit": false,
@@ -220,7 +220,7 @@
         "privacy_scope": "standard",
         "requires_rev": true,
         "audit": true,
-        "mcp_exposed": true,
+        "mcp_exposed": false,
         "read_only": false
       },
       "update_group_baseline": {
@@ -350,7 +350,7 @@
         "privacy_scope": "standard",
         "requires_rev": true,
         "audit": true,
-        "mcp_exposed": true,
+        "mcp_exposed": false,
         "read_only": false
       },
       "update_photo_metadata": {
@@ -380,13 +380,13 @@
         "privacy_scope": "standard",
         "requires_rev": true,
         "audit": true,
-        "mcp_exposed": true,
+        "mcp_exposed": false,
         "read_only": false
       },
       "browse_photo_library": {
         "scope": "system",
         "domain": "photos",
-        "min_role": "viewer",
+        "min_role": "guest",
         "privacy_scope": "standard",
         "requires_rev": false,
         "audit": false,
@@ -400,7 +400,7 @@
         "privacy_scope": "standard",
         "requires_rev": false,
         "audit": false,
-        "mcp_exposed": true,
+        "mcp_exposed": false,
         "read_only": true
       },
       "import_media_photos": {
@@ -410,7 +410,7 @@
         "privacy_scope": "standard",
         "requires_rev": true,
         "audit": true,
-        "mcp_exposed": true,
+        "mcp_exposed": false,
         "read_only": false
       },
       "set_security_pin": {
@@ -436,7 +436,7 @@
       "send_announcement": {
         "scope": "system",
         "domain": "intercom",
-        "min_role": "operator",
+        "min_role": "member",
         "privacy_scope": "standard",
         "requires_rev": false,
         "audit": true,
@@ -446,7 +446,7 @@
       "test_doorbell_speaker": {
         "scope": "system",
         "domain": "intercom",
-        "min_role": "operator",
+        "min_role": "member",
         "privacy_scope": "standard",
         "requires_rev": false,
         "audit": false,
@@ -457,7 +457,7 @@
         "scope": "system",
         "domain": "intercom",
         "min_role": "admin",
-        "privacy_scope": "sensitive_admin",
+        "privacy_scope": "privacy_shielded",
         "requires_rev": false,
         "audit": false,
         "mcp_exposed": false,
@@ -470,7 +470,7 @@
         "privacy_scope": "standard",
         "requires_rev": false,
         "audit": true,
-        "mcp_exposed": true,
+        "mcp_exposed": false,
         "read_only": true
       },
       "export_device_backup": {
@@ -480,7 +480,7 @@
         "privacy_scope": "standard",
         "requires_rev": false,
         "audit": true,
-        "mcp_exposed": true,
+        "mcp_exposed": false,
         "read_only": true
       },
       "import_system_backup": {
@@ -490,7 +490,7 @@
         "privacy_scope": "perimeter_checked",
         "requires_rev": true,
         "audit": true,
-        "mcp_exposed": true,
+        "mcp_exposed": false,
         "read_only": false
       },
       "import_device_backup": {
@@ -500,7 +500,7 @@
         "privacy_scope": "perimeter_checked",
         "requires_rev": true,
         "audit": true,
-        "mcp_exposed": true,
+        "mcp_exposed": false,
         "read_only": false
       }
     }
@@ -533,7 +533,7 @@
     "photo_name_max_len": 64,
     "wallpaper_upload_max_bytes": 15728640,
     "media_import_batch_max": 100,
-    "wallpaper_original_max_edge": 1600,
+    "wallpaper_original_max_edge": 2560,
     "announce_title_max_len": 64,
     "announce_message_max_len": 500,
     "doorbell_test_reply_max_len": 160,
@@ -563,71 +563,8 @@
     "intercom_ring_timeout_s": 30,
     "intercom_max_duration_s": 300,
     "camera_stream_subscribers_max": 32,
-    "camera_stream_subscribers_per_device_max": 2,
+    "camera_stream_subscribers_per_device_max": 4,
     "photo_library_page_size_max": 72
-  },
-  "ha_services": {
-    "notify": {
-      "description": "Show an on-screen notification, with an optional chime and an optional camera snapshot, on a specific device, the devices in occupied Areas ('occupied_areas'), the devices assigned to a person ('person.<slug>'), or all displays ('all').",
-      "fields": [
-        "target_device",
-        "title",
-        "message",
-        "priority",
-        "duration",
-        "chime",
-        "announce",
-        "camera_entity"
-      ]
-    },
-    "intercom_broadcast": {
-      "description": "Broadcast a TTS announcement or recorded audio clip to configured broadcast speakers, explicitly chosen speakers, the speakers in occupied Areas ('occupied_areas'), or the speakers in a person's current Area ('person.<slug>'), automatically excluding the calling Device and Latter displays in Bedtime Mode or Do Not Disturb.",
-      "fields": [
-        "target_device",
-        "message",
-        "media_url",
-        "target_speakers",
-        "tts_entity"
-      ]
-    },
-    "set_active_area": {
-      "description": "Switch the active Area context by area_id or Area name. The Device's speaker follows to the new Area when the Device's \"Media Area handoff\" setting is on. On roaming Devices with Voice Follows Me enabled, this also moves the Device's Home Assistant Area so Area-aware Assist commands target it.",
-      "fields": [
-        "area_id",
-        "target_device"
-      ]
-    },
-    "set_active_speaker": {
-      "description": "Change the active target media_player for the Latter Device and optionally transfer the active playback queue.",
-      "fields": [
-        "entity_id",
-        "transfer_queue",
-        "target_device"
-      ]
-    },
-    "reset_device": {
-      "description": "Reset a Latter device. Device settings erases everything saved on the device (its settings and the Wi-Fi driver's cached data) and restarts it; Wi-Fi credentials and the API key are compiled into the firmware, so it rejoins Home Assistant unchanged. Latter options puts this device's Latter options back to the defaults it got when it was added, keeping its ESPHome binding and its Music Assistant player link.",
-      "fields": [
-        "target_device",
-        "device_settings",
-        "latter_options"
-      ]
-    },
-    "navigate": {
-      "description": "Navigate one or more Latter displays to a canonical UI page or subpage, optionally keeping sleeping displays dark (and always switching silently during Bedtime Mode).",
-      "fields": [
-        "target_device",
-        "route",
-        "wake"
-      ]
-    },
-    "dump_ble_diagnostics": {
-      "description": "Return a live diagnostic snapshot of registered Bluetooth proxies, per-scanner filtered RSSI and metric distances, packet rates, Area match scores, and canonical Person resolution for troubleshooting or external tools.",
-      "fields": [
-        "target_device",
-        "include_untracked_scanners"
-      ]
-    }
   },
   "catalog_ui": {
     "shortcut_route_groups": {
@@ -1247,56 +1184,6 @@
       "dst_abbr": "LINT"
     }
   ],
-  "world_clock_aliases": [
-    {
-      "iana": "America/Toronto",
-      "city": "Toronto",
-      "std_abbr": "EST",
-      "dst_abbr": "EDT"
-    },
-    {
-      "iana": "America/Argentina/Buenos_Aires",
-      "city": "Buenos Aires",
-      "std_abbr": "ART",
-      "dst_abbr": "ART"
-    },
-    {
-      "iana": "Europe/Paris",
-      "city": "Paris",
-      "std_abbr": "CET",
-      "dst_abbr": "CEST"
-    },
-    {
-      "iana": "Europe/Zurich",
-      "city": "Zurich",
-      "std_abbr": "CET",
-      "dst_abbr": "CEST"
-    },
-    {
-      "iana": "Africa/Cairo",
-      "city": "Cairo",
-      "std_abbr": "EET",
-      "dst_abbr": "EEST"
-    },
-    {
-      "iana": "Asia/Hong_Kong",
-      "city": "Hong Kong",
-      "std_abbr": "HKT",
-      "dst_abbr": "HKT"
-    },
-    {
-      "iana": "Asia/Shanghai",
-      "city": "Shanghai",
-      "std_abbr": "CST",
-      "dst_abbr": "CST"
-    },
-    {
-      "iana": "Asia/Seoul",
-      "city": "Seoul",
-      "std_abbr": "KST",
-      "dst_abbr": "KST"
-    }
-  ],
   "device_pref_ui": {
     "wake_word_mode": {
       "label": "Wake word mode",
@@ -1394,20 +1281,8 @@
       "group_tier": "display",
       "unit": ""
     },
-    "home_screen_enabled": {
-      "label": "Enable Home screen",
-      "section": "interface",
-      "group_tier": "interface",
-      "unit": ""
-    },
     "start_screen": {
       "label": "Start screen",
-      "section": "interface",
-      "group_tier": "interface",
-      "unit": ""
-    },
-    "return_to_home_timeout": {
-      "label": "Return to Home timeout",
       "section": "interface",
       "group_tier": "interface",
       "unit": ""
@@ -1456,12 +1331,6 @@
     },
     "music_overlay_style": {
       "label": "Overlay style",
-      "section": "interface",
-      "group_tier": "interface",
-      "unit": ""
-    },
-    "music_auto_open": {
-      "label": "Auto-open on play",
       "section": "interface",
       "group_tier": "interface",
       "unit": ""
@@ -1527,34 +1396,34 @@
       "unit": "",
       "required_cap": "games"
     },
+    "ble_beacon_enabled": {
+      "label": "Track Area with BLE proxies",
+      "section": "presence",
+      "group_tier": null,
+      "unit": ""
+    },
     "ble_beacon_mode": {
       "label": "BLE beacon mode",
       "section": "presence",
       "group_tier": "behavior",
       "unit": ""
     },
-    "weather_sim_condition": {
-      "label": "Weather simulation",
-      "section": "developer",
-      "group_tier": null,
+    "home_screen_enabled": {
+      "label": "Enable Home screen",
+      "section": "interface",
+      "group_tier": "interface",
+      "unit": ""
+    },
+    "return_to_home_timeout": {
+      "label": "Return to Home timeout",
+      "section": "interface",
+      "group_tier": "interface",
       "unit": ""
     },
     "home_clock_tap_action": {
       "label": "Home time tap",
       "section": "interface",
       "group_tier": "interface",
-      "unit": ""
-    },
-    "home_date_tap_action": {
-      "label": "Home date tap",
-      "section": "interface",
-      "group_tier": "interface",
-      "unit": ""
-    },
-    "local_clock_label": {
-      "label": "Local clock label",
-      "section": "interface",
-      "group_tier": null,
       "unit": ""
     },
     "show_utc_clock": {
@@ -1575,11 +1444,36 @@
       "group_tier": null,
       "unit": ""
     },
+    "local_clock_label": {
+      "label": "Local clock label",
+      "section": "interface",
+      "group_tier": null,
+      "unit": ""
+    },
+    "tools_items": {
+      "label": "Enabled tools",
+      "section": "interface",
+      "group_tier": "interface",
+      "unit": ""
+    },
+    "games_items": {
+      "label": "Enabled games",
+      "section": "interface",
+      "group_tier": "interface",
+      "unit": "",
+      "required_cap": "games"
+    },
+    "home_date_tap_action": {
+      "label": "Home date tap",
+      "section": "interface",
+      "group_tier": "interface",
+      "unit": ""
+    },
     "calendar_lookahead_days": {
       "label": "Overview lookahead",
       "section": "interface",
       "group_tier": "interface",
-      "unit": "d"
+      "unit": ""
     },
     "calendar_week_start": {
       "label": "Start week on",
@@ -1669,6 +1563,12 @@
       "label": "Do not disturb",
       "section": "power",
       "group_tier": null,
+      "unit": ""
+    },
+    "music_auto_open": {
+      "label": "Auto-open on play",
+      "section": "interface",
+      "group_tier": "interface",
       "unit": ""
     },
     "glass_style": {
@@ -1767,6 +1667,12 @@
       "group_tier": "interface",
       "unit": ""
     },
+    "theme_color_hex": {
+      "label": "Custom color",
+      "section": "display",
+      "group_tier": "display",
+      "unit": ""
+    },
     "ww_cutoff_okay_nabu": {
       "label": "Okay Nabu custom cutoff",
       "section": "audio",
@@ -1819,6 +1725,12 @@
       "label": "Show subtle clock",
       "section": "display",
       "group_tier": "display",
+      "unit": ""
+    },
+    "weather_sim_condition": {
+      "label": "Weather simulation",
+      "section": "developer",
+      "group_tier": null,
       "unit": ""
     }
   },

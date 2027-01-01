@@ -504,11 +504,11 @@ test.describe("Device Groups, Non-Detaching DND & WAI-ARIA Modals E2E", () => {
       .click();
 
     await expect(wallBox.getByLabel("Screensaver style for Wall & Desk Panels")).toHaveValue(
-      "Clock Face",
+      "clock_face",
     );
     const ssClockFace = wallBox.getByLabel("Screensaver clock face for Wall & Desk Panels");
     await expect(ssClockFace).toBeVisible();
-    await ssClockFace.selectOption("Minimal Digital");
+    await ssClockFace.selectOption("minimal_digital");
 
     const clockWeatherSwitch = wallBox.getByRole("switch", {
       name: "Show weather on clock for Wall & Desk Panels",

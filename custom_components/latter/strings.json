@@ -7,12 +7,12 @@
         "data": {
           "esphome_device_id": "Initial ESPHome device (optional)",
           "device_group": "Device group",
-          "native_ble_tracking": "Track area with BLE proxies"
+          "ble_beacon_enabled": "Track area with BLE proxies"
         },
         "data_description": {
           "esphome_device_id": "Optional. Pick an ESPHome device running Latter firmware to bind now, or leave blank for hub-only BLE presence setup.",
           "device_group": "Auto-detect the Device Group and baseline settings from hardware, or assign a Device Group directly.",
-          "native_ble_tracking": "Use your Bluetooth proxies to work out which Area this device is in. Turn off to pin it to its assigned Home Assistant Area."
+          "ble_beacon_enabled": "Use your Bluetooth proxies to work out which Area this device is in. Turn off to pin it to its assigned Home Assistant Area."
         }
       }
     },
@@ -39,12 +39,12 @@
           "data": {
             "esphome_device_id": "ESPHome device",
             "device_group": "Device group",
-            "native_ble_tracking": "Track area with BLE proxies"
+            "ble_beacon_enabled": "Track area with BLE proxies"
           },
           "data_description": {
             "esphome_device_id": "The ESPHome device running Latter firmware. Latter binds to this device and its MAC address.",
             "device_group": "Auto-detect the Device Group and baseline settings from hardware, or assign a Device Group directly.",
-            "native_ble_tracking": "Use your Bluetooth proxies to work out which Area this device is in. Turn off to pin it to its assigned Home Assistant Area."
+            "ble_beacon_enabled": "Use your Bluetooth proxies to work out which Area this device is in. Turn off to pin it to its assigned Home Assistant Area."
           }
         },
         "reconfigure": {
@@ -53,12 +53,12 @@
           "data": {
             "esphome_device_id": "ESPHome device",
             "device_group": "Device group",
-            "native_ble_tracking": "Track area with BLE proxies"
+            "ble_beacon_enabled": "Track area with BLE proxies"
           },
           "data_description": {
             "esphome_device_id": "Keep the current device to update settings, or pick a replacement ESPHome device to rebind the hardware in place.",
             "device_group": "Auto-detect the Device Group and baseline settings from hardware, or assign a Device Group directly.",
-            "native_ble_tracking": "Use your Bluetooth proxies to work out which Area this device is in. Turn off to pin it to its assigned Home Assistant Area."
+            "ble_beacon_enabled": "Use your Bluetooth proxies to work out which Area this device is in. Turn off to pin it to its assigned Home Assistant Area."
           }
         }
       },
@@ -163,46 +163,147 @@
         "name": "Device group"
       },
       "wake_word_mode": {
-        "name": "Wake word mode"
+        "name": "Wake word mode",
+        "state": {
+          "docked_only": "Docked Only",
+          "always_on": "Always On",
+          "disabled": "Disabled"
+        }
       },
       "glass_style": {
-        "name": "Glass style"
+        "name": "Glass style",
+        "state": {
+          "auto": "Auto",
+          "clear": "Clear",
+          "dark": "Dark"
+        }
       },
       "screensaver_mode": {
-        "name": "Screensaver mode"
+        "name": "Screensaver mode",
+        "state": {
+          "docked_only": "Docked Only",
+          "always": "Always",
+          "never": "Never"
+        }
       },
       "screensaver_style": {
-        "name": "Screensaver style"
+        "name": "Screensaver style",
+        "state": {
+          "clock_face": "Clock Face",
+          "photo_frame": "Photo Frame",
+          "camera_view": "Camera View",
+          "aurora": "Aurora",
+          "starfield": "Starfield",
+          "digital_rain": "Digital Rain",
+          "fireworks": "Fireworks",
+          "bioluminescent_reef": "Bioluminescent Reef",
+          "orbital_orrery": "Orbital Orrery",
+          "prism_silk": "Prism Silk",
+          "rain_on_glass": "Rain on Glass"
+        }
       },
       "screensaver_clock_face": {
-        "name": "Screensaver clock face"
+        "name": "Screensaver clock face",
+        "state": {
+          "match_clock_face": "Match Clock Face",
+          "minimal_digital": "Minimal Digital",
+          "split_flap": "Split-Flap",
+          "hybrid_ring": "Hybrid Ring",
+          "chronograph": "Chronograph",
+          "poster_stack": "Poster Stack",
+          "nixie_tube": "Nixie Tube",
+          "word_clock": "Word Clock",
+          "live_weather": "Live Weather"
+        }
       },
       "screensaver_camera_layout": {
-        "name": "Screensaver camera layout"
+        "name": "Screensaver camera layout",
+        "state": {
+          "grid": "Grid",
+          "single": "Single"
+        }
       },
       "auto_brightness_mode": {
-        "name": "Auto-brightness mode"
+        "name": "Auto-brightness mode",
+        "state": {
+          "disabled": "Disabled",
+          "sun_synchronized": "Sun Synchronized",
+          "time_schedule": "Time Schedule",
+          "ambient_light": "Ambient Light"
+        }
       },
       "accent_color": {
-        "name": "Accent color"
+        "name": "Accent color",
+        "state": {
+          "steel_blue": "Steel Blue",
+          "pink": "Pink",
+          "blue": "Blue",
+          "green": "Green",
+          "custom": "Custom"
+        }
       },
       "start_screen": {
-        "name": "Start screen"
+        "name": "Start screen",
+        "state": {
+          "home": "Home",
+          "pinned": "Pinned",
+          "time_app": "Time App",
+          "calendar": "Calendar",
+          "clock_face": "Clock Face",
+          "media": "Media",
+          "home_hub": "Home Hub",
+          "area_controls": "Area Controls",
+          "remote": "Remote",
+          "weather": "Weather",
+          "cameras": "Cameras",
+          "games": "Games",
+          "tools": "Tools"
+        }
       },
       "bedtime_display": {
-        "name": "Bedtime display"
+        "name": "Bedtime display",
+        "state": {
+          "screen_off": "Screen Off",
+          "ambient_clock": "Ambient Clock"
+        }
       },
       "music_auto_open": {
-        "name": "Music auto-open"
+        "name": "Music auto-open",
+        "state": {
+          "now_playing": "Now Playing",
+          "lyrics": "Lyrics",
+          "off": "Off"
+        }
       },
       "tap_to_wake": {
-        "name": "Tap to wake"
+        "name": "Tap to wake",
+        "state": {
+          "single_tap": "Single Tap",
+          "double_tap": "Double Tap",
+          "docked_only": "Docked Only",
+          "disabled": "Disabled"
+        }
       },
       "pickup_to_wake": {
-        "name": "Pickup to wake"
+        "name": "Pickup to wake",
+        "state": {
+          "always_on": "Always On",
+          "docked_only": "Docked Only",
+          "disabled": "Disabled"
+        }
       },
       "clock_face": {
-        "name": "Clock face"
+        "name": "Clock face",
+        "state": {
+          "minimal_digital": "Minimal Digital",
+          "split_flap": "Split-Flap",
+          "hybrid_ring": "Hybrid Ring",
+          "chronograph": "Chronograph",
+          "poster_stack": "Poster Stack",
+          "nixie_tube": "Nixie Tube",
+          "word_clock": "Word Clock",
+          "live_weather": "Live Weather"
+        }
       }
     },
     "number": {

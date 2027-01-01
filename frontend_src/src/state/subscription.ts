@@ -126,7 +126,7 @@ export class SubscriptionController {
           activeDevEntry?.ble_tracked ||
           (this.store.state?.subentry_id === sub &&
             (this.store.state?.config?.kind === "ble_tag" ||
-              this.store.state?.config?.native_ble_tracking))),
+              this.store.state?.config?.ble_beacon_enabled))),
     );
     if (
       (scope === "system" && view === "area_tracking") ||

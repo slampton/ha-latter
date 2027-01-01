@@ -35,8 +35,8 @@ from custom_components.latter.hub_registry import (
 )
 from custom_components.latter.presence.ble_fabric import get_ble_fabric
 from custom_components.latter.studio import (
-    device_settings_cleaners,
     panel as studio_panel,
+    settings_cleaners,
 )
 from custom_components.latter.studio.bus import get_command_bus
 from custom_components.latter.studio.commands import (
@@ -443,7 +443,7 @@ async def test_device_commands_and_ws_endpoint_errors(
         raise ValueError("rejected activity source")
 
     with monkeypatch.context() as mp:
-        mp.setattr(device_settings_cleaners, "normalize_activity_sources", _raise_val_err)
+        mp.setattr(settings_cleaners, "normalize_activity_sources", _raise_val_err)
         await _ws(
             "latter/device/command",
             command="save_device_config",
@@ -989,7 +989,7 @@ async def test_system_commands_groups_batch_pin_doorbell_and_announcements(
         assert (
             _apply_group_config_updates(
                 {"id": "studio_group", "device_config": {}},
-                {"tap_to_wake": "Single Tap"},
+                {"tap_to_wake": "single_tap"},
                 {},
             )
             is False
@@ -1667,7 +1667,7 @@ async def test_system_commands_presence_illuminance_updates_and_onboarding(
         "latter/device/command",
         command="save_device_config",
         subentry_id=coord.subentry_id,
-        payload={"config": {"native_ble_tracking": False}},
+        payload={"config": {"ble_beacon_enabled": False}},
         studio_rev=STUDIO_REV,
     )
     assert not conn.errors

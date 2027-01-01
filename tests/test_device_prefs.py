@@ -47,31 +47,29 @@ async def test_device_hello_cases_a_b_and_c(
     """Verify Case A (initial adoption seed), Case B (wiped ESP32 replacement), and Case C (offline per-key merge)."""
     entry, _sys_obj, coord = await setup_latter_hub(hass, with_device=True)
     _register_wifi_sensor(hass, coord, "-48")
-    manifest_raw = json.dumps(coord.hardware_manifest)
+    manifest_raw = dict(coord.hardware_manifest)
 
-    # Case A: Initial adoption (`coord.prefs.prefs_seq == 0`) seeds untouched keys while preserving onboarding `native_ble_tracking=True`
+    # Case A: Initial adoption (`coord.prefs.prefs_seq == 0`) seeds untouched keys while preserving onboarding `ble_beacon_enabled=True`
     assert coord.prefs.prefs_seq == 0
     await coord.async_handle_device_hello(
         boot_id="boot_a",
         manifest_raw=manifest_raw,
         prefs_seq=0,
-        dirty_prefs=json.dumps(
-            {
-                "alert_volume": 65,
-                "ble_beacon_enabled": 0,
-                "screensaver_style": "Starfield",
-            }
-        ),
+        dirty_prefs={
+            "alert_volume": 65,
+            "ble_beacon_enabled": 0,
+            "screensaver_style": "starfield",
+        },
     )
     assert coord.prefs.prefs_seq >= 1
     assert coord.get_device_pref("alert_volume") == 65
-    assert coord.get_device_pref("screensaver_style") == "Starfield"
-    # Pre-configured onboarding key (`native_ble_tracking=True`) is preserved over uncommissioned `ble_beacon_enabled=0`
+    assert coord.get_device_pref("screensaver_style") == "starfield"
+    # Pre-configured onboarding key (`ble_beacon_enabled=True`) is preserved over uncommissioned `ble_beacon_enabled=0`
     assert coord.presence.native_ble_tracking_enabled is True
 
     # Edit `wake_word_mode` in HA while device is at `seq_after_adopt`
     seq_after_adopt = coord.prefs.prefs_seq
-    await coord.async_update_device_prefs({"wake_word_mode": "Always On"})
+    await coord.async_update_device_prefs({"wake_word_mode": "always_on"})
     ha_seq = coord.prefs.prefs_seq
     assert ha_seq > seq_after_adopt
     assert coord.prefs.prefs_key_seq["wake_word_mode"] == ha_seq
@@ -83,13 +81,11 @@ async def test_device_hello_cases_a_b_and_c(
         boot_id="boot_a",
         manifest_raw=manifest_raw,
         prefs_seq=seq_after_adopt,
-        dirty_prefs=json.dumps(
-            {"accent_color": "Pink", "wake_word_mode": "Disabled"}
-        ),
+        dirty_prefs={"accent_color": "pink", "wake_word_mode": "disabled"},
     )
     assert coord.prefs.prefs_seq == max(ha_seq, seq_after_adopt) + 1
-    assert coord.get_device_pref("accent_color") == "Pink"
-    assert coord.get_device_pref("wake_word_mode") == "Always On"
+    assert coord.get_device_pref("accent_color") == "pink"
+    assert coord.get_device_pref("wake_word_mode") == "always_on"
 
     # Case B: Replace Hardware / wiped ESP32 (`coord.prefs.prefs_seq > 0`, replacement board boots with `prefs_seq=0`)
     seq_before_replace = coord.prefs.prefs_seq
@@ -99,11 +95,11 @@ async def test_device_hello_cases_a_b_and_c(
         boot_id="boot_replacement",
         manifest_raw=manifest_raw,
         prefs_seq=0,
-        dirty_prefs=json.dumps({"accent_color": "Green"}),
+        dirty_prefs={"accent_color": "green"},
     )
     await hass.async_block_till_done()
     assert coord.prefs.prefs_seq == seq_before_replace
-    assert coord.get_device_pref("accent_color") == "Pink"
+    assert coord.get_device_pref("accent_color") == "pink"
     assert coord.get_device_pref("alert_volume") == 65
     pushed_domains = [
         c.data.get("domain")
@@ -128,8 +124,8 @@ async def test_online_set_device_prefs_rpc_and_diagnostic_sensor(
     )
     await group_sel.async_select_option("Pocket Carry")
     assert coord.device_group == "pocket_carry"
-    assert coord.get_device_pref("tap_to_wake") == "Docked Only"
-    assert coord.get_device_pref("pickup_to_wake") == "Disabled"
+    assert coord.get_device_pref("tap_to_wake") == "docked_only"
+    assert coord.get_device_pref("pickup_to_wake") == "disabled"
 
     # Changing a personal Display preference (`clock_face`) preserves `pocket_carry`!
     await async_dispatch_bound_rpc(
@@ -138,10 +134,10 @@ async def test_online_set_device_prefs_rpc_and_diagnostic_sensor(
         "set_device_prefs",
         {
             "base_seq": coord.prefs.prefs_seq,
-            "changes": json.dumps({"clock_face": "Hybrid Ring"}),
+            "changes": {"clock_face": "hybrid_ring"},
         },
     )
-    assert coord.get_device_pref("clock_face") == "Hybrid Ring"
+    assert coord.get_device_pref("clock_face") == "hybrid_ring"
     assert coord.device_group == "pocket_carry"
 
     # Diverging an operational key (`tap_to_wake` or `alert_volume`) flips `device_group` to `custom`
@@ -151,10 +147,10 @@ async def test_online_set_device_prefs_rpc_and_diagnostic_sensor(
         "set_device_prefs",
         {
             "base_seq": coord.prefs.prefs_seq,
-            "changes": json.dumps({"tap_to_wake": "Disabled", "alert_volume": 70}),
+            "changes": {"tap_to_wake": "disabled", "alert_volume": 70},
         },
     )
-    assert coord.get_device_pref("tap_to_wake") == "Disabled"
+    assert coord.get_device_pref("tap_to_wake") == "disabled"
     assert coord.get_device_pref("alert_volume") == 70
     assert coord.device_group == "custom"
 
@@ -226,10 +222,10 @@ async def test_studio_device_action_and_sleep_safe_device_groups(
         "latter/system/command",
         studio_rev=STUDIO_REV,
         command="update_group_baseline",
-        payload={"group_id": "handhelds", "config": {"docked_idle_timeout": "2 min"}},
+        payload={"group_id": "handhelds", "config": {"docked_idle_timeout": "2_min"}},
     )
     assert conn.errors == []
-    assert coord.get_device_pref("docked_idle_timeout") == "2 min"
+    assert coord.get_device_pref("docked_idle_timeout") == "2_min"
     assert resolve_effective_device_group(hass, coord) == "handhelds"
 
     # Per-device non-group preferences (`alert_volume`, `day_brightness`, `bedtime_schedule`) keep the Device in
@@ -238,7 +234,7 @@ async def test_studio_device_action_and_sleep_safe_device_groups(
         {"alert_volume": 95, "day_brightness": 65, "bedtime_schedule": True}
     )
     assert resolve_effective_device_group(hass, coord) == "handhelds"
-    await coord.async_update_device_prefs({"tap_to_wake": "Double Tap"})
+    await coord.async_update_device_prefs({"tap_to_wake": "double_tap"})
     assert resolve_effective_device_group(hass, coord) == "custom"
 
     # Update group baseline from sleeping Device -> captures Power & Wake preferences cleanly
@@ -260,7 +256,7 @@ async def test_studio_device_action_and_sleep_safe_device_groups(
         "wall_panels",
     ]
     handhelds = next(g for g in groups if g["id"] == "handhelds")
-    assert handhelds["device_config"]["tap_to_wake"] == "Double Tap"
+    assert handhelds["device_config"]["tap_to_wake"] == "double_tap"
     assert "alert_volume" not in handhelds["device_config"]
     assert device_matches_group_baseline(hass, coord, groups, group_id="handhelds") is True
 
@@ -279,13 +275,13 @@ async def test_studio_device_action_and_sleep_safe_device_groups(
         payload={
             "group_id": "handhelds",
             "include_display": True,
-            "config": {"accent_color": "Green"},
+            "config": {"accent_color": "green"},
         },
     )
     assert conn.errors == []
-    assert coord.get_device_pref("accent_color") == "Green"
+    assert coord.get_device_pref("accent_color") == "green"
     assert resolve_effective_device_group(hass, coord) == "handhelds"
-    await coord.async_update_device_prefs({"accent_color": "Steel Blue"})
+    await coord.async_update_device_prefs({"accent_color": "steel_blue"})
     assert resolve_effective_device_group(hass, coord) == "custom"
 
     # Batch Controls target `roaming` pushes settings across roaming Devices without altering group baselines
@@ -565,7 +561,7 @@ async def test_timer_alarm_state_event_driven_and_boot_reset(
     assert coord.prefs.current_timer_remaining_sec == 85
 
     # Reboot (`is_new_boot`) clears stale timer and ringing state
-    manifest_raw = json.dumps(coord.hardware_manifest)
+    manifest_raw = dict(coord.hardware_manifest)
     await coord.async_handle_device_hello("fresh_boot_99", manifest_raw)
     assert hass.states.get(f"binary_sensor.{slug}_timer_active").state == "off"
     assert hass.states.get(f"binary_sensor.{slug}_alarm_ringing").state == "off"
@@ -834,10 +830,10 @@ async def test_tier2_select_number_sleep_safe_and_buttons_online_vs_offline(
     await group_sel.async_select_option("Wearables")
     assert hass.states.get(f"select.{slug}_device_group").state == "Wearables"
     assert coord.get_device_pref("battery_screen_timeout") == "15s"
-    assert coord.get_device_pref("tap_to_wake") == "Double Tap"
+    assert coord.get_device_pref("tap_to_wake") == "double_tap"
 
-    await ww_sel.async_select_option("Always On")
-    assert hass.states.get(f"select.{slug}_wake_word_mode").state == "Always On"
+    await ww_sel.async_select_option("always_on")
+    assert hass.states.get(f"select.{slug}_wake_word_mode").state == "always_on"
     assert hass.states.get(f"select.{slug}_device_group").state == "Custom"
 
     await vol_num.async_set_native_value(55)
@@ -960,12 +956,10 @@ async def test_tools_games_prefs_and_stopwatch_live_device_actions(
         "set_device_prefs",
         {
             "base_seq": coord.prefs.prefs_seq,
-            "changes": json.dumps(
-                {
-                    "tools_items": "stopwatch,calculator",
-                    "games_items": "marbles,bricks",
-                }
-            ),
+            "changes": {
+                "tools_items": "stopwatch,calculator",
+                "games_items": "marbles,bricks",
+            },
         },
     )
     assert coord.prefs.tools_items_csv == "stopwatch,calculator"

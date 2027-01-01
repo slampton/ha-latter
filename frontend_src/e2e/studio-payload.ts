@@ -53,7 +53,7 @@ function buildSystemControls(hub: MockHubState): SharedControlItem[] {
       subgroup: "voice",
       name: "Wake word mode",
       domain: "select",
-      options: ["Always On", "Docked Only", "Disabled"],
+      options: ["always_on", "docked_only", "disabled"],
       targets: makeTargets("wake_word_mode"),
     },
     {
@@ -64,7 +64,7 @@ function buildSystemControls(hub: MockHubState): SharedControlItem[] {
       subgroup: "brightness",
       name: "Auto brightness mode",
       domain: "select",
-      options: ["Disabled", "Sun Synchronized", "Time Schedule", "Ambient Light"],
+      options: ["disabled", "sun_synchronized", "time_schedule", "ambient_light"],
       targets: makeTargets("auto_brightness_mode"),
     },
     {
@@ -75,7 +75,7 @@ function buildSystemControls(hub: MockHubState): SharedControlItem[] {
       subgroup: "colors",
       name: "Glass style",
       domain: "select",
-      options: ["Auto", "Clear", "Dark"],
+      options: ["auto", "clear", "dark"],
       targets: makeTargets("glass_style"),
     },
     {

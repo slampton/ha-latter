@@ -119,8 +119,10 @@ export function renderOverviewStatusCard(
     live.ble_closest_proxy && bleWinningDistM !== null && Number.isFinite(bleWinningDistM)
       ? ` (~${fmtDistance(bleWinningDistM, store.hass)})`
       : "";
+  const rawBleEnabled =
+    cfg.ble_beacon_enabled ?? store.entity.getPref("ble_beacon_enabled")?.value;
   const showProxyMeta = Boolean(
-    (isBleOnly || (caps.has_ble_beacon && cfg.native_ble_tracking)) && live.ble_closest_proxy,
+    (isBleOnly || (caps.has_ble_beacon && rawBleEnabled)) && live.ble_closest_proxy,
   );
   const areaMetaBase = isBleOnly
     ? effBleCat === "phone"

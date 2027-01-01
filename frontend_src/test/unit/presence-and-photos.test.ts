@@ -132,8 +132,8 @@ describe("Presence calibration, illuminance & Photo Library controllers", () => 
           section: "display",
           group_tier: "behavior",
           domain: "select",
-          value: "Ambient Light",
-          options: ["Disabled", "Sun Synchronized", "Time Schedule", "Ambient Light"],
+          value: "ambient_light",
+          options: ["disabled", "sun_synchronized", "time_schedule", "ambient_light"],
         },
         {
           key: "day_brightness",
@@ -330,7 +330,7 @@ describe("Presence calibration, illuminance & Photo Library controllers", () => 
       ip_address: "192.168.1.50",
       has_ble: true,
       ble_tracked: true,
-      ble_beacon_mode: "Handheld Only",
+      ble_beacon_mode: "handheld_only",
       display_power_state: 0,
       ble_transmitter_state: "",
       ble_transmitter_low_power: false,
@@ -426,14 +426,14 @@ describe("Presence calibration, illuminance & Photo Library controllers", () => 
     // 5. Plugged in / charging with Handheld beacon mode -> explicit unplug guidance
     const pluggedInHandheld = resolveBleCalibrationQuietNotice(
       store,
-      { ...baseDevice, is_usb_connected: true, ble_beacon_mode: "Handheld Only" },
+      { ...baseDevice, is_usb_connected: true, ble_beacon_mode: "handheld_only" },
       2,
     );
     assert.match(pluggedInHandheld.message, /plugged in.*Handheld only.*Unplug it.*Always/);
 
     const chargingScreenOffMode = resolveBleCalibrationQuietNotice(
       store,
-      { ...baseDevice, is_charging: true, ble_beacon_mode: "Handheld + Screen Off" },
+      { ...baseDevice, is_charging: true, ble_beacon_mode: "handheld_screen_off" },
       2,
     );
     assert.match(chargingScreenOffMode.message, /plugged in.*Handheld \+ screen off.*Unplug it/);
@@ -441,14 +441,14 @@ describe("Presence calibration, illuminance & Photo Library controllers", () => 
     // 6. On battery with screen off: Handheld Only vs Handheld + Screen Off
     const screenOffHandheld = resolveBleCalibrationQuietNotice(
       store,
-      { ...baseDevice, display_power_state: 2, ble_beacon_mode: "Handheld Only" },
+      { ...baseDevice, display_power_state: 2, ble_beacon_mode: "handheld_only" },
       2,
     );
     assert.match(screenOffHandheld.message, /screen is off.*Handheld only.*pauses the beacon/);
 
     const screenOffBurst = resolveBleCalibrationQuietNotice(
       store,
-      { ...baseDevice, display_power_state: 2, ble_beacon_mode: "Handheld + Screen Off" },
+      { ...baseDevice, display_power_state: 2, ble_beacon_mode: "handheld_screen_off" },
       2,
     );
     assert.match(screenOffBurst.message, /slower standby BLE bursts \(Handheld \+ screen off\)/);
@@ -456,14 +456,14 @@ describe("Presence calibration, illuminance & Photo Library controllers", () => 
     // 7. General roaming battery vs Always / mains fallback
     const roamingGeneral = resolveBleCalibrationQuietNotice(
       store,
-      { ...baseDevice, display_power_state: 0, ble_beacon_mode: "Handheld Only" },
+      { ...baseDevice, display_power_state: 0, ble_beacon_mode: "handheld_only" },
       2,
     );
     assert.match(roamingGeneral.message, /Wake it, unplug it, or move closer/);
 
     const pluggedInAlways = resolveBleCalibrationQuietNotice(
       store,
-      { ...baseDevice, is_usb_connected: true, ble_beacon_mode: "Always" },
+      { ...baseDevice, is_usb_connected: true, ble_beacon_mode: "always" },
       2,
     );
     assert.match(pluggedInAlways.message, /Wait a moment or move closer/);
@@ -471,7 +471,7 @@ describe("Presence calibration, illuminance & Photo Library controllers", () => 
     // 8. Rendered view emits `#ble-calibration-signal-alert` with the plugged-in guidance
     store.state!.ble_proxy_count = 2;
     store.state!.system_devices = [
-      { ...baseDevice, is_usb_connected: true, ble_beacon_mode: "Handheld Only" },
+      { ...baseDevice, is_usb_connected: true, ble_beacon_mode: "handheld_only" },
     ];
     store.bleSurveySubentryId = "sub_pocket";
     const rendered = flattenWithDirectives(renderSystemPresenceView(store));

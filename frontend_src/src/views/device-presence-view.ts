@@ -24,7 +24,9 @@ export function renderDevicePresenceView(store: StudioStore): TemplateResult {
   const unitLength = String(store.hass?.config?.unit_system?.length || "").toLowerCase();
   const isImperial = unitLength === "mi" || unitLength === "ft";
   const isBleOnly = cfg.kind === "ble_tag";
-  const bleTracking = isBleOnly || Boolean(cfg.native_ble_tracking);
+  const rawBleEnabled =
+    cfg.ble_beacon_enabled ?? store.entity.getPref("ble_beacon_enabled")?.value;
+  const bleTracking = isBleOnly || Boolean(rawBleEnabled);
   const canWriteDev = store.can("devices.write");
 
   // Strict `D-003` unknown gating: never substitute a fake `-59 dBm` reading when unknown
@@ -144,16 +146,16 @@ export function renderDevicePresenceView(store: StudioStore): TemplateResult {
           contentClass: "settings-list",
           body: html`${!isBleOnly
               ? renderSwitchRow({
-                  id: "cfg-native_ble_tracking",
+                  id: "cfg-ble_beacon_enabled",
                   label: store.t("dev_presence.track_ble_label"),
                   description: store.t("dev_presence.track_ble_desc"),
                   disabled: !canWriteDev,
-                  checked: Boolean(cfg.native_ble_tracking),
+                  checked: Boolean(rawBleEnabled),
                   onChange: (checked) =>
                     store.entity.stageDeviceSetting(
-                      "native_ble_tracking",
+                      "ble_beacon_enabled",
                       checked,
-                      "cfg-native_ble_tracking",
+                      "cfg-ble_beacon_enabled",
                     ),
                 })
               : nothing}

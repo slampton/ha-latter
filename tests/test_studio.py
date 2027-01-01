@@ -235,26 +235,36 @@ class TestResourceGatesAndSession(unittest.TestCase):
         admin_perms = catalog_gate.compute_actor_permissions(
             catalog_gate.ActorContext(role="admin", origin="studio")
         )
+        self.assertIn("privacy.shielded", admin_perms)
         self.assertIn("security.admin", admin_perms)
         self.assertIn("logs.read", admin_perms)
         self.assertIn("system.write", admin_perms)
 
+        msp_perms = catalog_gate.compute_actor_permissions(
+            catalog_gate.ActorContext(role="msp_admin", origin="studio")
+        )
+        self.assertNotIn("privacy.shielded", msp_perms)
+        self.assertIn("security.admin", msp_perms)
+        self.assertIn("logs.read", msp_perms)
+        self.assertIn("system.write", msp_perms)
+
         mcp_perms = catalog_gate.compute_actor_permissions(
             catalog_gate.ActorContext(role="admin", origin="mcp")
         )
+        self.assertNotIn("privacy.shielded", mcp_perms)
         self.assertNotIn("security.admin", mcp_perms)
         self.assertIn("devices.write", mcp_perms)
 
-        op_perms = catalog_gate.compute_actor_permissions(
-            catalog_gate.ActorContext(role="operator", origin="studio")
+        member_perms = catalog_gate.compute_actor_permissions(
+            catalog_gate.ActorContext(role="member", origin="studio")
         )
-        self.assertIn("devices.operate", op_perms)
-        self.assertNotIn("system.write", op_perms)
+        self.assertIn("devices.operate", member_perms)
+        self.assertNotIn("system.write", member_perms)
 
-        viewer_perms = catalog_gate.compute_actor_permissions(
-            catalog_gate.ActorContext(role="viewer", origin="studio")
+        guest_perms = catalog_gate.compute_actor_permissions(
+            catalog_gate.ActorContext(role="guest", origin="studio")
         )
-        self.assertEqual(viewer_perms, ["system.read"])
+        self.assertEqual(guest_perms, ["system.read"])
 
 
 if __name__ == "__main__":

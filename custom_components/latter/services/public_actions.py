@@ -346,7 +346,7 @@ def _build_ble_device_diagnostic(coord: LatterCoordinator) -> JsonObjectType:
     return {
         "title": coord.device_title,
         "kind": "ble_tag" if coord.is_ble_tag else "device",
-        "native_ble_tracking": pres.native_ble_tracking_enabled,
+        "ble_beacon_enabled": pres.native_ble_tracking_enabled,
         "assigned_person": pres.assigned_person,
         "person_carry_rank": coord.person_carry_rank,
         "is_usb_docked": coord.is_usb_docked,

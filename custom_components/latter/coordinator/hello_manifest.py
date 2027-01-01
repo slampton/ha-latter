@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-import json
 import time
 from typing import TYPE_CHECKING, Any, Final
 
@@ -12,63 +11,33 @@ from homeassistant.util import dt as dt_util
 
 from ..config_defaults import compute_hardware_defaults
 from ..const import (
-    CONF_ACTIVITY_CARD,
-    CONF_ACTIVITY_SOURCES,
     CONF_ALARM_ENTITIES,
-    CONF_AREA_CATEGORIES,
     CONF_AREA_CLIMATE_CONFIG,
-    CONF_AREA_FOLLOW_DWELL_S,
     CONF_AREA_FUSION_CONFIG,
-    CONF_AREA_HANDOFF,
     CONF_AREA_ILLUMINANCE_CONFIG,
-    CONF_AREA_PINNED_ENTITIES,
-    CONF_ASSIGNED_PERSON,
     CONF_AUTO_BLE_PENDING,
     CONF_AUTO_GROUP_PENDING,
-    CONF_BLE_AREA_SIGNATURES,
-    CONF_BLE_ATTENUATION,
     CONF_BLE_AUTO_SWITCH,
-    CONF_BLE_AWAY_TIMEOUT_S,
-    CONF_BLE_BEACON_UUID,
-    CONF_BLE_CATEGORY,
-    CONF_BLE_DEVICE_ATTENUATION,
-    CONF_BLE_DEVICE_AWAY_TIMEOUT_S,
-    CONF_BLE_DEVICE_MAX_RADIUS_M,
-    CONF_BLE_MAX_RADIUS_M,
-    CONF_BLE_MAX_VELOCITY_MPS,
-    CONF_BLE_REF_POWER,
-    CONF_BLE_SCANNER_OFFSETS,
-    CONF_BLE_TARGET_ADDRESS,
-    CONF_BROADCAST_PHRASES,
-    CONF_BROADCAST_SPEAKER_ENTITIES,
-    CONF_BROADCAST_SPEAKERS,
+    CONF_BLE_BEACON_ENABLED,
     CONF_CALENDAR_ENTITIES,
     CONF_CAMERA_CAROUSEL_ENTITIES,
     CONF_CAMERA_CONFIGS,
     CONF_CAMERA_ENTITIES,
     CONF_CAMERA_PINNED_ENTITY,
     CONF_CAMERA_VISIBLE_ENTITIES,
-    CONF_CUSTOM_COLORS,
     CONF_DEFAULT_AREA,
     CONF_DEFAULT_SPEAKER,
-    CONF_DEVICE_CUSTOM_COLOR,
     CONF_DEVICE_GROUP,
     CONF_DEVICE_REMOTE_GROUP,
     CONF_DEVICE_SLUG,
-    CONF_DO_NOT_DISTURB,
     CONF_DOCK_ITEMS,
     CONF_DOORBELL_NOISE_REDUCTION,
-    CONF_DOORBELL_REPLY_PHRASES,
     CONF_ESPHOME_DEVICE_ID,
-    CONF_GAMES_ITEMS,
     CONF_GARAGE_ENTITIES,
-    CONF_HOME_CATEGORIES,
     CONF_IGNORED_DISCOVERED_DEVICES,
     CONF_LOCK_ENTITIES,
     CONF_MA_PLAYER_ENTITY,
-    CONF_NATIVE_BLE_TRACKING,
     CONF_PINNED_ITEMS,
-    CONF_PINNED_PAGE_TITLES,
     CONF_REMOTE_GROUPS,
     CONF_REMOTES_LIST,
     CONF_SCREENSAVER_CAMERA_ENTITY,
@@ -79,13 +48,10 @@ from ..const import (
     CONF_SCREENSAVER_PHOTO_MODE,
     CONF_SCREENSAVER_PHOTO_SOURCE,
     CONF_SCREENSAVER_SHUFFLE,
-    CONF_SECURITY_PIN_HASH,
-    CONF_SECURITY_PIN_POLICY,
-    CONF_SITE_ID,
     CONF_SYNC_DEVICE_AREA,
     CONF_SYSTEM_BLE_UUID,
+    CONF_THEME_COLOR_HEX,
     CONF_THERMOSTAT_ENTITIES,
-    CONF_TOOLS_ITEMS,
     CONF_TTS_ENTITY,
     CONF_VACUUM_ENTITIES,
     CONF_VOLUME_OVERRIDES,
@@ -95,11 +61,7 @@ from ..const import (
     CONF_WALLPAPER_MODE,
     CONF_WALLPAPER_SOURCE,
     CONF_WEATHER_ENTITY,
-    CONF_WORLD_CLOCKS,
     DEFAULT_DEVICE_GROUP,
-    DEFAULT_GAMES_ITEMS,
-    DEFAULT_NATIVE_BLE_TRACKING,
-    DEFAULT_TOOLS_ITEMS,
     DOMAIN,
     MIN_PROTOCOL_REV,
     SUPPORTED_PROTOCOL_REV,
@@ -108,11 +70,9 @@ from ..groups.device_groups import active_group_keys, get_device_groups
 from ..hub_registry import get_latter_system
 from ..identity import get_bound_esphome_device
 from ..intercom.call_hub import peek_call_hub
-from ..protocol_codec import parse_bool, parse_opt_bool, parse_opt_round_int
+from ..protocol_codec import parse_opt_bool, parse_opt_round_int
 from ..protocol_specs import (
     DEVICE_PREF_KEYS,
-    normalize_games_items,
-    normalize_tools_items,
     resolve_device_pref_value,
 )
 from ..repairs_keys import (
@@ -126,38 +86,23 @@ from ..repairs_keys import (
     parse_device_health,
     parse_firmware_protocol_rev,
 )
+from ..setting_specs import (
+    DEVICE_DIRTY_DOMAINS_BY_KEY,
+    DEVICE_PRESENCE_TRIGGER_KEYS,
+    SETTING_SPECS,
+    SYSTEM_DIRTY_DOMAINS_BY_KEY,
+    SYSTEM_PRESENCE_TRIGGER_KEYS,
+    compute_dirty_domains_for_keys,
+)
 from .device_sync import reconcile_capability_entities
 
 if TYPE_CHECKING:
     from .core import LatterCoordinator
 
-_PRESENCE_OPTION_KEYS: Final[tuple[str, ...]] = (
-    CONF_NATIVE_BLE_TRACKING,
-    CONF_BLE_AUTO_SWITCH,
-    CONF_SYNC_DEVICE_AREA,
-    CONF_DEFAULT_AREA,
-    CONF_ASSIGNED_PERSON,
-    CONF_BLE_BEACON_UUID,
-    CONF_BLE_TARGET_ADDRESS,
-    CONF_BLE_CATEGORY,
-    CONF_BLE_REF_POWER,
-    CONF_BLE_DEVICE_ATTENUATION,
-    CONF_BLE_DEVICE_MAX_RADIUS_M,
-    CONF_BLE_DEVICE_AWAY_TIMEOUT_S,
-    CONF_AREA_FOLLOW_DWELL_S,
-)
+_PRESENCE_OPTION_KEYS: Final[tuple[str, ...]] = DEVICE_PRESENCE_TRIGGER_KEYS
 _PRESENCE_OPTION_KEY_SET: Final[frozenset[str]] = frozenset(_PRESENCE_OPTION_KEYS)
 
-_GLOBAL_BLE_SPATIAL_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        CONF_BLE_SCANNER_OFFSETS,
-        CONF_BLE_AREA_SIGNATURES,
-        CONF_BLE_ATTENUATION,
-        CONF_BLE_MAX_RADIUS_M,
-        CONF_BLE_MAX_VELOCITY_MPS,
-        CONF_BLE_AWAY_TIMEOUT_S,
-    }
-)
+_GLOBAL_BLE_SPATIAL_KEYS: Final[frozenset[str]] = SYSTEM_PRESENCE_TRIGGER_KEYS
 _GLOBAL_SPEAKER_LISTENER_KEYS: Final[frozenset[str]] = frozenset(
     {CONF_VOLUME_OVERRIDES}
 )
@@ -180,47 +125,6 @@ _GLOBAL_DOORBELL_LISTENER_KEYS: Final[frozenset[str]] = frozenset(
 )
 _GLOBAL_REMOTE_DOMAIN_KEYS: Final[frozenset[str]] = frozenset(
     {CONF_REMOTES_LIST, CONF_REMOTE_GROUPS, CONF_VOLUME_OVERRIDES}
-)
-_GLOBAL_AREA_TELEMETRY_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        CONF_AREA_ILLUMINANCE_CONFIG,
-        CONF_AREA_CLIMATE_CONFIG,
-        CONF_AREA_PINNED_ENTITIES,
-    }
-)
-_GLOBAL_RUNTIME_CONFIG_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        CONF_SECURITY_PIN_HASH,
-        CONF_ALARM_ENTITIES,
-        CONF_THERMOSTAT_ENTITIES,
-        CONF_LOCK_ENTITIES,
-        CONF_GARAGE_ENTITIES,
-        CONF_VACUUM_ENTITIES,
-        CONF_BROADCAST_SPEAKERS,
-    }
-)
-_GLOBAL_HOME_HUB_DOMAIN_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        CONF_ALARM_ENTITIES,
-        CONF_THERMOSTAT_ENTITIES,
-        CONF_LOCK_ENTITIES,
-        CONF_GARAGE_ENTITIES,
-        CONF_VACUUM_ENTITIES,
-        CONF_BROADCAST_SPEAKERS,
-        CONF_BROADCAST_PHRASES,
-    }
-)
-_GLOBAL_CAMERAS_DOMAIN_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        CONF_CAMERA_ENTITIES,
-        CONF_CAMERA_CONFIGS,
-        CONF_DOORBELL_REPLY_PHRASES,
-        CONF_DOORBELL_NOISE_REDUCTION,
-        CONF_VOLUME_OVERRIDES,
-    }
-)
-_GLOBAL_PREFS_DOMAIN_KEYS: Final[frozenset[str]] = frozenset(
-    {CONF_CUSTOM_COLORS, CONF_SECURITY_PIN_HASH}
 )
 _GLOBAL_NOOP_COORDINATOR_KEYS: Final[frozenset[str]] = frozenset(
     {CONF_IGNORED_DISCOVERED_DEVICES, CONF_AREA_FUSION_CONFIG, CONF_TTS_ENTITY}
@@ -262,7 +166,7 @@ _DEV_SPEAKER_KEYS: Final[frozenset[str]] = frozenset(
 _DEV_AREA_LISTENER_KEYS: Final[frozenset[str]] = frozenset(
     {
         CONF_DEFAULT_AREA,
-        CONF_NATIVE_BLE_TRACKING,
+        CONF_BLE_BEACON_ENABLED,
         CONF_DOCK_ITEMS,
         CONF_PINNED_ITEMS,
         CONF_DEVICE_REMOTE_GROUP,
@@ -279,79 +183,18 @@ _DEV_DOORBELL_KEYS: Final[frozenset[str]] = frozenset(
 _DEV_TRANSPORT_KEYS: Final[frozenset[str]] = frozenset(
     {CONF_ESPHOME_DEVICE_ID, CONF_DEVICE_SLUG}
 )
-_DEV_SHORTCUTS_DOMAIN_KEYS: Final[frozenset[str]] = frozenset(
-    {CONF_DOCK_ITEMS, CONF_PINNED_ITEMS, CONF_PINNED_PAGE_TITLES}
-)
 _DEV_REMOTE_DOMAIN_KEYS: Final[frozenset[str]] = frozenset(
-    {CONF_DEVICE_REMOTE_GROUP, CONF_DEFAULT_AREA, CONF_NATIVE_BLE_TRACKING}
-)
-_DEV_MEDIA_DOMAIN_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        CONF_DEFAULT_SPEAKER,
-        CONF_MA_PLAYER_ENTITY,
-        CONF_AREA_HANDOFF,
-        "album_art_style",
-        "music_overlay_style",
-        "music_auto_open",
-        "music_default_tab",
-        "volume_step_size",
-    }
-)
-_DEV_AREA_TELEMETRY_KEYS: Final[frozenset[str]] = frozenset(
-    {CONF_DEFAULT_AREA, CONF_NATIVE_BLE_TRACKING, CONF_AREA_CATEGORIES}
-)
-_DEV_MEDIA_URL_KEYS: Final[frozenset[str]] = (
-    _DEV_WALLPAPER_KEYS | _DEV_SCREENSAVER_PHOTO_KEYS
-)
-_DEV_RUNTIME_CONFIG_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        CONF_SITE_ID,
-        CONF_ACTIVITY_CARD,
-        CONF_ACTIVITY_SOURCES,
-        CONF_SECURITY_PIN_POLICY,
-        CONF_SECURITY_PIN_HASH,
-        CONF_HOME_CATEGORIES,
-        CONF_BROADCAST_SPEAKER_ENTITIES,
-        CONF_WORLD_CLOCKS,
-    }
-)
-_DEV_AREA_DOMAIN_KEYS: Final[frozenset[str]] = (
-    _DEV_AREA_TELEMETRY_KEYS | _DEV_MEDIA_URL_KEYS | _DEV_RUNTIME_CONFIG_KEYS
-)
-_DEV_HOME_HUB_DOMAIN_KEYS: Final[frozenset[str]] = frozenset(
-    {CONF_HOME_CATEGORIES, CONF_BROADCAST_SPEAKER_ENTITIES}
-)
-_DEV_CAMERAS_DOMAIN_KEYS: Final[frozenset[str]] = (
-    _DEV_DOORBELL_KEYS | _DEV_SCREENSAVER_CAMERA_KEYS
+    {CONF_DEVICE_REMOTE_GROUP, CONF_DEFAULT_AREA, CONF_BLE_BEACON_ENABLED}
 )
 _DEV_PREFS_DOMAIN_KEYS: Final[frozenset[str]] = frozenset(
-    DEVICE_PREF_KEYS
-) | frozenset(
-    {
-        CONF_DEVICE_CUSTOM_COLOR,
-        CONF_NATIVE_BLE_TRACKING,
-        CONF_DEVICE_GROUP,
-        CONF_DO_NOT_DISTURB,
-        CONF_TOOLS_ITEMS,
-        CONF_GAMES_ITEMS,
-    }
+    key
+    for key, doms in DEVICE_DIRTY_DOMAINS_BY_KEY.items()
+    if "device_prefs" in doms
 )
 _DEV_KNOWN_OPTION_KEYS: Final[frozenset[str]] = (
-    _PRESENCE_OPTION_KEY_SET
-    | _DEV_WALLPAPER_KEYS
-    | _DEV_SCREENSAVER_KEYS
-    | _DEV_SPEAKER_KEYS
-    | _DEV_AREA_LISTENER_KEYS
-    | _DEV_DOORBELL_KEYS
+    frozenset(spec.key for spec in SETTING_SPECS if spec.scope == "device")
     | _DEV_TRANSPORT_KEYS
-    | _DEV_SHORTCUTS_DOMAIN_KEYS
-    | _DEV_REMOTE_DOMAIN_KEYS
-    | _DEV_MEDIA_DOMAIN_KEYS
-    | _DEV_AREA_DOMAIN_KEYS
-    | _DEV_HOME_HUB_DOMAIN_KEYS
-    | _DEV_CAMERAS_DOMAIN_KEYS
-    | _DEV_PREFS_DOMAIN_KEYS
-    | frozenset({CONF_SITE_ID})
+    | frozenset({CONF_DOORBELL_NOISE_REDUCTION})
 )
 
 
@@ -381,45 +224,11 @@ def _diff_option_data_keys(
 
 
 def _compute_device_dirty_domains(changed_keys: set[str]) -> tuple[str, ...]:
-    dirty: list[str] = []
-    if changed_keys & _DEV_PREFS_DOMAIN_KEYS:
-        dirty.append("device_prefs")
-    if changed_keys & _DEV_AREA_TELEMETRY_KEYS:
-        dirty.append("area_telemetry")
-    if changed_keys & _DEV_MEDIA_URL_KEYS:
-        dirty.append("device_media_urls")
-    if changed_keys & _DEV_RUNTIME_CONFIG_KEYS:
-        dirty.append("device_runtime_config")
-    if changed_keys & _DEV_HOME_HUB_DOMAIN_KEYS:
-        dirty.extend(("home_hub_catalog", "home_hub_live"))
-    if changed_keys & _DEV_CAMERAS_DOMAIN_KEYS:
-        dirty.extend(("cameras_catalog", "intercom_call"))
-    if changed_keys & _DEV_MEDIA_DOMAIN_KEYS:
-        dirty.append("active_media")
-    if changed_keys & _DEV_REMOTE_DOMAIN_KEYS:
-        dirty.extend(("remote_catalog", "remote_live"))
-    if changed_keys & _DEV_SHORTCUTS_DOMAIN_KEYS:
-        dirty.append("shortcuts")
-    return tuple(dict.fromkeys(dirty))
+    return compute_dirty_domains_for_keys(changed_keys, DEVICE_DIRTY_DOMAINS_BY_KEY)
 
 
 def _compute_global_dirty_domains(changed_keys: set[str]) -> tuple[str, ...]:
-    dirty: list[str] = []
-    if changed_keys & _GLOBAL_PREFS_DOMAIN_KEYS:
-        dirty.append("device_prefs")
-    if changed_keys & _GLOBAL_AREA_TELEMETRY_KEYS:
-        dirty.append("area_telemetry")
-    if changed_keys & _GLOBAL_RUNTIME_CONFIG_KEYS:
-        dirty.append("device_runtime_config")
-    if changed_keys & _GLOBAL_HOME_HUB_DOMAIN_KEYS:
-        dirty.extend(("home_hub_catalog", "home_hub_live"))
-    if changed_keys & _GLOBAL_CAMERAS_DOMAIN_KEYS:
-        dirty.extend(("cameras_catalog", "intercom_call"))
-    if changed_keys & _GLOBAL_SPEAKER_LISTENER_KEYS:
-        dirty.append("active_media")
-    if changed_keys & _GLOBAL_REMOTE_DOMAIN_KEYS:
-        dirty.extend(("remote_catalog", "remote_live"))
-    return tuple(dict.fromkeys(dirty))
+    return compute_dirty_domains_for_keys(changed_keys, SYSTEM_DIRTY_DOMAINS_BY_KEY)
 
 
 def _presence_options_changed(
@@ -438,40 +247,23 @@ def compute_changed_pref_keys(
     prev: Mapping[str, Any], merged_data: Mapping[str, Any]
 ) -> list[str]:
     """Return the preference keys whose semantic values differ between `prev` and `merged_data`."""
-    changed: list[str] = [
-        key
-        for key in DEVICE_PREF_KEYS
-        if resolve_device_pref_value(merged_data, key)
-        != resolve_device_pref_value(prev, key)
-    ]
-    if bool(
-        merged_data.get(CONF_NATIVE_BLE_TRACKING, DEFAULT_NATIVE_BLE_TRACKING)
-    ) != bool(prev.get(CONF_NATIVE_BLE_TRACKING, DEFAULT_NATIVE_BLE_TRACKING)):
-        changed.append(CONF_NATIVE_BLE_TRACKING)
-    if (
-        str(merged_data.get(CONF_DEVICE_CUSTOM_COLOR) or "").strip().upper()
-        != str(prev.get(CONF_DEVICE_CUSTOM_COLOR) or "").strip().upper()
-    ):
-        changed.append(CONF_DEVICE_CUSTOM_COLOR)
-    for csv_key, csv_default, csv_norm in (
-        (CONF_TOOLS_ITEMS, DEFAULT_TOOLS_ITEMS, normalize_tools_items),
-        (CONF_GAMES_ITEMS, DEFAULT_GAMES_ITEMS, normalize_games_items),
-    ):
-        try:
-            new_csv = csv_norm(merged_data.get(csv_key, csv_default))
-        except ValueError:
-            new_csv = csv_default
-        try:
-            old_csv = csv_norm(prev.get(csv_key, csv_default))
-        except ValueError:
-            old_csv = csv_default
-        if new_csv != old_csv:
-            changed.append(csv_key)
+    changed: list[str] = []
+    for key in DEVICE_PREF_KEYS:
+        if key == CONF_THEME_COLOR_HEX:
+            if (
+                str(merged_data.get(CONF_THEME_COLOR_HEX) or "").strip().upper()
+                != str(prev.get(CONF_THEME_COLOR_HEX) or "").strip().upper()
+            ):
+                changed.append(key)
+        elif resolve_device_pref_value(merged_data, key) != resolve_device_pref_value(
+            prev, key
+        ):
+            changed.append(key)
     return changed
 
 
 def resolve_next_display_power(
-    current_power_state: int, power_state: Any, screensaver_active: Any
+    current_power_state: int, power_state: Any
 ) -> int:
     """Compute the next canonical display power state (`0`=awake, `1`=screensaver, `2`=off)."""
     next_power = current_power_state
@@ -482,14 +274,6 @@ def resolve_next_display_power(
                 next_power = parsed_p
         except (TypeError, ValueError):
             pass
-    elif screensaver_active is not None:
-        next_power = 1 if parse_bool(screensaver_active) else 0
-    if (
-        screensaver_active is not None
-        and next_power == 0
-        and parse_bool(screensaver_active)
-    ):
-        next_power = 1
     return next_power
 
 
@@ -498,16 +282,9 @@ def apply_device_telemetry_update(
 ) -> None:
     """Apply live `device_telemetry` RPC diagnostics and update hibernate/BLE state."""
     raw_link = payload.get("link_json")
-    link_dict: dict[str, Any] = {}
-    if isinstance(raw_link, Mapping):
-        link_dict = dict(raw_link)
-    elif isinstance(raw_link, str) and raw_link.strip().startswith("{"):
-        try:
-            parsed_link = json.loads(raw_link)
-            if isinstance(parsed_link, dict):
-                link_dict = parsed_link
-        except (TypeError, ValueError):
-            link_dict = {}
+    link_dict: dict[str, Any] = (
+        dict(raw_link) if isinstance(raw_link, Mapping) else {}
+    )
 
     link_state = str(link_dict.get("state") or "").strip().lower()
     hib_changed = False
@@ -708,9 +485,9 @@ def _apply_pending_hardware_autodetect(
             parsed.get("beacon"), Mapping
         )
         is_roaming = (
-            bool(hw_defs.get(CONF_NATIVE_BLE_TRACKING, False)) and has_beacon
+            bool(hw_defs.get(CONF_BLE_BEACON_ENABLED, False)) and has_beacon
         )
-        next_data[CONF_NATIVE_BLE_TRACKING] = is_roaming
+        next_data[CONF_BLE_BEACON_ENABLED] = is_roaming
         next_data[CONF_BLE_AUTO_SWITCH] = is_roaming
         next_data[CONF_SYNC_DEVICE_AREA] = bool(
             hw_defs.get(CONF_SYNC_DEVICE_AREA, False) and has_beacon

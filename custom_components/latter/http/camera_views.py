@@ -460,13 +460,7 @@ def _validate_video_grid_coord(
         f"camera_grid:{allow_hash}|{max_w}|{max_h}|{grid_fps}",
         sig=sig,
     )
-    # Firmware currently derives `/camera_grid/<slug>` from `cameras_catalog.camera_stream_url`
-    # until Wave 2 adds dedicated `camera_grid_url` to `cameras_catalog`.
-    stream_fallback_ok = coord.transport.verify_resource(
-        f"camera_stream:{allow_hash}|{max_w}|{max_h}|{max_fps}",
-        sig=sig,
-    )
-    if not (grid_sig_ok or stream_fallback_ok):
+    if not grid_sig_ok:
         return None, web.Response(
             status=HTTPStatus.FORBIDDEN, text="Invalid or missing signature"
         )

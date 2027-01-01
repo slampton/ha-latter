@@ -158,8 +158,8 @@ class CoordinatorVisuals:
     def screensaver_photo_frame_active(self) -> bool:
         return bool(
             not self._coord.is_ble_tag
-            and self._coord.get_device_pref("screensaver_style") == "Photo Frame"
-            and self._coord.get_device_pref("screensaver_mode") != "Never"
+            and self._coord.get_device_pref("screensaver_style") == "photo_frame"
+            and self._coord.get_device_pref("screensaver_mode") != "never"
         )
 
     @property

@@ -51,15 +51,15 @@ class TestResetPolicy(unittest.TestCase):
         "pinned_items": [{"kind": "entity", "target": "script.baby_help", "action": "turn_on", "label": "Baby Help", "icon": "mdi:baby-face-outline", "confirm": False}],
         "wallpaper_source": "photo:desk_beach_1234",
         "wallpaper_favorites": ["a", "b"],
-        "device_custom_color": "#FF0000",
+        "theme_color_hex": "#FF0000",
         "default_area": "kitchen",
-        "native_ble_tracking": True,
+        "ble_beacon_enabled": True,
         "custom_colors": [{"name": "x", "hex": "#000000"}],
     }
     DEFAULTS: ClassVar[dict[str, Any]] = {
         "device_group": "wall_panels",
         "area_categories": "pinned,scene,light,cover,fan,switch,climate,media",
-        "native_ble_tracking": False,
+        "ble_beacon_enabled": False,
         "ble_auto_switch": False,
         "sync_device_area": False,
         "area_handoff": False,
@@ -79,18 +79,18 @@ class TestResetPolicy(unittest.TestCase):
         self.assertEqual(out["dock_items"], self.DEFAULTS["dock_items"])
         self.assertEqual(out["pinned_items"], [])
         self.assertEqual(out["default_area"], "office")
-        self.assertFalse(out["native_ble_tracking"])
-        for dropped in ("wallpaper_source", "wallpaper_favorites", "device_custom_color", "custom_colors"):
+        self.assertFalse(out["ble_beacon_enabled"])
+        for dropped in ("wallpaper_source", "wallpaper_favorites", "theme_color_hex", "custom_colors"):
             self.assertNotIn(dropped, out)
 
     def test_ble_tag_reset_keeps_name_and_address(self) -> None:
         current = {"device_slug": "alexs_phone", "ble_target_address": "AA:BB:CC:DD:EE:FF", "assigned_person": "person.alex"}
-        defaults = {"device_slug": "x", "ble_target_address": "y", "assigned_person": "", "native_ble_tracking": True}
+        defaults = {"device_slug": "x", "ble_target_address": "y", "assigned_person": "", "ble_beacon_enabled": True}
         out = reset_policy.reset_subentry_data(current, defaults, reset_policy.BLE_TAG_IDENTITY_KEYS)
         self.assertEqual(out["device_slug"], "alexs_phone")
         self.assertEqual(out["ble_target_address"], "AA:BB:CC:DD:EE:FF")
         self.assertEqual(out["assigned_person"], "")
-        self.assertTrue(out["native_ble_tracking"])
+        self.assertTrue(out["ble_beacon_enabled"])
 
     def test_missing_identity_keys_are_not_invented(self) -> None:
         out = reset_policy.reset_subentry_data({"device_slug": "x"}, {}, reset_policy.DEVICE_IDENTITY_KEYS)
@@ -129,21 +129,21 @@ class TestDevicePrefsProtocol(unittest.TestCase):
             9,
             {
                 "power_profile": "Handheld Roaming",
-                "clock_face": "Chronograph",
-                "screensaver_clock_face": "Split-Flap",
+                "clock_face": "chronograph",
+                "screensaver_clock_face": "split_flap",
                 "clock_show_weather": False,
                 "clock_show_alarm": True,
                 "alert_volume": 75,
+                "ble_beacon_enabled": True,
+                "theme_color_hex": "#112233",
             },
-            native_ble_tracking=True,
-            custom_color_hex="#112233",
         )
         self.assertEqual(len(fields), len(spec_fields))
         self.assertEqual(fields[0], 9)
         idx_by_name = {f["name"]: i for i, f in enumerate(spec_fields)}
         # D-105: all 8 clock faces (including Chronograph) are supported on every panel shape
-        self.assertEqual(fields[idx_by_name["clock_face"]], "Chronograph")
-        self.assertEqual(fields[idx_by_name["screensaver_clock_face"]], "Split-Flap")
+        self.assertEqual(fields[idx_by_name["clock_face"]], "chronograph")
+        self.assertEqual(fields[idx_by_name["screensaver_clock_face"]], "split_flap")
         self.assertIs(fields[idx_by_name["clock_show_weather"]], False)
         self.assertIs(fields[idx_by_name["clock_show_alarm"]], True)
         self.assertIs(fields[idx_by_name["ble_beacon_enabled"]], True)
@@ -152,51 +152,47 @@ class TestDevicePrefsProtocol(unittest.TestCase):
 
         round_fields = _PAYLOADS_MOD.pack_device_prefs_fields(
             9,
-            {"clock_face": "Chronograph"},
-            native_ble_tracking=True,
-            custom_color_hex="#112233",
+            {"clock_face": "chronograph", "ble_beacon_enabled": True, "theme_color_hex": "#112233"},
         )
-        self.assertEqual(round_fields[idx_by_name["clock_face"]], "Chronograph")
+        self.assertEqual(round_fields[idx_by_name["clock_face"]], "chronograph")
 
         packer = _PAYLOADS_MOD.DomainPayloadPacker()
         _rev, wire = packer.pack("device_prefs", *fields)
         wire_d = json.loads(wire)["d"]
         self.assertEqual(len(wire_d), len(spec_fields))
         self.assertIs(wire_d["ble_beacon_enabled"], True)
-        self.assertEqual(wire_d["clock_face"], "Chronograph")
+        self.assertEqual(wire_d["clock_face"], "chronograph")
 
     def test_parse_dirty_prefs_records_validates_and_maps_ble_beacon(self) -> None:
-        raw = json.dumps(
-            {
-                "alert_volume": 65,
-                "ble_beacon_enabled": 0,
-                "screensaver_mode": "Always",
-                "screensaver_photo_clock": 1,
-                "weather_app_background": 0,
-                "accent_color": "NotARealProfile",
-                "clock_face": "Hybrid Ring",
-                "home_clock_tap_action": "Clock Face",
-                "local_clock_label": "  Harbor Studio  ",
-                "show_utc_clock": 1,
-                "do_not_disturb": 1,
-                "world_clocks": "London|Europe/London;Kyoto|Asia/Tokyo",
-                "alarms_summary": "06:47|1|1;08:30|0|2;09:15|1|3",
-                "tools_items": "dice,flashlight,dice",
-                "games_items": "blocks,bricks",
-                "invalid_empty_tools": "",
-            }
-        )
+        raw = {
+            "alert_volume": 65,
+            "ble_beacon_enabled": 0,
+            "screensaver_mode": "always",
+            "screensaver_photo_clock": 1,
+            "weather_app_background": 0,
+            "accent_color": "NotARealProfile",
+            "clock_face": "hybrid_ring",
+            "home_clock_tap_action": "clock_face",
+            "local_clock_label": "  Harbor Studio  ",
+            "show_utc_clock": 1,
+            "do_not_disturb": 1,
+            "world_clocks": "London|Europe/London;Kyoto|Asia/Tokyo",
+            "alarms_summary": "06:47|1|1;08:30|0|2;09:15|1|3",
+            "tools_items": "dice,flashlight,dice",
+            "games_items": "blocks,bricks",
+            "invalid_empty_tools": "",
+        }
         parsed = _PAYLOADS_MOD.parse_dirty_prefs_records(raw)
         self.assertEqual(
             parsed,
             {
                 "alert_volume": 65,
-                "native_ble_tracking": False,
-                "screensaver_mode": "Always",
+                "ble_beacon_enabled": False,
+                "screensaver_mode": "always",
                 "screensaver_photo_clock": True,
                 "weather_app_background": False,
-                "clock_face": "Hybrid Ring",
-                "home_clock_tap_action": "Clock Face",
+                "clock_face": "hybrid_ring",
+                "home_clock_tap_action": "clock_face",
                 "local_clock_label": "Harbor Studio",
                 "show_utc_clock": True,
                 "do_not_disturb": True,
@@ -206,7 +202,7 @@ class TestDevicePrefsProtocol(unittest.TestCase):
                 "games_items": "blocks,bricks",
             },
         )
-        bad_raw = json.dumps({"tools_items": "", "games_items": "not_a_game"})
+        bad_raw = {"tools_items": "", "games_items": "not_a_game"}
         self.assertEqual(_PAYLOADS_MOD.parse_dirty_prefs_records(bad_raw), {})
 
     def test_power_profile_retired_and_activity_sources_in_scope(self) -> None:
@@ -221,19 +217,19 @@ class TestDevicePrefsProtocol(unittest.TestCase):
             self.assertNotIn(retired_key, studio_scope.DEVICE_SETTING_KEYS)
             with self.assertRaises(studio_scope.SettingsScopeError):
                 studio_scope.clean_device_settings({retired_key: "1"})
-        self.assertEqual(len(protocol_specs.DEVICE_PREF_SPECS), 87)
+        self.assertEqual(len(protocol_specs.DEVICE_PREF_SPECS), 91)
         self.assertEqual(
             protocol_specs.DEVICE_PREF_SPEC_MAP["home_clock_tap_action"].options,
-            ("Time App", "Clock Face", "None"),
+            ("time_app", "clock_face", "none"),
         )
         self.assertEqual(
             protocol_specs.DEVICE_PREF_SPEC_MAP["home_date_tap_action"].options,
-            ("Day View", "Overview", "None"),
+            ("day_view", "overview", "none"),
         )
         wt_spec = protocol_specs.DEVICE_PREF_SPEC_MAP["home_weather_tap_action"]
         self.assertEqual(
             (wt_spec.domain, wt_spec.section, wt_spec.group_tier, wt_spec.default, wt_spec.options),
-            ("select", "interface", "interface", "Current Weather", ("Current Weather", "5-Day Forecast", "None")),
+            ("select", "interface", "interface", "current_weather", ("current_weather", "forecast_5d", "none")),
         )
         batt_spec = protocol_specs.DEVICE_PREF_SPEC_MAP["home_show_battery"]
         self.assertEqual(
@@ -252,12 +248,12 @@ class TestDevicePrefsProtocol(unittest.TestCase):
         glass_spec = protocol_specs.DEVICE_PREF_SPEC_MAP["glass_style"]
         self.assertEqual(
             (glass_spec.domain, glass_spec.section, glass_spec.group_tier, glass_spec.default, glass_spec.options),
-            ("select", "display", "display", "Auto", ("Auto", "Clear", "Dark")),
+            ("select", "display", "display", "auto", ("auto", "clear", "dark")),
         )
         mao_spec = protocol_specs.DEVICE_PREF_SPEC_MAP["music_auto_open"]
         self.assertEqual(
             (mao_spec.domain, mao_spec.section, mao_spec.group_tier, mao_spec.default),
-            ("select", "interface", "interface", "Now Playing"),
+            ("select", "interface", "interface", "now_playing"),
         )
         raw_schema = json.loads(HA_PROTO_JSON.read_text(encoding="utf-8"))
         self.assertTrue(all("esphome_section" not in s for s in raw_schema["device_pref_specs"]))
@@ -270,10 +266,10 @@ class TestDevicePrefsProtocol(unittest.TestCase):
         }
         for model_key, default_cutoff in expected_cutoffs.items():
             sens_spec = protocol_specs.DEVICE_PREF_SPEC_MAP[f"ww_sens_{model_key}"]
-            self.assertEqual(sens_spec.default, "Slightly sensitive")
+            self.assertEqual(sens_spec.default, "slightly_sensitive")
             self.assertEqual(
                 sens_spec.options,
-                ("Slightly sensitive", "Moderately sensitive", "Very sensitive", "Custom"),
+                ("slightly_sensitive", "moderately_sensitive", "very_sensitive", "custom"),
             )
             cutoff_spec = protocol_specs.DEVICE_PREF_SPEC_MAP[f"ww_cutoff_{model_key}"]
             self.assertEqual(
@@ -292,13 +288,13 @@ class TestDevicePrefsProtocol(unittest.TestCase):
 
         cleaned = studio_scope.clean_device_settings(
             {
-                "ww_sens_okay_nabu": "Custom",
+                "ww_sens_okay_nabu": "custom",
                 "ww_cutoff_okay_nabu": 240,
                 "ww_cutoff_hey_jarvis": 50,
                 "ww_cutoff_hey_mycroft": 255,
             }
         )
-        self.assertEqual(cleaned["ww_sens_okay_nabu"], "Custom")
+        self.assertEqual(cleaned["ww_sens_okay_nabu"], "custom")
         self.assertEqual(cleaned["ww_cutoff_okay_nabu"], 240)
         self.assertEqual(cleaned["ww_cutoff_hey_jarvis"], 77)
         self.assertEqual(cleaned["ww_cutoff_hey_mycroft"], 254)
@@ -306,27 +302,25 @@ class TestDevicePrefsProtocol(unittest.TestCase):
         spec_fields = raw_schema["domains"]["device_prefs"]["fields"]
         idx_by_name = {f["name"]: i for i, f in enumerate(spec_fields)}
         packed = _PAYLOADS_MOD.pack_device_prefs_fields(
-            12, cleaned, native_ble_tracking=False, custom_color_hex="#3898FF"
+            12, {**cleaned, "ble_beacon_enabled": False, "theme_color_hex": "#3898FF"}
         )
-        self.assertEqual(packed[idx_by_name["ww_sens_okay_nabu"]], "Custom")
+        self.assertEqual(packed[idx_by_name["ww_sens_okay_nabu"]], "custom")
         self.assertEqual(packed[idx_by_name["ww_cutoff_okay_nabu"]], 240)
         self.assertEqual(packed[idx_by_name["ww_cutoff_hey_jarvis"]], 77)
         self.assertEqual(packed[idx_by_name["ww_cutoff_hey_mycroft"]], 254)
 
         dirty_parsed = _PAYLOADS_MOD.parse_dirty_prefs_records(
-            json.dumps(
-                {
-                    "ww_sens_okay_nabu": "Custom",
-                    "ww_cutoff_okay_nabu": 240,
-                    "ww_cutoff_hey_jarvis": 50,
-                    "ww_cutoff_hey_mycroft": 255,
-                }
-            )
+            {
+                "ww_sens_okay_nabu": "custom",
+                "ww_cutoff_okay_nabu": 240,
+                "ww_cutoff_hey_jarvis": 50,
+                "ww_cutoff_hey_mycroft": 255,
+            }
         )
         self.assertEqual(
             dirty_parsed,
             {
-                "ww_sens_okay_nabu": "Custom",
+                "ww_sens_okay_nabu": "custom",
                 "ww_cutoff_okay_nabu": 240,
                 "ww_cutoff_hey_jarvis": 77,
                 "ww_cutoff_hey_mycroft": 254,
@@ -360,26 +354,26 @@ class TestDevicePrefsProtocol(unittest.TestCase):
         self.assertEqual(cleaned_bri["night_brightness"], 1)
         self.assertEqual(cleaned_bri["bedtime_brightness"], 12)
         parsed_bri = _PAYLOADS_MOD.parse_dirty_prefs_records(
-            json.dumps({"manual_brightness": 55, "bedtime_brightness": 8})
+            {"manual_brightness": 55, "bedtime_brightness": 8}
         )
         self.assertEqual(parsed_bri, {"manual_brightness": 55, "bedtime_brightness": 8})
 
         cleaned = studio_scope.clean_device_settings(
             {
-                "tap_to_wake": "Double Tap",
+                "tap_to_wake": "double_tap",
                 "wallpaper_source": "preset:aurora",
                 "activity_sources": ["timers", "calendar"],
-                "home_date_tap_action": "Overview",
-                "calendar_lookahead_days": 14,
-                "calendar_week_start": "Monday",
+                "home_date_tap_action": "overview",
+                "calendar_lookahead_days": "14",
+                "calendar_week_start": "monday",
             }
         )
-        self.assertEqual(cleaned["tap_to_wake"], "Double Tap")
+        self.assertEqual(cleaned["tap_to_wake"], "double_tap")
         self.assertEqual(cleaned["wallpaper_source"], "preset:aurora")
         self.assertEqual(cleaned["activity_sources"], "calendar,timers")
-        self.assertEqual(cleaned["home_date_tap_action"], "Overview")
-        self.assertEqual(cleaned["calendar_lookahead_days"], 14)
-        self.assertEqual(cleaned["calendar_week_start"], "Monday")
+        self.assertEqual(cleaned["home_date_tap_action"], "overview")
+        self.assertEqual(cleaned["calendar_lookahead_days"], "14")
+        self.assertEqual(cleaned["calendar_week_start"], "monday")
 
         # Calendar sources, locations, and structured window chunk packing
         srcs = _PAYLOADS_MOD.calendar_sources_records(
@@ -501,26 +495,24 @@ class TestDevicePrefsProtocol(unittest.TestCase):
 
         coerced = studio_scope.clean_device_settings({"home_screen_enabled": False})
         self.assertFalse(coerced["home_screen_enabled"])
-        self.assertEqual(coerced["start_screen"], "Time App")
+        self.assertEqual(coerced["start_screen"], "time_app")
 
         kept = studio_scope.clean_device_settings(
-            {"home_screen_enabled": False, "start_screen": "Area Controls", "return_to_home_timeout": "5 min"}
+            {"home_screen_enabled": False, "start_screen": "area_controls", "return_to_home_timeout": "5_min"}
         )
-        self.assertEqual(kept["start_screen"], "Area Controls")
-        self.assertEqual(kept["return_to_home_timeout"], "5 min")
+        self.assertEqual(kept["start_screen"], "area_controls")
+        self.assertEqual(kept["return_to_home_timeout"], "5_min")
 
         schema = json.loads(HA_PROTO_JSON.read_text(encoding="utf-8"))
         spec_fields = schema["domains"]["device_prefs"]["fields"]
         idx_by_name = {f["name"]: i for i, f in enumerate(spec_fields)}
         packed = _PAYLOADS_MOD.pack_device_prefs_fields(
             1,
-            {"home_screen_enabled": False, "start_screen": "Home", "return_to_home_timeout": "1 min"},
-            native_ble_tracking=False,
-            custom_color_hex="",
+            {"home_screen_enabled": False, "start_screen": "home", "return_to_home_timeout": "1_min", "ble_beacon_enabled": False, "theme_color_hex": ""},
         )
         self.assertIs(packed[idx_by_name["home_screen_enabled"]], False)
-        self.assertEqual(packed[idx_by_name["start_screen"]], "Time App")
-        self.assertEqual(packed[idx_by_name["return_to_home_timeout"]], "1 min")
+        self.assertEqual(packed[idx_by_name["start_screen"]], "time_app")
+        self.assertEqual(packed[idx_by_name["return_to_home_timeout"]], "1_min")
         self.assertEqual(packed[idx_by_name["tools_items"]], _PAYLOADS_MOD.DEFAULT_TOOLS_ITEMS)
         self.assertEqual(packed[idx_by_name["games_items"]], _PAYLOADS_MOD.DEFAULT_GAMES_ITEMS)
 
@@ -868,36 +860,41 @@ class TestShortcutsProtocolAndPolicy(unittest.TestCase):
 
         empty_fields = _PAYLOADS_MOD.pack_device_prefs_fields(
             1,
-            {"alarms_summary": "", "nav_bar_overflow": "More Menu", "screensaver_clock_face": "Split-Flap", "clock_show_weather": False, "clock_show_alarm": False, "ww_cutoff_okay_nabu": 195},
-            native_ble_tracking=False,
-            custom_color_hex="#3898FF",
+            {
+                "alarms_summary": "",
+                "nav_bar_overflow": "more_menu",
+                "screensaver_clock_face": "split_flap",
+                "clock_show_weather": False,
+                "clock_show_alarm": False,
+                "ww_cutoff_okay_nabu": 195,
+                "ble_beacon_enabled": False,
+                "theme_color_hex": "#3898FF",
+            },
         )
         self.assertEqual(empty_fields[idx_by_name["alarms_summary"]], "")
-        self.assertEqual(empty_fields[idx_by_name["nav_bar_overflow"]], "More Menu")
-        self.assertEqual(empty_fields[idx_by_name["screensaver_clock_face"]], "Split-Flap")
+        self.assertEqual(empty_fields[idx_by_name["nav_bar_overflow"]], "more_menu")
+        self.assertEqual(empty_fields[idx_by_name["screensaver_clock_face"]], "split_flap")
         self.assertIs(empty_fields[idx_by_name["clock_show_weather"]], False)
         self.assertIs(empty_fields[idx_by_name["clock_show_alarm"]], False)
         self.assertEqual(empty_fields[idx_by_name["ww_cutoff_okay_nabu"]], 195)
 
         dirty_roundtrip = _PAYLOADS_MOD.parse_dirty_prefs_records(
-            json.dumps(
-                {
-                    "alarms_summary": "",
-                    "nav_bar_overflow": "More Menu",
-                    "screensaver_clock_face": "Hybrid Ring",
-                    "clock_show_weather": 0,
-                    "clock_show_alarm": 1,
-                    "ww_cutoff_okay_nabu": 195,
-                    "ww_cutoff_hey_mycroft": 220,
-                }
-            )
+            {
+                "alarms_summary": "",
+                "nav_bar_overflow": "more_menu",
+                "screensaver_clock_face": "hybrid_ring",
+                "clock_show_weather": 0,
+                "clock_show_alarm": 1,
+                "ww_cutoff_okay_nabu": 195,
+                "ww_cutoff_hey_mycroft": 220,
+            }
         )
         self.assertEqual(
             dirty_roundtrip,
             {
                 "alarms_summary": "",
-                "nav_bar_overflow": "More Menu",
-                "screensaver_clock_face": "Hybrid Ring",
+                "nav_bar_overflow": "more_menu",
+                "screensaver_clock_face": "hybrid_ring",
                 "clock_show_weather": False,
                 "clock_show_alarm": True,
                 "ww_cutoff_okay_nabu": 195,
@@ -905,10 +902,10 @@ class TestShortcutsProtocolAndPolicy(unittest.TestCase):
             },
         )
         self.assertEqual(
-            _PAYLOADS_MOD.parse_dirty_prefs_records(json.dumps({"screensaver_clock_face": "Bogus Face"})),
+            _PAYLOADS_MOD.parse_dirty_prefs_records({"screensaver_clock_face": "Bogus Face"}),
             {},
         )
-        dirty_six = _PAYLOADS_MOD.parse_dirty_prefs_records(json.dumps({"alarms_summary": six_alarms}))
+        dirty_six = _PAYLOADS_MOD.parse_dirty_prefs_records({"alarms_summary": six_alarms})
         self.assertEqual(dirty_six["alarms_summary"], six_alarms)
 
         reply_recs = _PAYLOADS_MOD.doorbell_reply_phrase_records(

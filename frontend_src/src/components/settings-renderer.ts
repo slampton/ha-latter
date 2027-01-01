@@ -17,7 +17,6 @@ import {
   WAKE_WORD_BY_CUTOFF_KEY,
 } from "../constants.js";
 import {
-  localizedCalendarLookaheadOptions,
   localizedRotationLabel,
   localizedRotationOptions,
   tPrefLabel,
@@ -44,7 +43,6 @@ import {
   formatWakeWordCutoff,
   formatWakeWordPresetOption,
   isValidHexColor,
-  snapCalendarLookaheadDays,
 } from "../utils/format.js";
 import { isDeviceTime24h } from "./controls/aria-helpers.js";
 import {
@@ -678,7 +676,7 @@ export function renderUnifiedGroupCameraScreensaverRows(
   const cfg = group.device_config || {};
   const canWriteGroups = store.can("groups.write");
   const layout =
-    String(cfg.screensaver_camera_layout ?? "Grid") === "Single" ? "Single" : "Grid";
+    String(cfg.screensaver_camera_layout ?? "grid") === "single" ? "single" : "grid";
   const sysCameras = store.state?.system_config?.camera_entities || [];
   const camConfigs = store.state?.system_config?.camera_configs || {};
   const camCatalog = new Map((store.state?.catalog?.cameras || []).map((c) => [c.id, c]));
@@ -709,7 +707,7 @@ export function renderUnifiedGroupCameraScreensaverRows(
       cfg.screensaver_camera_layout,
       caps,
     )}
-    ${layout === "Single" && sysCameras.length > 0
+    ${layout === "single" && sysCameras.length > 0
       ? renderSelectRow({
           label: store.t("groups.screensaver_camera_entity_label"),
           ariaLabel: store.t("groups.for_group_aria", {
@@ -726,7 +724,7 @@ export function renderUnifiedGroupCameraScreensaverRows(
             void store.groups.updateGroupBaseline(gid, { screensaver_camera_entity: val }),
         })
       : nothing}
-    ${layout === "Grid" && sysCameras.length > 1
+    ${layout === "grid" && sysCameras.length > 1
       ? html`${renderSelectRow({
             label: store.t("groups.screensaver_camera_grid_label"),
             ariaLabel: store.t("groups.for_group_aria", {
@@ -812,17 +810,17 @@ export function renderUnifiedGroupCustomColorRow(
   const cfg = group.device_config || {};
   const canWriteGroups = store.can("groups.write");
   const rawCustomHex =
-    typeof cfg.device_custom_color === "string" ? cfg.device_custom_color : null;
+    typeof cfg.theme_color_hex === "string" ? cfg.theme_color_hex : null;
   const customHex = isValidHexColor(rawCustomHex)
     ? String(rawCustomHex).toUpperCase()
     : "#3898FF";
   return renderSettingsRow({
-    label: store.tPrefLabel("device_custom_color"),
+    label: store.tPrefLabel("theme_color_hex"),
     control: html`<div class="color-inline-group">
       <input
         type="color"
         aria-label=${store.t("groups.for_group_aria", {
-          label: store.tPrefLabel("device_custom_color"),
+          label: store.tPrefLabel("theme_color_hex"),
           group: group.name,
         })}
         ?disabled=${!canWriteGroups}
@@ -830,7 +828,7 @@ export function renderUnifiedGroupCustomColorRow(
         @change=${(ev: Event) => {
           const raw = (ev.currentTarget as HTMLInputElement).value.toUpperCase();
           if (isValidHexColor(raw)) {
-            void store.groups.updateGroupBaseline(gid, { device_custom_color: raw });
+            void store.groups.updateGroupBaseline(gid, { theme_color_hex: raw });
           }
         }}
       />
@@ -849,7 +847,7 @@ export function renderUnifiedGroupCustomColorRow(
           const raw = el.value.trim().toUpperCase();
           if (isValidHexColor(raw)) {
             el.value = raw;
-            void store.groups.updateGroupBaseline(gid, { device_custom_color: raw });
+            void store.groups.updateGroupBaseline(gid, { theme_color_hex: raw });
           } else {
             el.value = customHex;
           }
@@ -935,7 +933,7 @@ export function renderUnifiedBatchPrimitiveControl(
 
   if (fc.domain === "select" && fc.options && fc.options.length) {
     const filteredOptions = fc.options.filter((opt) => {
-      if (prefKey === "camera_default_view" && opt === "Pinned") return false;
+      if (prefKey === "camera_default_view" && opt === "pinned") return false;
       return true;
     });
     if (!filteredOptions.length) return null;
@@ -995,39 +993,6 @@ export function renderUnifiedBatchPrimitiveControl(
         }}
         class="switch"
       />`;
-  }
-
-  if (fc.domain === "number" && prefKey === "calendar_lookahead_days") {
-    const snapped = String(snapCalendarLookaheadDays(curState));
-    const selectValue = mixed && !staged ? "__mixed__" : snapped;
-    const lookaheadOpts = localizedCalendarLookaheadOptions((k, vars) => store.t(k, vars));
-    return html`${statusBadge}
-      <select
-        aria-label=${label}
-        ?disabled=${disabled}
-        .value=${live(selectValue)}
-        @change=${(ev: Event) => {
-          const raw = (ev.currentTarget as HTMLSelectElement).value;
-          if (raw !== "__mixed__" && prefKey) {
-            store.groups.stageBatchSetting(prefKey, Number(raw) || 30);
-          }
-        }}
-      >
-        ${mixed && !staged
-          ? html`<option value="__mixed__" .selected=${live(true)} disabled>
-              ${store.t("batch.mixed_badge")}
-            </option>`
-          : nothing}
-        ${lookaheadOpts.map((opt) => {
-          const valStr = String(opt.value);
-          return html`<option
-            value=${valStr}
-            .selected=${live(!(mixed && !staged) && valStr === snapped)}
-          >
-            ${store.t("dev_display.cal_days", { days: fmtNumber(opt.value, store.hass, 0) })}
-          </option>`;
-        })}
-      </select>`;
   }
 
   if (fc.domain === "number") {

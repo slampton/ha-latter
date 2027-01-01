@@ -18,12 +18,11 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
-from ..const import CONF_ALARM_ENTITIES, DOMAIN
-from ..hub_registry import peek_global_config
+from ..const import DOMAIN
 from ..media.volume_control import async_execute_volume_action
 from ..protocol_codec import parse_float, parse_opt_float
 from ..protocol_policy import is_valid_pin_digits, normalize_effective_area_action
-from .curation import get_entity_level, get_home_alarms_summary
+from .curation import get_entity_level
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -93,18 +92,9 @@ _GENERIC_TOGGLE_DOMAINS: Final[frozenset[str]] = frozenset(
 
 
 def _resolve_target_state(
-    hass: HomeAssistant, entity_id: str, action: str
+    hass: HomeAssistant, entity_id: str
 ) -> tuple[str, State | None]:
-    if not entity_id and action in _ALARM_SERVICE_MAP:
-        entity_id = "home_hub.alarm"
-    state_obj = hass.states.get(entity_id)
-    if state_obj is None and entity_id == "home_hub.alarm":
-        global_cfg = peek_global_config(hass)
-        alarms = get_home_alarms_summary(hass, global_cfg.get(CONF_ALARM_ENTITIES))
-        if alarms:
-            entity_id = alarms[0]["entity_id"]
-            state_obj = hass.states.get(entity_id)
-    return entity_id, state_obj
+    return entity_id, hass.states.get(entity_id)
 
 
 async def _execute_alarm_action(
@@ -811,7 +801,7 @@ async def async_execute_area_action(
 ) -> None:
     """Execute a normalized Area, Home Hub, or light color/kelvin action."""
     norm_action = str(action or "").strip().lower()
-    entity_id, state_obj = _resolve_target_state(hass, entity_id.strip(), norm_action)
+    entity_id, state_obj = _resolve_target_state(hass, entity_id.strip())
 
     if state_obj is None:
         if entity_id.startswith("button.") and not raise_on_missing:

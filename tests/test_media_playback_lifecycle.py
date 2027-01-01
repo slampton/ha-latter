@@ -1416,7 +1416,7 @@ async def test_playback_podcast_start_item_respects_sort_pref(
         hass.config_entries.async_update_subentry(
             entry,
             coord.subentry,
-            data={**coord.subentry.data, "podcast_sort_order": "Oldest on Top"},
+            data={**coord.subentry.data, "podcast_sort_order": "oldest_on_top"},
         )
         await execute_coordinator_media_command(
             coord,

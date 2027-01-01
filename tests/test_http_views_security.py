@@ -752,9 +752,18 @@ async def test_artwork_camera_map_and_brand_icon_views(
     )
     assert r_grid_bad_sig.status == 403
 
+    r_grid_stream_sig_rejected = await grid_view.get(
+        _make_get_request(
+            f"/api/latter/camera_grid/{coord.device_slug}?cameras=camera.porch&sig={stream_sig}"
+        ),
+        coord.device_slug,
+    )
+    assert r_grid_stream_sig_rejected.status == 403
+
+    grid_sig = parse_qs(urlsplit(coord.transport.build_camera_grid_url()).query)["sig"][0]
     r_grid_unlisted = await grid_view.get(
         _make_get_request(
-            f"/api/latter/camera_grid/{coord.device_slug}?cameras=camera.porch,camera.hidden&sig={stream_sig}"
+            f"/api/latter/camera_grid/{coord.device_slug}?cameras=camera.porch,camera.hidden&sig={grid_sig}"
         ),
         coord.device_slug,
     )
@@ -863,6 +872,7 @@ async def test_adversarial_cross_device_replay_query_tamper_and_upload_unauth(
         "camera:camera.porch|466|466|circle|0|contain"
     )
     sig_stream_a = parse_qs(urlsplit(coord_a.transport.build_camera_stream_url()).query)["sig"][0]
+    sig_grid_a = parse_qs(urlsplit(coord_a.transport.build_camera_grid_url()).query)["sig"][0]
     sig_ws_a = coord_a.transport.sign_on_demand_resource("intercom_ws:ic_99")
     sig_tx_a = coord_a.transport.sign_on_demand_resource("intercom_tx:ic_99")
 
@@ -870,7 +880,7 @@ async def test_adversarial_cross_device_replay_query_tamper_and_upload_unauth(
     assert (await art_view.get(_make_get_request(f"/api/latter/artwork/{coord_b.device_slug}?w=466&h=466&shape=square&sig={sig_art_a}"), coord_b.device_slug)).status == 403
     assert (await snap_view.get(_make_get_request(f"/api/latter/camera/{coord_b.device_slug}?entity_id=camera.porch&w=466&h=466&shape=circle&sig={sig_cam_a}"), coord_b.device_slug)).status == 403
     assert (await stream_view.get(_make_get_request(f"/api/latter/camera_stream/{coord_b.device_slug}?entity_id=camera.porch&sig={sig_stream_a}"), coord_b.device_slug)).status == 403
-    assert (await grid_view.get(_make_get_request(f"/api/latter/camera_grid/{coord_b.device_slug}?cameras=camera.porch&sig={sig_stream_a}"), coord_b.device_slug)).status == 403
+    assert (await grid_view.get(_make_get_request(f"/api/latter/camera_grid/{coord_b.device_slug}?cameras=camera.porch&sig={sig_grid_a}"), coord_b.device_slug)).status == 403
     assert (await ws_view.get(_make_get_request(f"/api/latter/intercom/ws/{coord_b.device_slug}?call_id=ic_99&sig={sig_ws_a}"), coord_b.device_slug)).status == 403
 
     # 3) Query-param tampering on coord_a fails 403

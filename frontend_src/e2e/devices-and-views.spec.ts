@@ -112,15 +112,15 @@ test.describe("Devices List & Per-Device Views E2E", () => {
     await expect(pickerModal).toContainText("Harbor Sunset");
     await pickerModal.getByRole("button", { name: "Cancel" }).click();
 
-    // Glass style 3-way selector (`Auto` | `Clear` | `Dark`) stages `save_device_config`
+    // Glass style 3-way selector (`auto` | `clear` | `dark`) stages `save_device_config`
     const glassSelect = page.locator("#cfg-glass_style");
     await expect(glassSelect).toBeVisible();
-    await expect(glassSelect).toHaveValue("Auto");
-    await glassSelect.selectOption("Dark");
-    await expect(glassSelect).toHaveValue("Dark");
+    await expect(glassSelect).toHaveValue("auto");
+    await glassSelect.selectOption("dark");
+    await expect(glassSelect).toHaveValue("dark");
 
-    // Switching `screensaver_mode` to "Never" hides Photo Frame section & style select
-    await page.locator("#cfg-screensaver_mode").selectOption("Never");
+    // Switching `screensaver_mode` to "never" hides Photo Frame section & style select
+    await page.locator("#cfg-screensaver_mode").selectOption("never");
     await expect(page.locator("#screensaver-photo-frame-section")).toHaveCount(0);
     await expect
       .poll(() => ctrl.wsCalls.some((m) => m.command === "save_device_config"))
@@ -204,7 +204,7 @@ test.describe("Devices List & Per-Device Views E2E", () => {
       path: "/latter/devices/sub_pocket/interface",
       customizeHub: (hub) => {
         hub.devices["sub_pocket"]!.config.home_screen_enabled = false;
-        hub.devices["sub_pocket"]!.config.start_screen = "Cameras";
+        hub.devices["sub_pocket"]!.config.start_screen = "cameras";
       },
     });
     await expect(page.locator("#card-app-dock")).toHaveCount(0);
@@ -218,7 +218,7 @@ test.describe("Devices List & Per-Device Views E2E", () => {
     page,
   }) => {
     const ctrl = await mountStudio(page, { path: "/latter/devices/sub_desk/audio" });
-    // Stationary Desk Assistant (`native_ble_tracking: false`) hides roaming Voice Follows Me row
+    // Stationary Desk Assistant (`ble_beacon_enabled: false`) hides roaming Voice Follows Me row
     await expect(page.locator("#cfg-sync_device_area")).toHaveCount(0);
     await expect(page.locator("#cfg-area_handoff")).toBeVisible();
     await expect(
@@ -330,9 +330,9 @@ test.describe("Devices List & Per-Device Views E2E", () => {
     await expect(okayNabuRow.locator(".chip-primary")).toHaveText("Active");
     await expect(page.locator("#cfg-ww_cutoff_okay_nabu")).toHaveCount(0);
 
-    await page.locator("#cfg-ww_sens_okay_nabu").selectOption("Custom");
+    await page.locator("#cfg-ww_sens_okay_nabu").selectOption("custom");
     await expect(page.locator("#cfg-ww_cutoff_okay_nabu")).toBeVisible();
-    await page.locator("#cfg-ww_sens_okay_nabu").selectOption("Slightly sensitive");
+    await page.locator("#cfg-ww_sens_okay_nabu").selectOption("slightly_sensitive");
     await expect(page.locator("#cfg-ww_cutoff_okay_nabu")).toHaveCount(0);
 
     // 3. 3-state PIN inheritance (`Device PIN override` -> `Using System PIN` -> `Not set`)

@@ -6,6 +6,7 @@
  * - Home Assistant entity state formatter bridge (`formatHaEntityState`)
  */
 
+import { DEVICE_PREF_SPECS_MAP } from "../protocol-schema.js";
 import type {
   HassEntityState,
   HomeAssistant,
@@ -15,7 +16,7 @@ import type {
 import {
   buildStudioEnLocaleCatalog,
   EN_STRINGS,
-  PREF_LABELS,
+  NON_PREF_LABELS,
   PREF_OPTION_LABELS,
   type StudioTranslationKey,
 } from "./en.js";
@@ -23,7 +24,7 @@ import {
 export {
   buildStudioEnLocaleCatalog,
   EN_STRINGS,
-  PREF_LABELS,
+  NON_PREF_LABELS,
   PREF_OPTION_LABELS,
   type StudioTranslationKey,
 };
@@ -47,7 +48,14 @@ export const VIEW_TITLE_KEYS: Readonly<Record<StudioViewId, StudioTranslationKey
   system: "view.device_system",
 };
 
-export const CALENDAR_LOOKAHEAD_VALUES: ReadonlyArray<number> = [7, 14, 30, 60];
+export type CalendarLookaheadOption = "7" | "14" | "30" | "60";
+
+export const CALENDAR_LOOKAHEAD_VALUES: ReadonlyArray<CalendarLookaheadOption> = [
+  "7",
+  "14",
+  "30",
+  "60",
+];
 
 export const SECURITY_PIN_POLICY_VALUES: ReadonlyArray<SecurityPinPolicy> = [
   "auto",
@@ -74,7 +82,7 @@ export function localizedRotationLabel(
 
 export function localizedCalendarLookaheadOptions(
   translate: (key: StudioTranslationKey, vars?: Readonly<Record<string, string | number>>) => string,
-): ReadonlyArray<{ value: number; label: string }> {
+): ReadonlyArray<{ value: CalendarLookaheadOption; label: string }> {
   return CALENDAR_LOOKAHEAD_VALUES.map((days) => ({
     value: days,
     label: translate("dev_display.cal_days", { days }),
@@ -138,7 +146,7 @@ export function tPrefLabel(
   if (!cleanKey) return fallback || "—";
   const overlayVal = overlay?.[`pref.${cleanKey}`];
   if (overlayVal) return overlayVal;
-  const known = PREF_LABELS[cleanKey];
+  const known = NON_PREF_LABELS[cleanKey] ?? DEVICE_PREF_SPECS_MAP[cleanKey]?.label;
   if (known) return known;
   if (fallback && fallback.trim()) return fallback.trim();
   const humanized = cleanKey.replace(/_/g, " ").trim();
@@ -157,6 +165,9 @@ export function tPrefOption(
     if (scoped) return scoped;
     const generic = overlay[`pref_option.${opt}`];
     if (generic) return generic;
+  }
+  if (prefKey === "security_pin_policy" && opt === "auto") {
+    return EN_STRINGS["security.pin_policy_auto"];
   }
   return PREF_OPTION_LABELS[opt] ?? opt;
 }
