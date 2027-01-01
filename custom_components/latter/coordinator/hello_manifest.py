@@ -11,55 +11,16 @@ from homeassistant.util import dt as dt_util
 
 from ..config_defaults import compute_hardware_defaults
 from ..const import (
-    CONF_ALARM_ENTITIES,
-    CONF_AREA_CLIMATE_CONFIG,
-    CONF_AREA_FUSION_CONFIG,
-    CONF_AREA_ILLUMINANCE_CONFIG,
     CONF_AUTO_BLE_PENDING,
     CONF_AUTO_GROUP_PENDING,
     CONF_BLE_AUTO_SWITCH,
     CONF_BLE_BEACON_ENABLED,
     CONF_CALENDAR_ENTITIES,
-    CONF_CAMERA_CAROUSEL_ENTITIES,
-    CONF_CAMERA_CONFIGS,
-    CONF_CAMERA_ENTITIES,
-    CONF_CAMERA_PINNED_ENTITY,
-    CONF_CAMERA_VISIBLE_ENTITIES,
     CONF_DEFAULT_AREA,
-    CONF_DEFAULT_SPEAKER,
     CONF_DEVICE_GROUP,
-    CONF_DEVICE_REMOTE_GROUP,
-    CONF_DEVICE_SLUG,
-    CONF_DOCK_ITEMS,
-    CONF_DOORBELL_NOISE_REDUCTION,
-    CONF_ESPHOME_DEVICE_ID,
-    CONF_GARAGE_ENTITIES,
-    CONF_IGNORED_DISCOVERED_DEVICES,
-    CONF_LOCK_ENTITIES,
-    CONF_MA_PLAYER_ENTITY,
-    CONF_PINNED_ITEMS,
-    CONF_REMOTE_GROUPS,
-    CONF_REMOTES_LIST,
-    CONF_SCREENSAVER_CAMERA_ENTITY,
-    CONF_SCREENSAVER_CAMERA_GRID_ENTITIES,
-    CONF_SCREENSAVER_CYCLE_MINUTES,
-    CONF_SCREENSAVER_PHOTO_COLLECTION,
-    CONF_SCREENSAVER_PHOTO_IDS,
-    CONF_SCREENSAVER_PHOTO_MODE,
-    CONF_SCREENSAVER_PHOTO_SOURCE,
-    CONF_SCREENSAVER_SHUFFLE,
     CONF_SYNC_DEVICE_AREA,
     CONF_SYSTEM_BLE_UUID,
     CONF_THEME_COLOR_HEX,
-    CONF_THERMOSTAT_ENTITIES,
-    CONF_TTS_ENTITY,
-    CONF_VACUUM_ENTITIES,
-    CONF_VOLUME_OVERRIDES,
-    CONF_WALLPAPER_COLLECTION,
-    CONF_WALLPAPER_CYCLE_MINUTES,
-    CONF_WALLPAPER_FAVORITES,
-    CONF_WALLPAPER_MODE,
-    CONF_WALLPAPER_SOURCE,
     CONF_WEATHER_ENTITY,
     DEFAULT_DEVICE_GROUP,
     DOMAIN,
@@ -89,114 +50,13 @@ from ..repairs_keys import (
 from ..setting_specs import (
     DEVICE_DIRTY_DOMAINS_BY_KEY,
     DEVICE_PRESENCE_TRIGGER_KEYS,
-    SETTING_SPECS,
     SYSTEM_DIRTY_DOMAINS_BY_KEY,
-    SYSTEM_PRESENCE_TRIGGER_KEYS,
     compute_dirty_domains_for_keys,
 )
 from .device_sync import reconcile_capability_entities
 
 if TYPE_CHECKING:
     from .core import LatterCoordinator
-
-_PRESENCE_OPTION_KEYS: Final[tuple[str, ...]] = DEVICE_PRESENCE_TRIGGER_KEYS
-_PRESENCE_OPTION_KEY_SET: Final[frozenset[str]] = frozenset(_PRESENCE_OPTION_KEYS)
-
-_GLOBAL_BLE_SPATIAL_KEYS: Final[frozenset[str]] = SYSTEM_PRESENCE_TRIGGER_KEYS
-_GLOBAL_SPEAKER_LISTENER_KEYS: Final[frozenset[str]] = frozenset(
-    {CONF_VOLUME_OVERRIDES}
-)
-_GLOBAL_AREA_LISTENER_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        CONF_ALARM_ENTITIES,
-        CONF_THERMOSTAT_ENTITIES,
-        CONF_LOCK_ENTITIES,
-        CONF_GARAGE_ENTITIES,
-        CONF_VACUUM_ENTITIES,
-        CONF_REMOTES_LIST,
-        CONF_REMOTE_GROUPS,
-        CONF_VOLUME_OVERRIDES,
-        CONF_AREA_ILLUMINANCE_CONFIG,
-        CONF_AREA_CLIMATE_CONFIG,
-    }
-)
-_GLOBAL_DOORBELL_LISTENER_KEYS: Final[frozenset[str]] = frozenset(
-    {CONF_CAMERA_ENTITIES, CONF_CAMERA_CONFIGS, CONF_VOLUME_OVERRIDES}
-)
-_GLOBAL_REMOTE_DOMAIN_KEYS: Final[frozenset[str]] = frozenset(
-    {CONF_REMOTES_LIST, CONF_REMOTE_GROUPS, CONF_VOLUME_OVERRIDES}
-)
-_GLOBAL_NOOP_COORDINATOR_KEYS: Final[frozenset[str]] = frozenset(
-    {CONF_IGNORED_DISCOVERED_DEVICES, CONF_AREA_FUSION_CONFIG, CONF_TTS_ENTITY}
-)
-
-_DEV_WALLPAPER_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        CONF_WALLPAPER_MODE,
-        CONF_WALLPAPER_SOURCE,
-        CONF_WALLPAPER_COLLECTION,
-        CONF_WALLPAPER_FAVORITES,
-        CONF_WALLPAPER_CYCLE_MINUTES,
-    }
-)
-_DEV_SCREENSAVER_PHOTO_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        CONF_SCREENSAVER_PHOTO_MODE,
-        CONF_SCREENSAVER_PHOTO_SOURCE,
-        CONF_SCREENSAVER_PHOTO_COLLECTION,
-        CONF_SCREENSAVER_PHOTO_IDS,
-        CONF_SCREENSAVER_CYCLE_MINUTES,
-        CONF_SCREENSAVER_SHUFFLE,
-        "screensaver_mode",
-        "screensaver_style",
-    }
-)
-_DEV_SCREENSAVER_CAMERA_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        CONF_SCREENSAVER_CAMERA_ENTITY,
-        CONF_SCREENSAVER_CAMERA_GRID_ENTITIES,
-    }
-)
-_DEV_SCREENSAVER_KEYS: Final[frozenset[str]] = (
-    _DEV_SCREENSAVER_PHOTO_KEYS | _DEV_SCREENSAVER_CAMERA_KEYS
-)
-_DEV_SPEAKER_KEYS: Final[frozenset[str]] = frozenset(
-    {CONF_DEFAULT_SPEAKER, CONF_MA_PLAYER_ENTITY}
-)
-_DEV_AREA_LISTENER_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        CONF_DEFAULT_AREA,
-        CONF_BLE_BEACON_ENABLED,
-        CONF_DOCK_ITEMS,
-        CONF_PINNED_ITEMS,
-        CONF_DEVICE_REMOTE_GROUP,
-    }
-)
-_DEV_DOORBELL_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        CONF_CAMERA_VISIBLE_ENTITIES,
-        CONF_CAMERA_CAROUSEL_ENTITIES,
-        CONF_CAMERA_PINNED_ENTITY,
-        CONF_DOORBELL_NOISE_REDUCTION,
-    }
-)
-_DEV_TRANSPORT_KEYS: Final[frozenset[str]] = frozenset(
-    {CONF_ESPHOME_DEVICE_ID, CONF_DEVICE_SLUG}
-)
-_DEV_REMOTE_DOMAIN_KEYS: Final[frozenset[str]] = frozenset(
-    {CONF_DEVICE_REMOTE_GROUP, CONF_DEFAULT_AREA, CONF_BLE_BEACON_ENABLED}
-)
-_DEV_PREFS_DOMAIN_KEYS: Final[frozenset[str]] = frozenset(
-    key
-    for key, doms in DEVICE_DIRTY_DOMAINS_BY_KEY.items()
-    if "device_prefs" in doms
-)
-_DEV_KNOWN_OPTION_KEYS: Final[frozenset[str]] = (
-    frozenset(spec.key for spec in SETTING_SPECS if spec.scope == "device")
-    | _DEV_TRANSPORT_KEYS
-    | frozenset({CONF_DOORBELL_NOISE_REDUCTION})
-)
-
 
 SUBENTRY_VERSION_META_KEYS: Final[frozenset[str]] = frozenset(
     {"device_config_rev", "prefs_seq", "prefs_key_seq"}
@@ -240,7 +100,9 @@ def _presence_options_changed(
     new_data = new_snap.get("data")
     if not isinstance(prev_data, Mapping) or not isinstance(new_data, Mapping):
         return True
-    return any(prev_data.get(k) != new_data.get(k) for k in _PRESENCE_OPTION_KEYS)
+    return any(
+        prev_data.get(k) != new_data.get(k) for k in DEVICE_PRESENCE_TRIGGER_KEYS
+    )
 
 
 def compute_changed_pref_keys(
@@ -266,15 +128,8 @@ def resolve_next_display_power(
     current_power_state: int, power_state: Any
 ) -> int:
     """Compute the next canonical display power state (`0`=awake, `1`=screensaver, `2`=off)."""
-    next_power = current_power_state
-    if power_state is not None and not isinstance(power_state, bool):
-        try:
-            parsed_p = int(float(power_state))
-            if parsed_p in (0, 1, 2):
-                next_power = parsed_p
-        except (TypeError, ValueError):
-            pass
-    return next_power
+    parsed = parse_opt_round_int(power_state)
+    return parsed if parsed in (0, 1, 2) else current_power_state
 
 
 def apply_device_telemetry_update(
@@ -475,9 +330,7 @@ def _apply_pending_hardware_autodetect(
             grp_cfg := matched_grp.get("device_config"), Mapping
         ):
             for key in active_group_keys(matched_grp):
-                if key in incoming_prefs:
-                    continue
-                if key in grp_cfg and grp_cfg[key] is not None:
+                if key not in incoming_prefs and key in grp_cfg and grp_cfg[key] is not None:
                     next_data[key] = grp_cfg[key]
 
     if auto_ble_pending:

@@ -42,6 +42,7 @@ CleanerKind = Literal[
     "",
     "entity_id",
     "entity_list",
+    "phrase_list",
     "float_range",
     "int_range",
     "nullable_float",
@@ -55,11 +56,8 @@ CleanerKind = Literal[
     "photo_id_list",
     "remote_group_ref",
     "pref_spec",
-    "broadcast_phrases",
-    "doorbell_reply_phrases",
     "doorbell_noise_reduction",
     "camera_configs",
-    "remotes_list",
     "remote_groups",
     "volume_overrides",
     "custom_colors",
@@ -75,6 +73,8 @@ CleanerKind = Literal[
     "pinned_items",
     "pinned_page_titles",
 ]
+
+RebindKind = Literal["speaker", "area", "doorbell", "wallpaper", "screensaver"]
 
 DIRTY_DOMAIN_ORDER: Final[tuple[str, ...]] = (
     "device_prefs",
@@ -96,6 +96,7 @@ _BLE_CATEGORIES: Final[tuple[str, ...]] = ("auto", "phone", "ble_tag")
 _MAX_DEVICE_TEXT_LEN: Final[int] = int(STUDIO_LIMITS["device_text_max_len"])
 _MAX_PHOTO_POOL_IDS: Final[int] = int(STUDIO_LIMITS["photo_pool_ids_max"])
 _MAX_SYSTEM_CAMERAS: Final[int] = int(STUDIO_LIMITS["system_cameras_max"])
+_MAX_SYSTEM_REMOTES: Final[int] = int(STUDIO_LIMITS["system_remotes_max"])
 _MAX_BROADCAST_SPEAKERS: Final[int] = int(STUDIO_LIMITS["broadcast_speakers_max"])
 
 _PREF_EXTRA_DIRTY_DOMAINS: Final[dict[str, frozenset[str]]] = {
@@ -109,6 +110,11 @@ _PREF_EXTRA_DIRTY_DOMAINS: Final[dict[str, frozenset[str]]] = {
     "music_default_tab": frozenset({"active_media"}),
     "volume_step_size": frozenset({"active_media"}),
     "world_clocks": frozenset({"device_runtime_config"}),
+}
+_PREF_EXTRA_REBINDS: Final[dict[str, tuple[RebindKind, ...]]] = {
+    "ble_beacon_enabled": ("area",),
+    "screensaver_mode": ("screensaver",),
+    "screensaver_style": ("screensaver",),
 }
 
 _DOM_PREFS: Final[frozenset[str]] = frozenset({"device_prefs"})
@@ -151,10 +157,11 @@ class SettingSpec:
     dirty_domains: frozenset[str] = frozenset()
     global_dirty_domains: frozenset[str] = frozenset()
     triggers_presence: bool = False
+    rebinds: tuple[RebindKind, ...] = ()
+    noop_coordinator: bool = False
 
 
 _SYSTEM_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
-    # System entity references
     SettingSpec(
         "weather_entity",
         "system",
@@ -170,8 +177,8 @@ _SYSTEM_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         cleaner="entity_id",
         entity_domains=("tts",),
         default="",
+        noop_coordinator=True,
     ),
-    # Core System settings (editable via save_system_config and exported in backups)
     SettingSpec(
         "alarm_entities",
         "system",
@@ -180,6 +187,7 @@ _SYSTEM_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         entity_domains=("alarm_control_panel",),
         max_items=PROTOCOL_LIMITS["alarms_panels_max"],
         dirty_domains=_DOM_HOME_HUB_AND_RT,
+        rebinds=("area",),
     ),
     SettingSpec(
         "camera_entities",
@@ -189,6 +197,7 @@ _SYSTEM_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         entity_domains=("camera",),
         max_items=_MAX_SYSTEM_CAMERAS,
         dirty_domains=_DOM_CAMERAS,
+        rebinds=("doorbell",),
     ),
     SettingSpec(
         "camera_configs",
@@ -196,6 +205,7 @@ _SYSTEM_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         "system_setting",
         cleaner="camera_configs",
         dirty_domains=_DOM_CAMERAS,
+        rebinds=("doorbell",),
     ),
     SettingSpec(
         "thermostat_entities",
@@ -205,6 +215,7 @@ _SYSTEM_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         entity_domains=("climate",),
         max_items=PROTOCOL_LIMITS["thermostats_max_records"],
         dirty_domains=_DOM_HOME_HUB_AND_RT,
+        rebinds=("area",),
     ),
     SettingSpec(
         "lock_entities",
@@ -214,6 +225,7 @@ _SYSTEM_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         entity_domains=("lock",),
         max_items=PROTOCOL_LIMITS["locks_max_records"],
         dirty_domains=_DOM_HOME_HUB_AND_RT,
+        rebinds=("area",),
     ),
     SettingSpec(
         "garage_entities",
@@ -223,6 +235,7 @@ _SYSTEM_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         entity_domains=("cover",),
         max_items=PROTOCOL_LIMITS["garages_max_records"],
         dirty_domains=_DOM_HOME_HUB_AND_RT,
+        rebinds=("area",),
     ),
     SettingSpec(
         "vacuum_entities",
@@ -232,6 +245,7 @@ _SYSTEM_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         entity_domains=("vacuum",),
         max_items=PROTOCOL_LIMITS["vacuums_max_records"],
         dirty_domains=_DOM_HOME_HUB_AND_RT,
+        rebinds=("area",),
     ),
     SettingSpec(
         "broadcast_speakers",
@@ -246,14 +260,18 @@ _SYSTEM_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         "broadcast_phrases",
         "system",
         "system_setting",
-        cleaner="broadcast_phrases",
+        cleaner="phrase_list",
+        max_len=PROTOCOL_LIMITS["broadcast_phrase_max_bytes"],
+        max_items=PROTOCOL_LIMITS["broadcast_phrases_max_records"],
         dirty_domains=_DOM_HOME_HUB_ONLY,
     ),
     SettingSpec(
         "doorbell_reply_phrases",
         "system",
         "system_setting",
-        cleaner="doorbell_reply_phrases",
+        cleaner="phrase_list",
+        max_len=PROTOCOL_LIMITS["doorbell_reply_phrase_max_bytes"],
+        max_items=PROTOCOL_LIMITS["doorbell_reply_phrases_max_records"],
         dirty_domains=_DOM_CAMERAS,
     ),
     SettingSpec(
@@ -262,6 +280,7 @@ _SYSTEM_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         "system_setting",
         cleaner="volume_overrides",
         dirty_domains=_DOM_CAMERAS | _DOM_ACTIVE_MEDIA | _DOM_REMOTES,
+        rebinds=("speaker", "area", "doorbell"),
     ),
     SettingSpec(
         "ble_attenuation",
@@ -310,8 +329,11 @@ _SYSTEM_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         "remotes_list",
         "system",
         "system_setting",
-        cleaner="remotes_list",
+        cleaner="entity_list",
+        entity_domains=("media_player", "remote"),
+        max_items=_MAX_SYSTEM_REMOTES,
         dirty_domains=_DOM_REMOTES,
+        rebinds=("area",),
     ),
     SettingSpec(
         "remote_groups",
@@ -319,6 +341,7 @@ _SYSTEM_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         "system_setting",
         cleaner="remote_groups",
         dirty_domains=_DOM_REMOTES,
+        rebinds=("area",),
     ),
     SettingSpec(
         "calendar_entities",
@@ -349,7 +372,6 @@ _SYSTEM_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         cleaner="area_pinned_entities",
         dirty_domains=_DOM_AREA_TELEM,
     ),
-    # Backup-exported System state edited by dedicated domain commands
     SettingSpec(
         "ble_scanner_offsets",
         "system",
@@ -379,6 +401,7 @@ _SYSTEM_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         "backup_extra",
         backup_extra=True,
         cleaner="area_fusion_config",
+        noop_coordinator=True,
     ),
     SettingSpec(
         "area_illuminance_config",
@@ -387,6 +410,7 @@ _SYSTEM_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         backup_extra=True,
         cleaner="area_illuminance_config",
         dirty_domains=_DOM_AREA_TELEM,
+        rebinds=("area",),
     ),
     SettingSpec(
         "area_climate_config",
@@ -395,6 +419,7 @@ _SYSTEM_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         backup_extra=True,
         cleaner="area_climate_config",
         dirty_domains=_DOM_AREA_TELEM,
+        rebinds=("area",),
     ),
     SettingSpec(
         "system_ble_uuid",
@@ -410,11 +435,11 @@ _SYSTEM_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         "backup_extra",
         backup_extra=True,
         cleaner="ignored_discovered_devices",
+        noop_coordinator=True,
     ),
 )
 
 _DEVICE_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
-    # Non-editable Device metadata still included in portable backup bundles
     SettingSpec("device_slug", "device", "device_meta", editable=False, exportable=True),
     SettingSpec(
         "site_id",
@@ -424,7 +449,6 @@ _DEVICE_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         exportable=True,
         dirty_domains=_DOM_RUNTIME_CFG,
     ),
-    # Device text settings
     SettingSpec(
         "device_group",
         "device",
@@ -442,6 +466,7 @@ _DEVICE_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         cleaner="remote_group_ref",
         max_len=_MAX_DEVICE_TEXT_LEN,
         dirty_domains=_DOM_REMOTES,
+        rebinds=("area",),
     ),
     SettingSpec(
         "default_speaker",
@@ -452,6 +477,7 @@ _DEVICE_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         entity_domains=("media_player",),
         max_len=_MAX_DEVICE_TEXT_LEN,
         dirty_domains=_DOM_ACTIVE_MEDIA,
+        rebinds=("speaker",),
     ),
     SettingSpec(
         "ma_player_entity",
@@ -462,6 +488,7 @@ _DEVICE_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         entity_domains=("media_player",),
         max_len=_MAX_DEVICE_TEXT_LEN,
         dirty_domains=_DOM_ACTIVE_MEDIA,
+        rebinds=("speaker",),
     ),
     SettingSpec(
         "default_area",
@@ -472,6 +499,7 @@ _DEVICE_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         max_len=_MAX_DEVICE_TEXT_LEN,
         dirty_domains=_DOM_AREA_TELEM | _DOM_REMOTES,
         triggers_presence=True,
+        rebinds=("area",),
     ),
     SettingSpec(
         "ble_beacon_uuid",
@@ -548,6 +576,7 @@ _DEVICE_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         options=_PHOTO_POOL_MODES,
         max_len=_MAX_DEVICE_TEXT_LEN,
         dirty_domains=_DOM_MEDIA_URLS,
+        rebinds=("wallpaper",),
     ),
     SettingSpec(
         "wallpaper_source",
@@ -557,6 +586,7 @@ _DEVICE_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         cleaner="text",
         max_len=_MAX_DEVICE_TEXT_LEN,
         dirty_domains=_DOM_MEDIA_URLS,
+        rebinds=("wallpaper",),
     ),
     SettingSpec(
         "wallpaper_collection",
@@ -566,6 +596,7 @@ _DEVICE_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         cleaner="text",
         max_len=_MAX_DEVICE_TEXT_LEN,
         dirty_domains=_DOM_MEDIA_URLS,
+        rebinds=("wallpaper",),
     ),
     SettingSpec(
         "screensaver_photo_mode",
@@ -576,6 +607,7 @@ _DEVICE_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         options=_PHOTO_POOL_MODES,
         max_len=_MAX_DEVICE_TEXT_LEN,
         dirty_domains=_DOM_MEDIA_URLS,
+        rebinds=("screensaver",),
     ),
     SettingSpec(
         "screensaver_photo_source",
@@ -585,6 +617,7 @@ _DEVICE_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         cleaner="text",
         max_len=_MAX_DEVICE_TEXT_LEN,
         dirty_domains=_DOM_MEDIA_URLS,
+        rebinds=("screensaver",),
     ),
     SettingSpec(
         "screensaver_photo_collection",
@@ -594,6 +627,7 @@ _DEVICE_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         cleaner="text",
         max_len=_MAX_DEVICE_TEXT_LEN,
         dirty_domains=_DOM_MEDIA_URLS,
+        rebinds=("screensaver",),
     ),
     SettingSpec(
         "security_pin_policy",
@@ -606,7 +640,6 @@ _DEVICE_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         max_len=_MAX_DEVICE_TEXT_LEN,
         dirty_domains=_DOM_RUNTIME_CFG,
     ),
-    # Device boolean settings
     SettingSpec(
         "ble_auto_switch",
         "device",
@@ -646,14 +679,15 @@ _DEVICE_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         bool_setting=True,
         cleaner="bool",
         dirty_domains=_DOM_MEDIA_URLS,
+        rebinds=("screensaver",),
     ),
-    # Structured / numeric Device settings
     SettingSpec(
         "dock_items",
         "device",
         "device_setting",
         cleaner="dock_items",
         dirty_domains=_DOM_SHORTCUTS,
+        rebinds=("area",),
     ),
     SettingSpec(
         "pinned_items",
@@ -661,6 +695,7 @@ _DEVICE_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         "device_setting",
         cleaner="pinned_items",
         dirty_domains=_DOM_SHORTCUTS,
+        rebinds=("area",),
     ),
     SettingSpec(
         "pinned_page_titles",
@@ -686,6 +721,7 @@ _DEVICE_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         entity_domains=("camera",),
         max_items=PROTOCOL_LIMITS["cameras_max_records"],
         dirty_domains=_DOM_CAMERAS,
+        rebinds=("doorbell",),
     ),
     SettingSpec(
         "camera_carousel_entities",
@@ -695,6 +731,7 @@ _DEVICE_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         entity_domains=("camera",),
         max_items=PROTOCOL_LIMITS["cameras_max_records"],
         dirty_domains=_DOM_CAMERAS,
+        rebinds=("doorbell",),
     ),
     SettingSpec(
         "camera_pinned_entity",
@@ -703,6 +740,7 @@ _DEVICE_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         cleaner="entity_id",
         entity_domains=("camera",),
         dirty_domains=_DOM_CAMERAS,
+        rebinds=("doorbell",),
     ),
     SettingSpec(
         "screensaver_camera_entity",
@@ -711,6 +749,7 @@ _DEVICE_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         cleaner="entity_id",
         entity_domains=("camera",),
         dirty_domains=_DOM_CAMERAS,
+        rebinds=("screensaver",),
     ),
     SettingSpec(
         "screensaver_camera_grid_entities",
@@ -720,6 +759,7 @@ _DEVICE_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         entity_domains=("camera",),
         max_items=PROTOCOL_LIMITS["screensaver_camera_grid_max"],
         dirty_domains=_DOM_CAMERAS,
+        rebinds=("screensaver",),
     ),
     SettingSpec(
         "wallpaper_favorites",
@@ -728,6 +768,7 @@ _DEVICE_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         cleaner="photo_id_list",
         max_items=_MAX_PHOTO_POOL_IDS,
         dirty_domains=_DOM_MEDIA_URLS,
+        rebinds=("wallpaper",),
     ),
     SettingSpec(
         "wallpaper_cycle_minutes",
@@ -735,6 +776,7 @@ _DEVICE_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         "device_setting",
         cleaner="nonneg_int",
         dirty_domains=_DOM_MEDIA_URLS,
+        rebinds=("wallpaper",),
     ),
     SettingSpec(
         "screensaver_photo_ids",
@@ -743,6 +785,7 @@ _DEVICE_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         cleaner="photo_id_list",
         max_items=_MAX_PHOTO_POOL_IDS,
         dirty_domains=_DOM_MEDIA_URLS,
+        rebinds=("screensaver",),
     ),
     SettingSpec(
         "screensaver_cycle_minutes",
@@ -750,6 +793,7 @@ _DEVICE_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         "device_setting",
         cleaner="nonneg_int",
         dirty_domains=_DOM_MEDIA_URLS,
+        rebinds=("screensaver",),
     ),
     SettingSpec(
         "area_follow_dwell_s",
@@ -799,7 +843,6 @@ _DEVICE_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         max_val=BLE_AWAY_MAX_S,
         triggers_presence=True,
     ),
-    # Protocol v1 per-Device preferences (weather_sim_condition is ephemeral debug-only)
     *tuple(
         SettingSpec(
             spec.key,
@@ -810,10 +853,10 @@ _DEVICE_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
             cleaner="pref_spec",
             dirty_domains=_DOM_PREFS | _PREF_EXTRA_DIRTY_DOMAINS.get(spec.key, frozenset()),
             triggers_presence=(spec.key == "ble_beacon_enabled"),
+            rebinds=_PREF_EXTRA_REBINDS.get(spec.key, ()),
         )
         for spec in DEVICE_PREF_SPECS
     ),
-    # Non-exportable secret keys guarded by perimeter security checks
     SettingSpec(
         "security_pin",
         "device",
@@ -842,7 +885,6 @@ SETTING_SPEC_MAP: Final[dict[str, SettingSpec]] = {
     spec.key: spec for spec in SETTING_SPECS
 }
 
-# Canonical derived key sets (single source of truth across const.py, settings_cleaners.py, backup.py, state_gates.py)
 GLOBAL_CONFIG_KEYS: Final[tuple[str, ...]] = tuple(
     spec.key for spec in SETTING_SPECS if spec.scope == "system" and spec.exportable
 )
@@ -873,10 +915,10 @@ SENSITIVE_PERIMETER_CONFIG_KEYS: Final[frozenset[str]] = frozenset(
     spec.key for spec in SETTING_SPECS if spec.sensitive_perimeter
 )
 
-# Derived dirty-domain & presence-trigger mappings consumed by coordinator/hello_manifest.py
 DEVICE_PRESENCE_TRIGGER_KEYS: Final[tuple[str, ...]] = tuple(
     spec.key for spec in SETTING_SPECS if spec.scope == "device" and spec.triggers_presence
 )
+DEVICE_PRESENCE_TRIGGER_KEY_SET: Final[frozenset[str]] = frozenset(DEVICE_PRESENCE_TRIGGER_KEYS)
 SYSTEM_PRESENCE_TRIGGER_KEYS: Final[frozenset[str]] = frozenset(
     spec.key for spec in SETTING_SPECS if spec.scope == "system" and spec.triggers_presence
 )
@@ -900,6 +942,41 @@ SYSTEM_DIRTY_DOMAINS_BY_KEY: Final[dict[str, frozenset[str]]] = {
         if spec.global_dirty_domains
     },
 }
+SYSTEM_NOOP_COORDINATOR_KEYS: Final[frozenset[str]] = frozenset(
+    spec.key for spec in SETTING_SPECS if spec.scope == "system" and spec.noop_coordinator
+)
+SYSTEM_REMOTE_DOMAIN_KEYS: Final[frozenset[str]] = frozenset(
+    key for key, doms in SYSTEM_DIRTY_DOMAINS_BY_KEY.items() if "remote_catalog" in doms
+)
+DEVICE_REMOTE_DOMAIN_KEYS: Final[frozenset[str]] = frozenset(
+    key for key, doms in DEVICE_DIRTY_DOMAINS_BY_KEY.items() if "remote_catalog" in doms
+)
+DEVICE_PREFS_DOMAIN_KEYS: Final[frozenset[str]] = frozenset(
+    key for key, doms in DEVICE_DIRTY_DOMAINS_BY_KEY.items() if "device_prefs" in doms
+)
+SYSTEM_REBIND_KEYS: Final[dict[str, frozenset[str]]] = {
+    kind: frozenset(
+        spec.key for spec in SETTING_SPECS if spec.scope == "system" and kind in spec.rebinds
+    )
+    for kind in ("speaker", "area", "doorbell")
+}
+SYSTEM_ALL_REBIND_KEYS: Final[frozenset[str]] = frozenset().union(*SYSTEM_REBIND_KEYS.values())
+DEVICE_REBIND_KEYS: Final[dict[str, frozenset[str]]] = {
+    kind: frozenset(
+        spec.key for spec in SETTING_SPECS if spec.scope == "device" and kind in spec.rebinds
+    )
+    | (frozenset({"doorbell_noise_reduction"}) if kind == "doorbell" else frozenset())
+    for kind in ("speaker", "area", "doorbell", "wallpaper", "screensaver")
+}
+DEVICE_VISUAL_KEYS: Final[frozenset[str]] = (
+    DEVICE_REBIND_KEYS["wallpaper"] | DEVICE_REBIND_KEYS["screensaver"]
+)
+DEVICE_TRANSPORT_KEYS: Final[frozenset[str]] = frozenset({"esphome_device_id", "device_slug"})
+DEVICE_KNOWN_OPTION_KEYS: Final[frozenset[str]] = (
+    frozenset(spec.key for spec in SETTING_SPECS if spec.scope == "device")
+    | DEVICE_TRANSPORT_KEYS
+    | frozenset({"doorbell_noise_reduction"})
+)
 
 
 def compute_dirty_domains_for_keys(

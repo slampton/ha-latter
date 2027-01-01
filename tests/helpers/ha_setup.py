@@ -25,12 +25,18 @@ from homeassistant.setup import async_setup_component
 from homeassistant.util import slugify
 
 from custom_components.latter.const import (
+    CONF_DEFAULT_AREA,
+    CONF_DEFAULT_SPEAKER,
+    CONF_DEVICE_SLUG,
+    CONF_ESPHOME_DEVICE_ID,
     DOMAIN,
     STORAGE_KEY_PREFIX,
     STORAGE_VERSION,
+    STUDIO_REV,
     SUBENTRY_DEVICE,
     SUPPORTED_PROTOCOL_REV,
 )
+from custom_components.latter.protocol_policy import wrap_pin_code
 from tests.helpers.paths import (
     FRONTEND_DIR,
     FRONTEND_SRC,
@@ -238,9 +244,7 @@ def ensure_area(
         return existing
 
     seed_name = target_id if (area_id and slugify(name) != area_id) else name
-    created = area_reg.async_create(
-        seed_name, floor_id=floor_id, icon=icon, aliases=aliases
-    )
+    created = area_reg.async_create(seed_name, floor_id=floor_id, icon=icon, aliases=aliases)
     if created.name != name:
         created = area_reg.async_update(created.id, name=name)
     return created
@@ -396,9 +400,7 @@ def register_entity(
         updates["area_id"] = area_id or None
         if area_id and entry.device_id and not entry.name:
             updates["name"] = (
-                original_name
-                or entry.original_name
-                or suggested_object_id.replace("_", " ").title()
+                original_name or entry.original_name or suggested_object_id.replace("_", " ").title()
             )
     if device_class is not None:
         updates["device_class"] = device_class
@@ -520,9 +522,7 @@ async def prepare_latter_dependencies(hass: HomeAssistant) -> None:
     if "network" not in hass.config.components:
         hass.config.components.add("network")
 
-        async def _local_source_ip(
-            _hass: HomeAssistant, target_ip: Any = None
-        ) -> str:
+        async def _local_source_ip(_hass: HomeAssistant, target_ip: Any = None) -> str:
             _ = target_ip
             return str(hass.data.get("_latter_test_source_ip", "192.168.1.50"))
 
@@ -584,9 +584,7 @@ async def seed_device_hello_manifest(
     boot_id: str = "boot-seed-0",
 ) -> None:
     """Persist `hello_manifest` and `last_boot_id` into the device runtime Store prior to entry setup."""
-    store: Store[dict[str, Any]] = Store(
-        hass, STORAGE_VERSION, f"{STORAGE_KEY_PREFIX}.{subentry_id}"
-    )
+    store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, f"{STORAGE_KEY_PREFIX}.{subentry_id}")
     payload: dict[str, Any] = {"hello_manifest": dict(manifest)}
     if boot_id:
         payload["last_boot_id"] = boot_id
@@ -617,9 +615,7 @@ class FakeEspHomeRuntimeData:
             cb()
 
 
-def set_esphome_available(
-    hass: HomeAssistant, slug_or_device_id: str, available: bool
-) -> None:
+def set_esphome_available(hass: HomeAssistant, slug_or_device_id: str, available: bool) -> None:
     """Toggle simulated ESPHome Native API availability for a seeded test device."""
     entries = hass.config_entries.async_entries("esphome")
     target_entry = next(
@@ -755,3 +751,243 @@ def seed_esphome_device(
         mock_service(hass, "esphome", f"{slug}_{svc_suffix}")
 
     return dev, mac
+
+
+def register_wifi_sensor(hass: HomeAssistant, coord: Any, state: str = "-50") -> str:
+    """Register and set an ESPHome Wi-Fi signal diagnostic sensor on `coord`."""
+    eid = f"sensor.{coord.device_slug}_wi_fi_signal"
+    register_entity(
+        hass,
+        eid,
+        platform="esphome",
+        device_id=coord.esphome_device_id,
+        config_entry_id=f"esp_entry_{coord.device_slug}",
+        original_name="Wi-Fi Signal",
+    )
+    hass.states.async_set(eid, state)
+    return eid
+
+
+def update_subentry_fields(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    coord: Any,
+    updates: Mapping[str, Any],
+) -> None:
+    """Update raw subentry fields in-place on `entry` without triggering background reloads."""
+    merged = {**coord.device_data, **updates}
+    hass.config_entries.async_update_subentry(entry, coord.live_subentry(), data=merged)
+    coord.prefs.applied_options_snapshot = coord.prefs.capture_options_snapshot()
+
+
+def wrap_coord_pin(coord: Any, nonce: int, entity_id: str, action: str, pin: str) -> str:
+    """Wrap `pin` under `coord.transport`'s active HKDF PIN session key."""
+    return wrap_pin_code(
+        coord.transport.pin_key_id,
+        coord.transport.pin_key_bytes,
+        nonce,
+        entity_id,
+        action,
+        pin,
+    )
+
+
+async def add_device_subentry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    *,
+    slug: str = "kitchen_panel",
+    mac: str = "aa:bb:cc:dd:ee:02",
+    name: str | None = None,
+    area_id: str | None = "kitchen",
+    stationary: int = 1,
+    wearable: int = 0,
+    w: int = 720,
+    h: int = 720,
+    shape: str = "square",
+    with_speaker: bool = True,
+    subentry_id: str | None = None,
+    extra_data: Mapping[str, Any] | None = None,
+    seed_manifest: bool = True,
+) -> tuple[dr.DeviceEntry, Any]:
+    """Seed an ESPHome device, attach a `SUBENTRY_DEVICE` to `entry`, and return `(esp_dev, coord)`."""
+    title = name or slug.replace("_", " ").title()
+    resolved_sub_id = subentry_id or f"sub_{slug}"
+    esp_dev, norm_mac = seed_esphome_device(
+        hass,
+        slug=slug,
+        mac=mac,
+        name=title,
+        area_id=area_id,
+        stationary=stationary,
+        wearable=wearable,
+        w=w,
+        h=h,
+        shape=shape,
+        with_speaker=with_speaker,
+    )
+    if seed_manifest:
+        await seed_device_hello_manifest(hass, resolved_sub_id, get_test_manifest(hass, esp_dev.id))
+    data: dict[str, Any] = {
+        CONF_ESPHOME_DEVICE_ID: esp_dev.id,
+        "mac": norm_mac,
+        CONF_DEVICE_SLUG: slug,
+    }
+    if area_id:
+        data[CONF_DEFAULT_AREA] = area_id
+    if with_speaker:
+        data[CONF_DEFAULT_SPEAKER] = f"media_player.{slug}_music"
+    if extra_data:
+        data.update(extra_data)
+    hass.config_entries.async_add_subentry(
+        entry,
+        make_subentry(
+            data,
+            subentry_type=SUBENTRY_DEVICE,
+            title=title,
+            unique_id=norm_mac,
+            subentry_id=resolved_sub_id,
+        ),
+    )
+    await hass.async_block_till_done()
+    await flush_debouncers(hass)
+    return esp_dev, entry.runtime_data.coordinators[resolved_sub_id]
+
+
+class StudioWsSession:
+    """Ergonomic Studio WebSocket client wrapper for system/device commands, reads, and subscriptions."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        *,
+        subentry_id: str = "",
+        is_admin: bool = True,
+        start_seq: int = 100,
+    ) -> None:
+        from tests.helpers.ble_and_ws import make_ws_connection
+
+        self.hass = hass
+        self.subentry_id = subentry_id
+        self.conn = make_ws_connection(hass, is_admin=is_admin)
+        self._seq = start_seq
+
+    def next_id(self) -> int:
+        self._seq += 1
+        return self._seq
+
+    async def raw(self, ws_type: str, **payload: Any) -> dict[str, Any] | None:
+        from tests.helpers.ble_and_ws import call_ws
+
+        return await call_ws(self.hass, self.conn, self.next_id(), ws_type, **payload)
+
+    async def get_state(self, **kwargs: Any) -> dict[str, Any]:
+        kwargs.setdefault("studio_rev", STUDIO_REV)
+        if self.subentry_id and "resources" not in kwargs and "subentry_id" not in kwargs:
+            kwargs["subentry_id"] = self.subentry_id
+        await self.raw("latter/system/get_state", **kwargs)
+        assert not self.conn.errors, f"get_state failed: {self.conn.errors}"
+        return dict(self.conn.results[-1][1])
+
+    async def subscribe(self, **kwargs: Any) -> int:
+        from tests.helpers.ble_and_ws import call_ws
+
+        kwargs.setdefault("studio_rev", STUDIO_REV)
+        mid = self.next_id()
+        await call_ws(self.hass, self.conn, mid, "latter/system/subscribe", **kwargs)
+        assert not self.conn.errors, f"subscribe failed: {self.conn.errors}"
+        return mid
+
+    async def sys_cmd(
+        self,
+        command: str,
+        payload: Mapping[str, Any] | None = None,
+        *,
+        include_subentry: bool = True,
+        **extra: Any,
+    ) -> dict[str, Any]:
+        extra.setdefault("studio_rev", STUDIO_REV)
+        if include_subentry and self.subentry_id and "subentry_id" not in extra:
+            extra["subentry_id"] = self.subentry_id
+        await self.raw(
+            "latter/system/command",
+            command=command,
+            payload=dict(payload or {}),
+            **extra,
+        )
+        assert not self.conn.errors, f"{command} failed: {self.conn.errors}"
+        return dict(self.conn.results[-1][1])
+
+    async def sys_cmd_err(
+        self,
+        command: str,
+        payload: Mapping[str, Any] | None = None,
+        *,
+        include_subentry: bool = False,
+        **extra: Any,
+    ) -> str:
+        extra.setdefault("studio_rev", STUDIO_REV)
+        if include_subentry and self.subentry_id and "subentry_id" not in extra:
+            extra["subentry_id"] = self.subentry_id
+        await self.raw(
+            "latter/system/command",
+            command=command,
+            payload=dict(payload or {}),
+            **extra,
+        )
+        assert self.conn.errors, f"Expected error for {command}, got success"
+        code = self.conn.errors[-1][1]
+        self.conn.errors.clear()
+        return code
+
+    async def dev_cmd(
+        self,
+        command: str,
+        payload: Mapping[str, Any] | None = None,
+        *,
+        subentry_id: str | None = None,
+        **extra: Any,
+    ) -> dict[str, Any]:
+        extra.setdefault("studio_rev", STUDIO_REV)
+        target_sub = self.subentry_id if subentry_id is None else subentry_id
+        await self.raw(
+            "latter/device/command",
+            command=command,
+            subentry_id=target_sub,
+            payload=dict(payload or {}),
+            **extra,
+        )
+        assert not self.conn.errors, f"{command} failed: {self.conn.errors}"
+        return dict(self.conn.results[-1][1])
+
+    async def dev_cmd_err(
+        self,
+        command: str,
+        payload: Mapping[str, Any] | None = None,
+        *,
+        subentry_id: str | None = None,
+        **extra: Any,
+    ) -> str:
+        extra.setdefault("studio_rev", STUDIO_REV)
+        target_sub = self.subentry_id if subentry_id is None else subentry_id
+        await self.raw(
+            "latter/device/command",
+            command=command,
+            subentry_id=target_sub,
+            payload=dict(payload or {}),
+            **extra,
+        )
+        assert self.conn.errors, f"Expected error for {command}, got success"
+        code = self.conn.errors[-1][1]
+        self.conn.errors.clear()
+        return code
+
+
+def make_studio_ws(
+    hass: HomeAssistant,
+    subentry_id: str = "",
+    *,
+    is_admin: bool = True,
+) -> StudioWsSession:
+    """Create a `StudioWsSession` bound to `hass` and optional default `subentry_id`."""
+    return StudioWsSession(hass, subentry_id=subentry_id, is_admin=is_admin)

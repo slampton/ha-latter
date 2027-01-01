@@ -154,12 +154,12 @@ class LatterPrefSwitch(_BaseLatterSwitch):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Enable the preference on the Device subentry."""
         _ = kwargs
-        await self.coordinator.async_update_device_prefs({self._pref_key: True})
+        await self.coordinator.prefs.async_update_device_prefs({self._pref_key: True})
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Disable the preference on the Device subentry."""
         _ = kwargs
-        await self.coordinator.async_update_device_prefs({self._pref_key: False})
+        await self.coordinator.prefs.async_update_device_prefs({self._pref_key: False})
 
 
 class LatterOptionSwitch(_BaseLatterSwitch):
@@ -192,9 +192,9 @@ class LatterOptionSwitch(_BaseLatterSwitch):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Enable the Device option via the canonical Device settings path."""
         _ = kwargs
-        await self.coordinator.async_update_device_prefs({self._option_key: True})
+        await self.coordinator.prefs.async_update_device_prefs({self._option_key: True})
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Disable the Device option via the canonical Device settings path."""
         _ = kwargs
-        await self.coordinator.async_update_device_prefs({self._option_key: False})
+        await self.coordinator.prefs.async_update_device_prefs({self._option_key: False})

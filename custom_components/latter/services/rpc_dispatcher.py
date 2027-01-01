@@ -143,16 +143,16 @@ def _can_device_switch_area(coord: LatterCoordinator) -> bool:
 
 def _enabled_home_hub_tabs(coord: LatterCoordinator) -> set[str]:
     """Return Home Hub category tokens reachable and enabled on `coord`."""
-    prefs = coord.prefs
+    cfg = coord.cfg
     configured = set(
-        parse_home_categories(prefs.home_categories_csv)
+        parse_home_categories(cfg.home_categories_csv)
         or parse_home_categories(DEFAULT_HOME_CATEGORIES)
     )
     if not configured:
         return set()
     route_targets = {
         str(sc.get("target") or "").strip().lower()
-        for sc_list in (prefs.dock_items, prefs.pinned_items)
+        for sc_list in (cfg.dock_items, cfg.pinned_items)
         for sc in sc_list
         if sc.get("kind") == "route"
     }
@@ -171,8 +171,8 @@ def _is_shortcut_or_camera_unlock_allowed(
     coord: LatterCoordinator, target_low: str
 ) -> bool:
     """Check `(d)` dock/pinned entity shortcuts and `(c)` visible/alert camera `unlock_entity`."""
-    prefs = coord.prefs
-    for sc_list in (prefs.dock_items, prefs.pinned_items):
+    cfg = coord.cfg
+    for sc_list in (cfg.dock_items, cfg.pinned_items):
         for sc in sc_list:
             if (
                 sc.get("kind") == "entity"
@@ -180,15 +180,15 @@ def _is_shortcut_or_camera_unlock_allowed(
             ):
                 return True
 
-    visible_cams = set(prefs.visible_camera_entities)
+    visible_cams = set(cfg.visible_camera_entities)
     if active_alert_cam := coord.intercom.active_alert_camera_entity:
         visible_cams.add(active_alert_cam)
-    cam_configs = prefs.camera_configs or {}
+    cam_configs = cfg.camera_configs or {}
     for cam_eid in visible_cams:
-        cfg = cam_configs.get(cam_eid)
+        cam_cfg = cam_configs.get(cam_eid)
         if (
-            isinstance(cfg, Mapping)
-            and str(cfg.get("unlock_entity") or "").strip().lower() == target_low
+            isinstance(cam_cfg, Mapping)
+            and str(cam_cfg.get("unlock_entity") or "").strip().lower() == target_low
         ):
             return True
     return False
@@ -199,7 +199,7 @@ def _is_home_hub_entity_allowed(coord: LatterCoordinator, target_low: str) -> bo
     enabled_home_tabs = _enabled_home_hub_tabs(coord)
     if not enabled_home_tabs:
         return False
-    prefs = coord.prefs
+    cfg = coord.cfg
     home_allowed: set[str] = set()
     if "alarm" in enabled_home_tabs:
         raw_alarms = coord.get_opt(CONF_ALARM_ENTITIES) or ()
@@ -210,19 +210,19 @@ def _is_home_hub_entity_allowed(coord: LatterCoordinator, target_low: str) -> bo
     if "thermostat" in enabled_home_tabs:
         home_allowed.update(
             str(x).strip().lower()
-            for x in prefs.thermostat_entities
+            for x in cfg.thermostat_entities
             if str(x).strip()
         )
     if "entry" in enabled_home_tabs:
         home_allowed.update(
-            str(x).strip().lower() for x in prefs.lock_entities if str(x).strip()
+            str(x).strip().lower() for x in cfg.lock_entities if str(x).strip()
         )
         home_allowed.update(
-            str(x).strip().lower() for x in prefs.garage_entities if str(x).strip()
+            str(x).strip().lower() for x in cfg.garage_entities if str(x).strip()
         )
     if "vacuum" in enabled_home_tabs:
         home_allowed.update(
-            str(x).strip().lower() for x in prefs.vacuum_entities if str(x).strip()
+            str(x).strip().lower() for x in cfg.vacuum_entities if str(x).strip()
         )
     return target_low in home_allowed
 
@@ -270,7 +270,7 @@ def _is_area_action_entity_allowed(
     ):
         return False
     area_cats = set(
-        parse_area_categories(coord.prefs.area_categories_csv)
+        parse_area_categories(coord.cfg.area_categories_csv)
         or parse_area_categories(DEFAULT_AREA_CATEGORIES)
     )
     allowed_domains = {
@@ -462,7 +462,7 @@ async def _async_verify_stored_policy_pin(
     hass = coord.hass
     if eff_policy != "block":
         _check_pin_not_locked_out(hass, coord)
-    stored_hash = coord.prefs.security_pin_hash or None
+    stored_hash = coord.cfg.security_pin_hash or None
     allowed, err_key = await hass.async_add_executor_job(
         lambda: check_perimeter_action_allowed(
             eff_policy,
@@ -556,9 +556,9 @@ async def async_enforce_perimeter_security_policy(
     dclass = str(st.attributes.get("device_class") or "") if st is not None else ""
     configured_unlocks = {
         str(cfg.get("unlock_entity") or "").strip()
-        for cfg in (coord.prefs.camera_configs or {}).values()
+        for cfg in (coord.cfg.camera_configs or {}).values()
         if isinstance(cfg, dict) and str(cfg.get("unlock_entity") or "").strip()
-    } | set(coord.prefs.garage_entities or ())
+    } | set(coord.cfg.garage_entities or ())
     if not is_sensitive_perimeter_action(
         dom,
         act,
@@ -614,7 +614,7 @@ class LatterRpcDispatcher:
             )
         raw_manifest = data.get("manifest")
         raw_dirty = data.get("dirty_prefs")
-        await coord.async_handle_device_hello(
+        await coord.prefs.async_handle_device_hello(
             boot_id=str(data.get("boot_id") or "").strip(),
             manifest_raw=raw_manifest if isinstance(raw_manifest, Mapping) else None,
             prefs_seq=max(0, parse_int(data.get("prefs_seq"), 0)),
@@ -658,7 +658,7 @@ class LatterRpcDispatcher:
                 translation_domain=DOMAIN,
                 translation_key="security_action_blocked",
             )
-        coord.async_set_active_area(area_val, sync_device_registry=True)
+        coord.presence.set_active_area(area_val, sync_device_registry=True)
 
     async def _rpc_remote_action(
         self, coord: LatterCoordinator, data: dict[str, object]
@@ -737,8 +737,8 @@ class LatterRpcDispatcher:
         self, coord: LatterCoordinator, data: dict[str, object]
     ) -> None:
         """Verify an encrypted Settings PIN submission and reply with `settings_unlock:<status>`."""
-        if not coord.prefs.security_pin_hash:
-            await coord.async_send_device_command(
+        if not coord.cfg.security_pin_hash:
+            await coord.transport.async_send_device_command(
                 "settings_unlock:no_pin", raise_if_offline=False
             )
             return
@@ -757,9 +757,9 @@ class LatterRpcDispatcher:
                 reply = "settings_unlock:no_pin"
             else:
                 reply = "settings_unlock:denied"
-            await coord.async_send_device_command(reply, raise_if_offline=False)
+            await coord.transport.async_send_device_command(reply, raise_if_offline=False)
             return
-        await coord.async_send_device_command(
+        await coord.transport.async_send_device_command(
             "settings_unlock:ok", raise_if_offline=False
         )
 
@@ -988,7 +988,7 @@ class LatterRpcDispatcher:
             entity_id = domain_filter.lower()
             configured_entities = {
                 str(sc.get("target") or "").strip().lower()
-                for sc_list in (coord.prefs.pinned_items, coord.prefs.dock_items)
+                for sc_list in (coord.cfg.pinned_items, coord.cfg.dock_items)
                 for sc in sc_list
                 if sc.get("kind") == "entity"
             }
@@ -1012,7 +1012,7 @@ class LatterRpcDispatcher:
             if _is_kiosk_area_locked(coord):
                 area_id = pres.active_area_id or ""
             else:
-                coord.async_set_active_area(
+                coord.presence.set_active_area(
                     area_id, handoff_media=False, sync_device_registry=False
                 )
 
@@ -1022,7 +1022,7 @@ class LatterRpcDispatcher:
                 self.hass,
                 area_id=eff_area_id,
                 local_speaker=local_speaker,
-                area_categories=coord.prefs.area_categories_csv,
+                area_categories=coord.cfg.area_categories_csv,
             )
             avail_tokens = [t for t in avail.split(",") if t]
             domain_filter = avail_tokens[0] if avail_tokens else ""
@@ -1073,7 +1073,7 @@ class LatterRpcDispatcher:
                     translation_domain=DOMAIN,
                     translation_key="security_action_blocked",
                 )
-            coord.async_set_active_area(
+            coord.presence.set_active_area(
                 area_id, handoff_media=False, sync_device_registry=False
             )
 
@@ -1133,7 +1133,7 @@ class LatterRpcDispatcher:
             ),
         )
         coord.presence.replace_area_debounce_unsub(None)
-        coord.invalidate_domains(
+        coord.domain_cache.invalidate(
             "area_telemetry",
             "home_hub_catalog",
             "home_hub_live",
@@ -1220,7 +1220,7 @@ class LatterRpcDispatcher:
         boot_id = str(data.get("boot_id") or "").strip()
         client_seq = max(0, parse_int(data.get("client_seq"), 0))
 
-        await coord.async_update_device_prefs(
+        await coord.prefs.async_update_device_prefs(
             {
                 CONF_THEME_COLOR_HEX: raw_hex,
                 "accent_color": "custom",
@@ -1268,7 +1268,7 @@ class LatterRpcDispatcher:
 
         allowed_pairs = {
             (str(sc.get("target") or "").lower(), str(sc.get("action") or "").lower())
-            for sc_list in (coord.prefs.dock_items, coord.prefs.pinned_items)
+            for sc_list in (coord.cfg.dock_items, coord.cfg.pinned_items)
             for sc in sc_list
             if sc.get("kind") == "entity"
         }

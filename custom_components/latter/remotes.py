@@ -488,8 +488,8 @@ def _resolve_slot_platform(hass: HomeAssistant, slot_info: Mapping[str, str]) ->
 def _resolve_slot_volume_target(coord: Any, slot_info: Mapping[str, str]) -> tuple[str, str]:
     remote_ent = str(slot_info.get("remote_entity") or "")
     mp_ent = str(slot_info.get("media_player_entity") or "")
-    prefs = getattr(coord, "prefs", coord)
-    vol_overrides = getattr(prefs, "volume_overrides", None) or {}
+    cfg = getattr(coord, "cfg", coord)
+    vol_overrides = getattr(cfg, "volume_overrides", None) or {}
     vol_override = str(vol_overrides.get(mp_ent) or vol_overrides.get(remote_ent) or "").strip()
     eff_vol_target = vol_override or (mp_ent if mp_ent.startswith("media_player.") else "")
     return eff_vol_target, vol_override
@@ -976,7 +976,7 @@ async def async_execute_remote_action(
     )
     if slot_num != coord.media.active_remote_slot:
         coord.media.active_remote_slot = slot_num
-        coord.invalidate_domains("remote_live", persist=True)
+        coord.domain_cache.invalidate("remote_live", persist=True)
 
     norm_action = str(action or "").strip().lower()
     if norm_action in ("select_slot", ""):

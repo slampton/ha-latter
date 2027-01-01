@@ -1217,7 +1217,7 @@ def apply_ambient_light_deadband(
 
 def resolve_active_area_entry(coordinator: Any) -> ar.AreaEntry | None:
     """Resolve the current `AreaEntry` for `coordinator` from BLE lock, sticky Area, default, or ESPHome Area."""
-    if coordinator.is_device_away():
+    if coordinator.presence.is_device_away():
         return None
     area_reg = ar.async_get(coordinator.hass)
     explicit_default = str(coordinator.get_opt(CONF_DEFAULT_AREA) or "").strip()
@@ -1302,7 +1302,7 @@ def _person_coordinator_sort_key(
         and last_pkt > 0.0
         and (now_mono - last_pkt) <= _FRESH_PERSON_BLE_WINDOW_S
     )
-    has_area = bool(coord.get_current_area_and_distance()[1].get("area_id"))
+    has_area = bool(coord.presence.get_current_area_and_distance()[1].get("area_id"))
     last_switch = (
         float(getattr(bt, "last_switch_monotonic", 0.0) or 0.0)
         if bt is not None
@@ -1359,10 +1359,10 @@ def resolve_person_primary_coordinator(
         if not bool(getattr(c, "is_stationary", False))
         and not bool(getattr(c, "is_usb_docked", False))
     ]
-    if carried_coords and all(c.is_device_away() for c in carried_coords):
+    if carried_coords and all(c.presence.is_device_away() for c in carried_coords):
         pool = carried_coords
     else:
-        home_coords = [c for c in p_coords if not c.is_device_away()]
+        home_coords = [c for c in p_coords if not c.presence.is_device_away()]
         pool = home_coords if home_coords else p_coords
     if len(pool) == 1:
         return pool[0]
@@ -1401,7 +1401,7 @@ def resolve_person_area_and_distance(
             "match_method": "",
             "source_device": "",
         }
-    area_name, r_attrs = best_c.get_current_area_and_distance()
+    area_name, r_attrs = best_c.presence.get_current_area_and_distance()
     return str(area_name), {
         "person_entity": person_entity,
         "area_id": r_attrs["area_id"],

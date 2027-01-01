@@ -388,11 +388,6 @@ class ActorContext:
         clean = str(area_id or "").strip()
         return bool(clean and clean in self.area_scope)
 
-    @property
-    def effective_capabilities(self) -> frozenset[str]:
-        """Return effective permission tokens granted to this actor."""
-        return frozenset(compute_actor_permissions(self))
-
 
 DEFAULT_STUDIO_ACTOR: Final[ActorContext] = ActorContext()
 

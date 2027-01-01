@@ -608,7 +608,7 @@ def apply_coordinator_calendar_snapshot(
     """Apply a Site-level calendar agenda snapshot."""
     coordinator.domain_cache.calendar_records = records
     coordinator.domain_cache.calendar_events = build_calendar_browse_items(raw_rows)
-    coordinator.invalidate_domains("calendar_agenda")
+    coordinator.domain_cache.invalidate("calendar_agenda")
 
 
 async def async_refresh_coordinator_calendar(
@@ -628,11 +628,11 @@ async def async_refresh_coordinator_calendar(
             apply_coordinator_calendar_snapshot(coordinator, records, raw_rows)
         return
     records, events = await async_fetch_calendar_agenda(
-        coordinator.hass, coordinator.prefs.calendar_entities, days=days
+        coordinator.hass, coordinator.cfg.calendar_entities, days=days
     )
     coordinator.domain_cache.calendar_records = records
     coordinator.domain_cache.calendar_events = events
-    coordinator.invalidate_domains("calendar_agenda")
+    coordinator.domain_cache.invalidate("calendar_agenda")
 
 
 async def _async_fetch_calendar_window_uncached(
@@ -744,7 +744,7 @@ def build_calendar_agenda_payload(coordinator: Any) -> tuple[int, dict[str, Any]
     ]
     sources_recs, locations_recs = build_calendar_sources_and_locations(
         coordinator.hass,
-        coordinator.prefs.calendar_entities,
+        coordinator.cfg.calendar_entities,
         recent_locations=recent_locs,
     )
     cal_rev, cal_payload = coordinator.transport.pack_domain_payload(
@@ -757,7 +757,7 @@ def build_calendar_agenda_payload(coordinator: Any) -> tuple[int, dict[str, Any]
     return count, {
         "event_count": count,
         "events": cache.calendar_events,
-        "calendars": coordinator.prefs.calendar_entities,
+        "calendars": coordinator.cfg.calendar_entities,
         "rev": cal_rev,
         "payload": cal_payload,
     }
@@ -808,7 +808,7 @@ def apply_coordinator_weather_snapshot(
             "rev": w_rev,
             "payload": w_payload,
         }
-        coordinator.invalidate_domains("weather_forecast")
+        coordinator.domain_cache.invalidate("weather_forecast")
         return
 
     if snap is None:
@@ -843,7 +843,7 @@ def apply_coordinator_weather_snapshot(
         "rev": w_rev,
         "payload": w_payload,
     }
-    coordinator.invalidate_domains("weather_forecast")
+    coordinator.domain_cache.invalidate("weather_forecast")
 
 
 async def async_refresh_coordinator_weather(coordinator: Any) -> None:
@@ -854,7 +854,7 @@ async def async_refresh_coordinator_weather(coordinator: Any) -> None:
         if coordinator.subentry_id not in sys_obj.coordinators:
             apply_coordinator_weather_snapshot(coordinator, sys_obj.weather_entity, sys_obj.weather_snapshot)
         return
-    weather_ent = coordinator.prefs.weather_entity
+    weather_ent = coordinator.cfg.weather_entity
     if not weather_ent:
         apply_coordinator_weather_snapshot(coordinator, None, None)
         return

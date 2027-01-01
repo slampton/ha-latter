@@ -409,7 +409,7 @@ def is_coordinator_online_for_studio(
             and tracker.packets_seen > 0
             and coord.transport.is_online
         )
-    if coord.is_transport_unavailable() or coord.transport.entered_hibernate:
+    if coord.transport.is_transport_unavailable() or coord.transport.entered_hibernate:
         return False
     if lookup is not None:
         conn_probe = _probe_conn_sensor_online(hass, lookup)

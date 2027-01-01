@@ -75,7 +75,6 @@ import {
   readPersistedBleSurveyDeviceId,
   type StringListKey,
   type StudioStoreContext,
-  type ToolsControllerContract,
 } from "./store-types.js";
 import { SubscriptionController } from "./subscription.js";
 
@@ -91,10 +90,9 @@ export class CoreStudioStore implements ReactiveController, StudioStoreContext {
 
   private _entity: EntityControllerContract | null = null;
   private _groups: GroupsControllerContract | null = null;
-  private _tools: ToolsControllerContract | null = null;
+  private _tools: unknown = null;
   private readonly _eagerEntityFallback: EntityControllerContract;
   private readonly _eagerGroupsFallback: GroupsControllerContract;
-  private readonly _eagerToolsFallback: ToolsControllerContract;
 
   currentScope: StudioScope = "device";
   currentViewId: StudioViewId = "select_device_prompt";
@@ -289,19 +287,12 @@ export class CoreStudioStore implements ReactiveController, StudioStoreContext {
       flushSystemSettings: (opts) => this.saves.flushSystemSettings(opts),
       flushAllPendingSettings: () => this.saves.flushAllPendingSettings(),
       isDevicePrefManagedByGroup: () => null,
-      requestRestartDevice: () => {},
       getDockItems: () => [] as ShortcutItem[],
       getPinnedItems: () => [] as ShortcutItem[],
       getPinnedPageTitles: () => ({}),
-      savePinnedPageTitles: () => {},
-      savePinnedGridState: () => {},
-      duplicatePinnedTile: () => {},
-      reorderPinnedPage: () => {},
-      movePinnedTileToPage: () => null,
-      copyPinnedFromDevice: async () => false,
       applyDeviceCustomColor: () => {},
       clearCameraPreviewCache: () => {},
-      isDeviceActionPending: () => false,
+      triggerHeaderFirmwareUpdate: async () => {},
     };
     this._eagerGroupsFallback = {
       resetBatchDraft: () => this.batchDraft.clear(),
@@ -310,16 +301,10 @@ export class CoreStudioStore implements ReactiveController, StudioStoreContext {
         this.batchDraft.set(k, v);
         this.host.requestUpdate();
       },
-      getBatchControls: () => [],
-    };
-    this._eagerToolsFallback = {
-      openConfirm: (opts) => this.openConfirm(opts),
-      closeConfirm: () => this.closeConfirm(),
-      runConfirmedAction: () => this.runConfirmedAction(),
     };
   }
 
-  attachControllers(entity: EntityControllerContract, groups: GroupsControllerContract, tools: ToolsControllerContract): void {
+  attachControllers(entity: EntityControllerContract, groups: GroupsControllerContract, tools: unknown): void {
     this._entity = entity;
     this._groups = groups;
     this._tools = tools;
@@ -328,7 +313,7 @@ export class CoreStudioStore implements ReactiveController, StudioStoreContext {
   get hasFullControllers(): boolean { return this._entity !== null && this._groups !== null && this._tools !== null; }
   get entity(): EntityControllerContract { return this._entity ?? this._eagerEntityFallback; }
   get groups(): GroupsControllerContract { return this._groups ?? this._eagerGroupsFallback; }
-  get tools(): ToolsControllerContract { return this._tools ?? this._eagerToolsFallback; }
+  get tools(): unknown { return this._tools; }
 
   isCatalogItemSupported(item: { capability?: string }, caps?: DeviceCapabilities): boolean {
     return isCatalogItemSupported(item, caps ?? this.state?.capabilities);
@@ -753,7 +738,6 @@ export class CoreStudioStore implements ReactiveController, StudioStoreContext {
     this.host.requestUpdate();
   }
 
-  isDevicePrefManagedByGroup(prefKey: string): string | null { return this.entity.isDevicePrefManagedByGroup(prefKey); }
   showSavedToast(): void { this.showToast(this.t("shell.saved_status"), false, SAVED_TOAST_DURATION_MS); }
 
   pauseToastTimer(): void {

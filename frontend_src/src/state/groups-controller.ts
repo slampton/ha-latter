@@ -13,7 +13,6 @@ import { BatchController } from "./batch-controller.js";
 import {
   calibrateAreaIlluminanceOp,
   captureBleAreaSignatureOp,
-  clearBleAreaSignatureOp,
   getActiveSurveyDeviceOp,
   type IlluminanceCalibrationState,
   isCalibratingIlluminanceOp,
@@ -388,7 +387,6 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
     }
   }
 
-  resolvedBatchTargetId(): string { return this.batch.resolvedBatchTargetId(); }
   setBatchTargetFilter(nextFilter: string): void { this.batch.setBatchTargetFilter(nextFilter); }
   matchingBatchDevices(): SystemDeviceEntry[] { return this.batch.matchingBatchDevices(); }
   filteredControlTargets(ctrl: SharedControlItem): SharedControlTarget[] { return this.batch.filteredControlTargets(ctrl); }
@@ -409,7 +407,6 @@ export class GroupsController implements GroupsControllerContract, IlluminanceCa
   getActiveSurveyDevice(): SystemDeviceEntry | undefined { return getActiveSurveyDeviceOp(this.store); }
   async setBleScannerOffset(scannerSource: string, offsetDb: number): Promise<void> { await setBleScannerOffsetOp(this.store, scannerSource, offsetDb); }
   async captureBleAreaSignature(areaId: string): Promise<void> { await captureBleAreaSignatureOp(this.store, areaId); }
-  async clearBleAreaSignature(areaId: string): Promise<void> { await clearBleAreaSignatureOp(this.store, areaId); }
   requestClearBleAreaSignature(areaId: string, areaName?: string): void { requestClearBleAreaSignatureOp(this.store, areaId, areaName); }
   async setAreaFusion(areaId: string, update: { mode?: string; threshold_pct?: number; sensors?: string[] }): Promise<void> { await setAreaFusionOp(this.store, areaId, update); }
   async setAreaIlluminance(areaId: string, update: { entity_id?: string; dark_lux?: number; bright_lux?: number }): Promise<void> { await setAreaIlluminanceOp(this.store, areaId, update); }

@@ -237,8 +237,8 @@ async def async_push_browse_slots(
         getattr(coord, "is_cleaned_up", False)
         or transport.is_hibernating
         or (
-            hasattr(coord, "is_transport_unavailable")
-            and coord.is_transport_unavailable()
+            hasattr(transport, "is_transport_unavailable")
+            and transport.is_transport_unavailable()
         )
     ):
         return
@@ -322,8 +322,8 @@ async def async_push_browse_slots(
                 or getattr(coord, "is_cleaned_up", False)
                 or transport.is_hibernating
                 or (
-                    hasattr(coord, "is_transport_unavailable")
-                    and coord.is_transport_unavailable()
+                    hasattr(transport, "is_transport_unavailable")
+                    and transport.is_transport_unavailable()
                 )
             ):
                 return
@@ -337,8 +337,8 @@ async def async_push_browse_slots(
             ir.async_delete_issue(hass, DOMAIN, slot_push_failing_issue_id(fail_key))
     except Exception as err:  # noqa: BLE001
         if transport.is_hibernating or (
-            hasattr(coord, "is_transport_unavailable")
-            and coord.is_transport_unavailable()
+            hasattr(transport, "is_transport_unavailable")
+            and transport.is_transport_unavailable()
         ):
             return
         _record_slot_push_failure(hass, coord, esphome_action, err)
@@ -480,7 +480,7 @@ async def async_push_active_area_entities(
         hass,
         area_id=pres.active_area_id,
         local_speaker=coord.local_speaker,
-        area_categories=coord.prefs.area_categories_csv,
+        area_categories=coord.cfg.area_categories_csv,
     )
     avail_tokens = [t for t in avail.split(",") if t]
     eff_filter = pres.last_area_filter
@@ -552,7 +552,7 @@ async def async_execute_intercom_broadcast(
         if str(s or "").strip().startswith("media_player.")
     ]
     configured_pool = (
-        caller_coord.prefs.effective_broadcast_speakers
+        caller_coord.cfg.effective_broadcast_speakers
         if caller_coord is not None
         else system_broadcast_speakers
     )
@@ -685,7 +685,7 @@ def _resolve_writable_calendar(
     hass: HomeAssistant, coord: LatterCoordinator, requested_cal: str
 ) -> str:
     """Resolve and validate the target writable calendar entity for `calendar_create_event`."""
-    valid_cals = discover_calendars(hass, coord.prefs.calendar_entities)
+    valid_cals = discover_calendars(hass, coord.cfg.calendar_entities)
     if requested_cal:
         if requested_cal not in valid_cals or not _is_calendar_writable(
             hass, requested_cal
@@ -795,7 +795,7 @@ async def async_execute_calendar_delete_event(
     uid = str(data.get("uid") or "").strip()
     recurrence_id = str(data.get("recurrence_id") or "").strip()
 
-    valid_cals = discover_calendars(hass, coord.prefs.calendar_entities)
+    valid_cals = discover_calendars(hass, coord.cfg.calendar_entities)
     if (
         not cal_entity
         or not uid

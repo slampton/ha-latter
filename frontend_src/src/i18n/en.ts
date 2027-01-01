@@ -6,7 +6,6 @@
 
 import { EN_SHELL_STRINGS } from "./en-shell.js";
 import {
-  DEVICE_PREF_SPECS_CATALOG,
   DEVICE_PREF_SPECS_MAP,
   PROTOCOL_LIMITS,
   STUDIO_LIMITS,
@@ -455,6 +454,15 @@ export const EN_STRINGS = {
   "batch.confirm_push_list_body":
     "Replaces {listLabel} on matching Devices using \"{device}\" as the template.",
   "batch.confirm_push_list_confirm": "Push list",
+  "batch.wp_none": "None (weather or solid)",
+  "batch.col_not_using": "Not using a collection",
+  "wp_preset.day_night_sky": "Day & night sky",
+  "wp_preset.forest_mountains": "Forest mountains",
+  "wp_preset.wheat_field": "Wheat field",
+  "wp_preset.ocean_waves": "Ocean waves",
+  "wp_preset.sahara_dunes": "Sahara dunes",
+  "wp_preset.andromeda_galaxy": "Andromeda galaxy",
+  "wp_preset.mars_crater": "Mars crater",
 
   // System -> BLE & Area presence (D-044 / D-045 / D-046 / D-058 / D-094)
   "presence_sys.area_card_subtitle":
@@ -2054,24 +2062,3 @@ export const PREF_OPTION_LABELS: Readonly<Record<string, string>> = {
   scrollable: "Scrollable bar",
   more_menu: "More button",
 };
-
-/**
- * Builds the complete deterministic flat JSON catalog merging `EN_STRINGS`,
- * contract `DEVICE_PREF_SPECS_CATALOG` labels, `NON_PREF_LABELS`, and `PREF_OPTION_LABELS`.
- */
-export function buildStudioEnLocaleCatalog(): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(EN_STRINGS)) {
-    out[k] = v;
-  }
-  for (const spec of DEVICE_PREF_SPECS_CATALOG) {
-    out[`pref.${spec.key}`] = spec.label;
-  }
-  for (const [k, v] of Object.entries(NON_PREF_LABELS)) {
-    out[`pref.${k}`] = v;
-  }
-  for (const [k, v] of Object.entries(PREF_OPTION_LABELS)) {
-    out[`pref_option.${k}`] = v;
-  }
-  return out;
-}

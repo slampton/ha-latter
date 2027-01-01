@@ -16,13 +16,6 @@ import { isImeSafeEnter } from "../controls/aria-helpers.js";
 import { renderSettingsRow, renderSortableList, renderTrashIconButton } from "../controls.js";
 import { renderBoundSettingRow } from "../settings-renderer.js";
 
-export {
-  parseWorldClocksSpec,
-  sanitizeClockLabel,
-  serializeWorldClocksSpec,
-  type WorldClockItemView,
-};
-
 const TEXT_INPUT_DEBOUNCE_MS = 600;
 const KNOWN_ZONE_SET = new Set(WORLD_CLOCK_ZONES_CATALOG.map((z) => z.iana));
 

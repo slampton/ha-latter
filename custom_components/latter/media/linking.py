@@ -76,7 +76,8 @@ def _rebind_coordinator_speaker_listener(
     _hass: HomeAssistant, coordinator: Any
 ) -> None:
     """Invoke coordinator's explicit speaker-listener rebind hook."""
-    rebind_method = getattr(coordinator, "rebind_speaker_listener", None)
+    media = getattr(coordinator, "media", coordinator)
+    rebind_method = getattr(media, "rebind_speaker_listener", None)
     if callable(rebind_method):
         rebind_method()
 

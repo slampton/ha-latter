@@ -77,7 +77,6 @@ import {
   closePhotoUploadModalOp,
   createPhotoCollectionOp,
   createUploadCollectionOp,
-  deletePhotoOp,
   importSelectedMediaOp,
   loadPhotoPickerPageOp,
   loadPhotosPageOp,
@@ -671,22 +670,18 @@ export class EntityController implements EntityControllerContract {
 
   getEnabledAreaCategories(): string[] { return this.tokenLists.area_categories.getEnabled(); }
   toggleAreaCategoryToken(t: string, f?: boolean): void { this.tokenLists.area_categories.toggle(t, f); }
-  moveAreaCategoryToken(t: string, d: -1 | 1): void { this.tokenLists.area_categories.move(t, d); }
   reorderAreaCategories(from: number, to: number): void { this.tokenLists.area_categories.reorder(from, to); }
 
   getEnabledHomeCategories(): string[] { return this.tokenLists.home_categories.getEnabled(); }
   toggleHomeCategoryToken(t: string, f?: boolean): void { this.tokenLists.home_categories.toggle(t, f); }
-  moveHomeCategoryToken(t: string, d: -1 | 1): void { this.tokenLists.home_categories.move(t, d); }
   reorderHomeCategories(from: number, to: number): void { this.tokenLists.home_categories.reorder(from, to); }
 
   getEnabledToolsItems(): string[] { return this.tokenLists.tools_items.getEnabled(); }
   toggleToolItemToken(t: string, f?: boolean): void { this.tokenLists.tools_items.toggle(t, f); }
-  moveToolItemToken(t: string, d: -1 | 1): void { this.tokenLists.tools_items.move(t, d); }
   reorderToolsItems(from: number, to: number): void { this.tokenLists.tools_items.reorder(from, to); }
 
   getEnabledGamesItems(): string[] { return this.tokenLists.games_items.getEnabled(); }
   toggleGameItemToken(t: string, f?: boolean): void { this.tokenLists.games_items.toggle(t, f); }
-  moveGameItemToken(t: string, d: -1 | 1): void { this.tokenLists.games_items.move(t, d); }
   reorderGamesItems(from: number, to: number): void { this.tokenLists.games_items.reorder(from, to); }
 
   getEnabledActivitySources(): string[] { return this.tokenLists.activity_sources.getEnabled(); }
@@ -775,10 +770,6 @@ export class EntityController implements EntityControllerContract {
       this.store.showToast(formatWsError(err, this.store.t("dialogs.pinned_copy_failed")), true);
       return false;
     }
-  }
-
-  moveShortcutItem(listKey: "dock_items" | "pinned_items", idx: number, delta: -1 | 1): void {
-    this.reorderShortcutItems(listKey, idx, idx + delta);
   }
 
   reorderShortcutItems(
@@ -933,7 +924,6 @@ export class EntityController implements EntityControllerContract {
   async createUploadCollection(): Promise<string | null> { return createUploadCollectionOp(this.store); }
   async renamePhotoCollection(id: string, name: string): Promise<void> { await renamePhotoCollectionOp(this.store, id, name); }
   requestDeletePhotoCollection(id: string, name: string): void { requestDeletePhotoCollectionOp(this.store, id, name); }
-  async deletePhoto(photoId: string): Promise<void> { await deletePhotoOp(this.store, photoId); }
   requestDeletePhoto(photoId: string, name?: string): void { requestDeletePhotoOp(this.store, photoId, name); }
   async bulkUpdatePhotos(opts: {
     addCollection?: string;
@@ -1002,7 +992,6 @@ export class EntityController implements EntityControllerContract {
   updateStringListRow(k: StringListKey, i: number, v: string): void { updateStringListRowOp(this.store, k, i, v); }
   addStringListRow(k: StringListKey, d = "", max?: number): void { addStringListRowOp(this.store, k, d, max); }
   removeStringListRow(k: StringListKey, i: number): void { removeStringListRowOp(this.store, k, i); }
-  moveStringListRow(k: StringListKey, i: number, dir: -1 | 1): void { reorderStringListRowsOp(this.store, k, i, i + dir); }
   reorderStringListRows(k: StringListKey, from: number, to: number): void { reorderStringListRowsOp(this.store, k, from, to); }
 
   addVolumeOverrideRow(): void { addVolumeOverrideRowOp(this.store); }

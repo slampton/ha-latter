@@ -109,7 +109,7 @@ class _BaseLatterSelect(LatterEntity, SelectEntity):
 
     async def async_select_option(self, option: str) -> None:
         """Persist the selected option in the Device subentry (pushes immediately when online)."""
-        await self.coordinator.async_update_device_prefs({self._pref_key: option})
+        await self.coordinator.prefs.async_update_device_prefs({self._pref_key: option})
 
 
 class LatterDeviceGroupSelect(LatterEntity, SelectEntity):

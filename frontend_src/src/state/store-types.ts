@@ -35,7 +35,6 @@ import type {
   PhotoLibraryPageResult,
   PhotoPoolTarget,
   ScopeContext,
-  SharedControlItem,
   ShortcutAccent,
   ShortcutBadgeStyle,
   ShortcutItem,
@@ -117,7 +116,6 @@ export type TokenListKey = "area_categories" | "home_categories" | "tools_items"
 export interface TokenListOps {
   getEnabled(): string[];
   toggle(token: string, forceEnabled?: boolean): void;
-  move(token: string, delta: -1 | 1): void;
   reorder(fromEnabledIndex: number, toEnabledIndex: number): void;
 }
 
@@ -296,32 +294,18 @@ export interface EntityControllerContract {
   flushSystemSettings(opts?: { fromModal?: boolean }): Promise<void>;
   flushAllPendingSettings(): Promise<void>;
   isDevicePrefManagedByGroup(prefKey: string): string | null;
-  requestRestartDevice(restartButton: { entity_id: string; device_command?: string }): void;
   getDockItems(): ShortcutItem[];
   getPinnedItems(): ShortcutItem[];
   getPinnedPageTitles(): Record<string, string>;
-  savePinnedPageTitles(nextTitles: Record<string, string>): void;
-  savePinnedGridState(nextItems: ShortcutItem[], nextTitles?: Record<string, string>): void;
-  duplicatePinnedTile(tileIdx: number): void;
-  reorderPinnedPage(fromPage: number, toPage: number): void;
-  movePinnedTileToPage(tileIdx: number, targetPage: number): number | null;
-  copyPinnedFromDevice(sourceSubentryId: string): Promise<boolean>;
   applyDeviceCustomColor(hex: string, switchAccentColor?: boolean): void;
   clearCameraPreviewCache(): void;
-  isDeviceActionPending(action: string): boolean;
+  triggerHeaderFirmwareUpdate(): Promise<void>;
 }
 
 export interface GroupsControllerContract {
   resetBatchDraft(): void;
   updateGroupBaseline(groupId: string, patch: Record<string, unknown>): Promise<void>;
   stageBatchSetting(key: string, value: unknown): void;
-  getBatchControls(): SharedControlItem[];
-}
-
-export interface ToolsControllerContract {
-  openConfirm(opts: OpenConfirmOptions): void;
-  closeConfirm(): void;
-  runConfirmedAction(): Promise<void>;
 }
 
 export interface StudioStoreContext {
@@ -331,7 +315,7 @@ export interface StudioStoreContext {
   readonly localeOverlay: Readonly<Record<string, string>> | null;
   readonly entity: EntityControllerContract;
   readonly groups: GroupsControllerContract;
-  readonly tools: ToolsControllerContract;
+  readonly tools: unknown;
 
   currentScope: StudioScope;
   currentViewId: StudioViewId;
@@ -519,7 +503,6 @@ export interface StudioStoreContext {
   runGuardedCommand<T>(key: string, fn: () => Promise<T>): Promise<T | undefined>;
   setFieldError(id: string, msg: string): void;
   clearFieldError(id?: string): void;
-  isDevicePrefManagedByGroup(prefKey: string): string | null;
   shouldIncludeLogs(): boolean;
   deviceHasView(viewId: DeviceViewId): boolean;
   onActiveDeviceChanged(prevId: string, nextId: string, options?: { discardPrevPending?: boolean }): void;

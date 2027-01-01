@@ -99,7 +99,7 @@ async def _async_start_timer(
     clean_name = name.strip()
     if clean_name:
         payload["name"] = clean_name
-    start_boot_id = coord.last_boot_id
+    start_boot_id = coord.runtime.last_boot_id
     try:
         resp = await coord.hass.services.async_call(
             TIMER_LIST_DOMAIN,
@@ -117,7 +117,11 @@ async def _async_start_timer(
         )
         return
     created_id = _extract_created_timer_id(resp, tl_entity)
-    if created_id and not coord.is_cleaned_up and coord.last_boot_id == start_boot_id:
+    if (
+        created_id
+        and not coord.is_cleaned_up
+        and coord.runtime.last_boot_id == start_boot_id
+    ):
         coord.prefs.slot_timer_ids[slot] = created_id
 
 

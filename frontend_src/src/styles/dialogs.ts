@@ -6,21 +6,9 @@
 import { css } from "../lib/lit.js";
 
 export const DIALOG_STYLES = css`
-  dialog.studio-dialog { inline-size: min(460px, calc(100vw - 32px)); max-block-size: calc(100dvh - 32px); padding: var(--studio-space-5); border: none; border-radius: var(--studio-radius-dialog); background: var(--studio-surface); color: var(--studio-text); box-shadow: var(--studio-overlay-shadow); overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
-  dialog.studio-dialog::backdrop { background: var(--studio-scrim); }
-  dialog.studio-dialog.confirm-dialog { inline-size: min(480px, calc(100vw - 32px)); }
   dialog.studio-dialog.shortcut-dialog { inline-size: min(560px, calc(100vw - 32px)); }
   dialog.studio-dialog.grid-editor-dialog { inline-size: var(--studio-grid-dialog-width); }
   dialog.studio-dialog.photo-dialog { inline-size: min(680px, calc(100vw - 32px)); }
-  dialog.studio-dialog .sr-only { inset-block-start: 0; inset-inline-start: 0; pointer-events: none; }
-
-  .dialog-body { display: flex; flex-direction: column; gap: var(--studio-space-3); container-type: inline-size; overscroll-behavior: contain; }
-  .dialog-header-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--studio-space-2); }
-  .dialog-title { font-size: var(--studio-font-card-title); font-weight: var(--studio-weight-regular); line-height: var(--studio-line-height-condensed); text-wrap: balance; }
-  .dialog-text { color: var(--studio-text-secondary); }
-  .dialog-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--studio-space-2); margin-block-start: var(--studio-space-2); }
-  .dialog-actions.with-secondary { justify-content: space-between; }
-  .dialog-actions-end { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--studio-space-2); margin-inline-start: auto; }
 
   .crop-dropzone { inline-size: 100%; font: inherit; color: inherit; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--studio-space-2); padding: var(--studio-space-5); border: 2px dashed var(--studio-divider); border-radius: var(--studio-radius-control); background: var(--studio-input-bg); text-align: center; cursor: pointer; transition: border-color 0.15s ease, background-color 0.15s ease; }
   .crop-dropzone.dragging, .crop-dropzone:hover { border-color: var(--studio-primary); background: var(--studio-dropzone-bg); }

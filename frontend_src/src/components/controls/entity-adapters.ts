@@ -4,13 +4,11 @@
  */
 
 import { t } from "../../i18n/index.js";
-import { focusSafe, html, live, nothing, type TemplateResult } from "../../lib/lit.js";
+import { html, live, nothing, type TemplateResult } from "../../lib/lit.js";
 import type { StudioStore } from "../../state/store.js";
-import type { CatalogChoice, DevicePrefItem, EspHomeEntityItem } from "../../types.js";
-import { compareLocaleText, entityLabel, fmtNumber } from "../../utils/format.js";
-import { renderUnifiedDevicePrefRow, type UnifiedDevicePrefRowOptions } from "../settings-renderer.js";
-import { isDeviceTime24h, renderSelectOptions, renderSvgIcon, renderTrashIconButton } from "./aria-helpers.js";
-import { renderRangeControl, renderSettingsRow } from "./rows.js";
+import type { CatalogChoice, EspHomeEntityItem } from "../../types.js";
+import { compareLocaleText, entityLabel } from "../../utils/format.js";
+import { renderSelectOptions, renderSvgIcon, renderTrashIconButton } from "./aria-helpers.js";
 import { renderSortableList } from "./sortable-lists.js";
 
 export interface EntitySlotListOptions {
@@ -76,162 +74,6 @@ export function renderEntitySlotList(opts: EntitySlotListOptions): TemplateResul
       </div>`,
     )}
   </div>`;
-}
-
-export function renderNativeControlRow(
-  store: StudioStore,
-  item: EspHomeEntityItem,
-  description?: string,
-): TemplateResult {
-  const overlay = store.localeOverlay;
-  const label = entityLabel(item.name || item.entity_id);
-  const dom = item.domain;
-  const st = String(item.state ?? "");
-  const unavailable = st === "unavailable" || st === "unknown" || !store.can("devices.operate");
-
-  if (dom === "switch") {
-    return renderSettingsRow({
-      label,
-      control: html`<input
-        type="checkbox"
-        role="switch"
-        aria-label=${label}
-        ?disabled=${unavailable}
-        .checked=${live(st === "on")}
-        @change=${(ev: Event) => {
-          const checked = (ev.currentTarget as HTMLInputElement).checked;
-          void store.entity.espAction(item.entity_id, checked ? "turn_on" : "turn_off", checked ? "on" : "off");
-        }}
-        class="switch"
-      />`,
-    });
-  }
-
-  if (dom === "select") {
-    const opts = item.options || [];
-    const hasCurrentOpt = opts.includes(st);
-    return renderSettingsRow({
-      label,
-      control: html`<select
-        aria-label=${label}
-        ?disabled=${unavailable}
-        .value=${live(st)}
-        @change=${(ev: Event) => void store.entity.espSelect(item.entity_id, (ev.currentTarget as HTMLSelectElement).value)}
-      >
-        ${!hasCurrentOpt && (unavailable || st !== "")
-          ? html`<option value=${st} .selected=${live(true)} disabled>${unavailable ? t("common.unknown", undefined, overlay) : st}</option>`
-          : nothing}
-        ${opts.map((opt) => html`<option value=${opt} .selected=${live(opt === st)}>${opt}</option>`)}
-      </select>`,
-    });
-  }
-
-  if (dom === "number") {
-    const min = item.min ?? 0;
-    const max = item.max ?? 100;
-    const step = item.step ?? 1;
-    const numVal = Number.isFinite(Number(st)) ? Number(st) : min;
-    const commitNumber = (raw: number): void => void store.entity.espNumber(item.entity_id, raw);
-    if (max - min <= 250) {
-      return renderSettingsRow({
-        label,
-        ...(description ? { description } : {}),
-        control: renderRangeControl({
-          ariaLabel: label,
-          value: numVal,
-          min,
-          max,
-          step,
-          unit: item.unit,
-          is24h: isDeviceTime24h(store),
-          disabled: unavailable,
-          hass: store.hass,
-          onCommit: commitNumber,
-        }),
-      });
-    }
-    return renderSettingsRow({
-      label,
-      control: html`<input
-          type="number"
-          aria-label=${label}
-          min=${String(min)}
-          max=${String(max)}
-          step=${String(step)}
-          ?disabled=${unavailable}
-          .value=${focusSafe(String(numVal))}
-          @change=${(ev: Event) => {
-            const raw = Number((ev.currentTarget as HTMLInputElement).value);
-            if (Number.isFinite(raw)) commitNumber(raw);
-          }}
-        />
-        ${item.unit ? html`<span class="help-text">${item.unit}</span>` : nothing}`,
-    });
-  }
-
-  if (dom === "button") {
-    const buttonUnavailable = st === "unavailable" || !store.can("devices.operate");
-    const toastMsg = label.toLowerCase().includes("restart")
-      ? t("sync.restarting_device", undefined, overlay)
-      : t("sync.triggered_action", { label }, overlay);
-    return renderSettingsRow({
-      label,
-      control: html`<button
-        type="button"
-        ?disabled=${buttonUnavailable}
-        @click=${() => {
-          if (item.device_command) void store.entity.runDeviceAction(item.device_command, toastMsg);
-          else void store.entity.espAction(item.entity_id, "press", undefined, toastMsg);
-        }}
-        class="btn btn-secondary btn-compact"
-      >${t("action.run", undefined, overlay)}</button>`,
-    });
-  }
-
-  if (dom === "update") {
-    const hasUpdate = !unavailable && st === "on";
-    const devs = store.state?.system_devices || [];
-    const curDevEntry = devs.find((d) => d.subentry_id === store.activeSubentryId) || devs.find((d) => d.is_current);
-    const statusText = unavailable
-      ? t("common.unknown", undefined, overlay)
-      : hasUpdate
-        ? t("status.update", undefined, overlay)
-        : t("status.up_to_date", undefined, overlay);
-    return renderSettingsRow({
-      label,
-      control: html`<span class="chip ${hasUpdate ? "chip-warning" : ""}">${statusText}</span>
-        ${hasUpdate
-          ? html`<button
-              type="button"
-              ?disabled=${curDevEntry?.is_online === false || !store.can("devices.operate")}
-              @click=${() => void store.entity.espAction(item.entity_id, "install")}
-              class="btn btn-primary btn-compact"
-            >${t("action.install", undefined, overlay)}</button>`
-          : nothing}`,
-    });
-  }
-
-  const displayVal = unavailable
-    ? "—"
-    : item.unit && Number.isFinite(Number(st))
-      ? `${fmtNumber(Number(st), store.hass)} ${item.unit}`
-      : st || "—";
-  return html`<div class="kv-row"><span>${label}</span><strong>${displayVal}</strong></div>`;
-}
-
-export type PrefControlRowOptions = UnifiedDevicePrefRowOptions;
-
-export function renderPrefControlRow(
-  store: StudioStore,
-  pref: DevicePrefItem,
-  labelOrOpts?: string | PrefControlRowOptions,
-  descriptionArg?: string,
-): TemplateResult | typeof nothing {
-  const opts: UnifiedDevicePrefRowOptions =
-    labelOrOpts && typeof labelOrOpts === "object"
-      ? labelOrOpts
-      : { labelOverride: labelOrOpts, description: descriptionArg };
-  return renderUnifiedDevicePrefRow(store, pref, opts);
 }
 
 type QuickActionKind = "find_my" | "voice" | "screensaver" | "hibernate" | "restart" | "other";

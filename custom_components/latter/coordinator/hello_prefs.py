@@ -69,9 +69,7 @@ from ..const import (
     DEFAULT_ACTIVITY_CARD,
     DEFAULT_ACTIVITY_SOURCES,
     DEFAULT_AREA_CATEGORIES,
-    DEFAULT_BROADCAST_PHRASES,
     DEFAULT_DEVICE_REMOTE_GROUP,
-    DEFAULT_DOORBELL_REPLY_PHRASES,
     DEFAULT_HOME_CATEGORIES,
     DEFAULT_SECURITY_PIN_POLICY,
 )
@@ -82,18 +80,10 @@ from ..intercom.call_hub import peek_call_hub
 from ..media.playback import bind_coordinator_speaker_listener
 from ..presence.ble_fabric import get_ble_fabric
 from ..protocol_codec import (
-    BROADCAST_PHRASE_MAX_LEN,
-    BROADCAST_PHRASES_MAX_RECORDS,
     CAMERAS_MAX_RECORDS,
-    DOORBELL_REPLY_PHRASE_MAX_LEN,
-    DOORBELL_REPLY_PHRASES_MAX_RECORDS,
-    GARAGES_MAX_RECORDS,
-    LOCKS_MAX_RECORDS,
-    REMOTE_MAX_RECORDS,
-    THERMOSTATS_MAX_RECORDS,
-    VACUUMS_MAX_RECORDS,
     parse_dirty_prefs_records,
     parse_opt_bool,
+    parse_opt_round_int,
 )
 from ..protocol_policy import (
     PinLockoutTracker,
@@ -105,33 +95,33 @@ from ..protocol_specs import (
     HEX_RGB_RE,
     PROTOCOL_LIMITS,
     STUDIO_LIMITS,
-    normalize_activity_sources,
-    normalize_area_categories,
     normalize_dock_items,
-    normalize_home_categories,
     normalize_pinned_items,
     normalize_pinned_page_titles,
     resolve_device_pref_value,
 )
-from ..studio.settings_cleaners import clean_device_settings
+from ..setting_specs import (
+    DEVICE_KNOWN_OPTION_KEYS,
+    DEVICE_PRESENCE_TRIGGER_KEY_SET,
+    DEVICE_REBIND_KEYS,
+    DEVICE_REMOTE_DOMAIN_KEYS,
+    DEVICE_TRANSPORT_KEYS,
+    DEVICE_VISUAL_KEYS,
+    SYSTEM_ALL_REBIND_KEYS,
+    SYSTEM_NOOP_COORDINATOR_KEYS,
+    SYSTEM_PRESENCE_TRIGGER_KEYS,
+    SYSTEM_REBIND_KEYS,
+    SYSTEM_REMOTE_DOMAIN_KEYS,
+)
+from ..studio.settings_cleaners import (
+    SettingsScopeError,
+    clean_device_settings,
+    clean_entity_id,
+    clean_setting_value,
+    system_settings_view,
+)
 from .device_sync import capability_fingerprint
 from .hello_manifest import (
-    _DEV_AREA_LISTENER_KEYS,
-    _DEV_DOORBELL_KEYS,
-    _DEV_KNOWN_OPTION_KEYS,
-    _DEV_PREFS_DOMAIN_KEYS as _DEV_PREFS_DOMAIN_KEYS,
-    _DEV_REMOTE_DOMAIN_KEYS,
-    _DEV_SCREENSAVER_KEYS,
-    _DEV_SPEAKER_KEYS,
-    _DEV_TRANSPORT_KEYS,
-    _DEV_WALLPAPER_KEYS,
-    _GLOBAL_AREA_LISTENER_KEYS,
-    _GLOBAL_BLE_SPATIAL_KEYS,
-    _GLOBAL_DOORBELL_LISTENER_KEYS,
-    _GLOBAL_NOOP_COORDINATOR_KEYS,
-    _GLOBAL_REMOTE_DOMAIN_KEYS,
-    _GLOBAL_SPEAKER_LISTENER_KEYS,
-    _PRESENCE_OPTION_KEY_SET,
     SUBENTRY_VERSION_META_KEYS,
     _apply_pending_hardware_autodetect,
     _async_apply_hello_manifest,
@@ -151,57 +141,14 @@ if TYPE_CHECKING:
     from .core import LatterCoordinator
 
 RECONNECT_SYNC_DEDUP_S: Final = 5.0
-_SYSTEM_CAMERAS_MAX: Final = int(STUDIO_LIMITS["system_cameras_max"])
-_SYSTEM_REMOTES_MAX: Final = int(STUDIO_LIMITS["system_remotes_max"])
-_REMOTE_GROUPS_MAX: Final = int(STUDIO_LIMITS["remote_groups_max"])
-_VOLUME_OVERRIDES_MAX: Final = int(STUDIO_LIMITS["volume_overrides_max"])
 _BROADCAST_SPEAKERS_MAX: Final = int(STUDIO_LIMITS["broadcast_speakers_max"])
 _SCREENSAVER_GRID_MAX: Final = PROTOCOL_LIMITS["screensaver_camera_grid_max"]
 
 
-def _clean_prefixed_list(raw: object, prefix: str, limit: int) -> list[str]:
-    if not isinstance(raw, (list, tuple)):
-        return []
-    seen: set[str] = set()
-    out: list[str] = []
-    for item in raw:
-        s = str(item or "").strip()
-        if (not prefix or s.startswith(prefix)) and s and s not in seen:
-            seen.add(s)
-            out.append(s)
-            if len(out) >= limit:
-                break
-    return out
-
-
-def _clean_phrase_list(
-    global_cfg: Mapping[str, Any],
-    key: str,
-    defaults: tuple[str, ...],
-    max_len: int,
-    max_records: int,
-) -> list[str]:
-    if key not in global_cfg:
-        return list(defaults)
-    raw = global_cfg.get(key)
-    if not isinstance(raw, (list, tuple)):
-        return []
-    seen: set[str] = set()
-    out: list[str] = []
-    for item in raw:
-        clean = str(item or "").strip()[:max_len]
-        if clean and clean not in seen:
-            seen.add(clean)
-            out.append(clean)
-            if len(out) >= max_records:
-                break
-    return out
-
-
-def _safe_csv(fn: Callable[[Any], str], val: Any, default: str) -> str:
+def _safe_token_csv(key: str, val: Any, default: str) -> str:
     try:
-        return fn(val)
-    except ValueError:
+        return str(clean_setting_value(key, val, strict=True))
+    except SettingsScopeError:
         return default
 
 
@@ -256,9 +203,6 @@ class DeviceConfigSnapshot:
     remotes_list: list[str]
 
 
-_SNAPSHOT_FIELD_NAMES: Final[frozenset[str]] = frozenset(
-    DeviceConfigSnapshot.__dataclass_fields__.keys()
-)
 _TRACKED_GLOBAL_ID_KEYS: Final[tuple[str, ...]] = (
     CONF_CUSTOM_COLORS,
     CONF_WEATHER_ENTITY,
@@ -298,136 +242,61 @@ def build_device_config_snapshot(
     sub_data: Mapping[str, Any] | None = None,
     global_cfg: Mapping[str, Any] | None = None,
 ) -> DeviceConfigSnapshot:
-    """Build a fresh immutable `DeviceConfigSnapshot` for `coord` in one single pass."""
+    """Build a fresh immutable `DeviceConfigSnapshot` for `coord` via canonical cleaners."""
     sub = sub_data if sub_data is not None else coord.live_subentry_data()
     gcfg = (
         global_cfg
         if global_cfg is not None
         else (peek_global_config(coord.hass) if coord.hass is not None else {})
     )
-    raw_colors = gcfg.get(CONF_CUSTOM_COLORS)
-    custom_colors = (
-        [
-            {
-                "name": str(it.get("name") or it["hex"]).strip(),
-                "hex": str(it["hex"]).strip().upper(),
-            }
-            for it in raw_colors
-            if isinstance(it, dict) and it.get("hex")
-        ]
-        if isinstance(raw_colors, list)
-        else []
-    )
+    sys_view = system_settings_view(gcfg)
+    custom_colors: list[dict[str, str]] = [
+        {"name": c["name"], "hex": c["hex"]} for c in sys_view["custom_colors"]
+    ]
     raw_hex = str(sub.get(CONF_THEME_COLOR_HEX) or "").strip().upper()
     dev_color = (
         raw_hex
         if HEX_RGB_RE.fullmatch(raw_hex)
         else (custom_colors[0]["hex"] if custom_colors else "#3898FF")
     )
-    alarms = _clean_prefixed_list(
-        gcfg.get(CONF_ALARM_ENTITIES), "", PROTOCOL_LIMITS["alarms_panels_max"]
-    )
-    raw_cams = gcfg.get(CONF_CAMERA_ENTITIES)
-    cam_entities = (
-        [
-            str(x).strip()
-            for x in raw_cams[:_SYSTEM_CAMERAS_MAX]
-            if str(x or "").strip()
-        ]
-        if isinstance(raw_cams, list)
-        else []
-    )
-    cam_set = set(cam_entities)
+    alarms = sys_view["alarm_entities"]
+    cam_entities = sys_view["camera_entities"]
     raw_cam_cfgs = gcfg.get(CONF_CAMERA_CONFIGS)
     cam_configs = (
         {
             cid: dict(entry)
             for cam_id, entry in raw_cam_cfgs.items()
-            if (cid := str(cam_id or "").strip()).startswith("camera.")
-            and isinstance(entry, dict)
+            if (cid := clean_entity_id(cam_id, ("camera",), strict=False, label=""))
+            and isinstance(entry, Mapping)
         }
-        if isinstance(raw_cam_cfgs, dict)
+        if isinstance(raw_cam_cfgs, Mapping)
         else {}
     )
     cfg_vis_cams = _dedup_scoped_ids(
-        sub.get(CONF_CAMERA_VISIBLE_ENTITIES), cam_set, CAMERAS_MAX_RECORDS
+        sub.get(CONF_CAMERA_VISIBLE_ENTITIES), set(cam_entities), CAMERAS_MAX_RECORDS
     )
-    vis_cams = cfg_vis_cams if cfg_vis_cams else cam_entities[:CAMERAS_MAX_RECORDS]
+    vis_cams = cfg_vis_cams or cam_entities[:CAMERAS_MAX_RECORDS]
     vis_set = set(vis_cams)
     cfg_car_cams = _dedup_scoped_ids(
         sub.get(CONF_CAMERA_CAROUSEL_ENTITIES), vis_set, CAMERAS_MAX_RECORDS
     )
-    car_cams = cfg_car_cams if cfg_car_cams else list(vis_cams)
+    car_cams = cfg_car_cams or list(vis_cams)
     raw_pin_cam = str(sub.get(CONF_CAMERA_PINNED_ENTITY) or "").strip()
     pinned_cam = raw_pin_cam if raw_pin_cam in vis_set else ""
     raw_ss_cam = str(sub.get(CONF_SCREENSAVER_CAMERA_ENTITY) or "").strip()
     ss_single = raw_ss_cam if raw_ss_cam in vis_set else ""
     ss_grid = _dedup_scoped_ids(
-        sub.get(CONF_SCREENSAVER_CAMERA_GRID_ENTITIES),
-        vis_set,
-        _SCREENSAVER_GRID_MAX,
+        sub.get(CONF_SCREENSAVER_CAMERA_GRID_ENTITIES), vis_set, _SCREENSAVER_GRID_MAX
     )
-    ss_cameras: dict[str, Any] = (
-        {"single": ss_single, "grid": ss_grid} if (ss_single or ss_grid) else {}
-    )
-    sys_bcast = _clean_prefixed_list(
-        gcfg.get(CONF_BROADCAST_SPEAKERS),
-        "media_player.",
-        _BROADCAST_SPEAKERS_MAX,
-    )
+    sys_bcast = sys_view["broadcast_speakers"]
     cfg_bcast = _dedup_scoped_ids(
-        sub.get(CONF_BROADCAST_SPEAKER_ENTITIES),
-        set(sys_bcast),
-        _BROADCAST_SPEAKERS_MAX,
+        sub.get(CONF_BROADCAST_SPEAKER_ENTITIES), set(sys_bcast), _BROADCAST_SPEAKERS_MAX
     )
     dev_pin_hash = str(sub.get(CONF_SECURITY_PIN_HASH) or "").strip() or None
     eff_pin_hash = dev_pin_hash or (
         str(gcfg.get(CONF_SECURITY_PIN_HASH) or "").strip() or None
     )
-    raw_vol = gcfg.get(CONF_VOLUME_OVERRIDES)
-    vol_overrides = (
-        {
-            str(it["speaker"]).strip(): str(it["target"]).strip()
-            for it in raw_vol[:_VOLUME_OVERRIDES_MAX]
-            if isinstance(it, dict)
-            and str(it.get("speaker") or "").strip()
-            and str(it.get("target") or "").strip()
-        }
-        if isinstance(raw_vol, list)
-        else {}
-    )
     raw_cals = gcfg.get(CONF_CALENDAR_ENTITIES)
-    cal_entities = list(raw_cals) if isinstance(raw_cals, (list, tuple)) else []
-    raw_rg = gcfg.get(CONF_REMOTE_GROUPS)
-    remote_groups = (
-        [
-            {
-                "id": str(it["id"]).strip(),
-                "name": str(it["name"]).strip(),
-                "area_id": str(it.get("area_id") or "").strip(),
-                "remotes": [
-                    str(r).strip()
-                    for r in (it.get("remotes") or [])[:REMOTE_MAX_RECORDS]
-                    if str(r or "").strip()
-                ],
-            }
-            for it in raw_rg[:_REMOTE_GROUPS_MAX]
-            if isinstance(it, dict) and it.get("id") and it.get("name")
-        ]
-        if isinstance(raw_rg, list)
-        else []
-    )
-    raw_rem = gcfg.get(CONF_REMOTES_LIST)
-    remotes_list = (
-        [
-            str(x).strip()
-            for x in raw_rem[:_SYSTEM_REMOTES_MAX]
-            if str(x or "").strip()
-        ]
-        if isinstance(raw_rem, list)
-        else []
-    )
-    raw_weather = gcfg.get(CONF_WEATHER_ENTITY)
     return DeviceConfigSnapshot(
         dock_items=list(normalize_dock_items(sub.get(CONF_DOCK_ITEMS), strict=False)),
         pinned_items=list(
@@ -436,13 +305,13 @@ def build_device_config_snapshot(
         pinned_page_titles=normalize_pinned_page_titles(
             sub.get(CONF_PINNED_PAGE_TITLES), strict=False
         ),
-        area_categories_csv=_safe_csv(
-            normalize_area_categories,
+        area_categories_csv=_safe_token_csv(
+            CONF_AREA_CATEGORIES,
             sub.get(CONF_AREA_CATEGORIES, DEFAULT_AREA_CATEGORIES),
             DEFAULT_AREA_CATEGORIES,
         ),
-        home_categories_csv=_safe_csv(
-            normalize_home_categories,
+        home_categories_csv=_safe_token_csv(
+            CONF_HOME_CATEGORIES,
             sub.get(CONF_HOME_CATEGORIES, DEFAULT_HOME_CATEGORIES),
             DEFAULT_HOME_CATEGORIES,
         ),
@@ -451,14 +320,14 @@ def build_device_config_snapshot(
         activity_card_enabled=bool(
             sub.get(CONF_ACTIVITY_CARD, DEFAULT_ACTIVITY_CARD)
         ),
-        activity_sources_csv=_safe_csv(
-            normalize_activity_sources,
+        activity_sources_csv=_safe_token_csv(
+            CONF_ACTIVITY_SOURCES,
             sub.get(CONF_ACTIVITY_SOURCES, DEFAULT_ACTIVITY_SOURCES),
             DEFAULT_ACTIVITY_SOURCES,
         ),
         custom_colors=custom_colors,
         device_custom_color=dev_color,
-        weather_entity=str(raw_weather) if raw_weather else None,
+        weather_entity=sys_view["weather_entity"] or None,
         alarm_entities=alarms,
         primary_alarm_entity=alarms[0] if alarms else None,
         camera_entities=cam_entities,
@@ -472,38 +341,18 @@ def build_device_config_snapshot(
         camera_entity=vis_cams[0] if vis_cams else None,
         configured_screensaver_camera_entity=ss_single,
         configured_screensaver_camera_grid_entities=ss_grid,
-        screensaver_cameras=ss_cameras,
+        screensaver_cameras=(
+            {"single": ss_single, "grid": ss_grid} if (ss_single or ss_grid) else {}
+        ),
         system_broadcast_speakers=sys_bcast,
         configured_broadcast_speaker_entities=cfg_bcast,
-        effective_broadcast_speakers=cfg_bcast if cfg_bcast else sys_bcast,
-        broadcast_phrases=_clean_phrase_list(
-            gcfg,
-            CONF_BROADCAST_PHRASES,
-            DEFAULT_BROADCAST_PHRASES,
-            BROADCAST_PHRASE_MAX_LEN,
-            BROADCAST_PHRASES_MAX_RECORDS,
-        ),
-        doorbell_reply_phrases=_clean_phrase_list(
-            gcfg,
-            CONF_DOORBELL_REPLY_PHRASES,
-            DEFAULT_DOORBELL_REPLY_PHRASES,
-            DOORBELL_REPLY_PHRASE_MAX_LEN,
-            DOORBELL_REPLY_PHRASES_MAX_RECORDS,
-        ),
-        thermostat_entities=_clean_prefixed_list(
-            gcfg.get(CONF_THERMOSTAT_ENTITIES),
-            "climate.",
-            THERMOSTATS_MAX_RECORDS,
-        ),
-        lock_entities=_clean_prefixed_list(
-            gcfg.get(CONF_LOCK_ENTITIES), "lock.", LOCKS_MAX_RECORDS
-        ),
-        garage_entities=_clean_prefixed_list(
-            gcfg.get(CONF_GARAGE_ENTITIES), "cover.", GARAGES_MAX_RECORDS
-        ),
-        vacuum_entities=_clean_prefixed_list(
-            gcfg.get(CONF_VACUUM_ENTITIES), "vacuum.", VACUUMS_MAX_RECORDS
-        ),
+        effective_broadcast_speakers=cfg_bcast or sys_bcast,
+        broadcast_phrases=sys_view["broadcast_phrases"],
+        doorbell_reply_phrases=sys_view["doorbell_reply_phrases"],
+        thermostat_entities=sys_view["thermostat_entities"],
+        lock_entities=sys_view["lock_entities"],
+        garage_entities=sys_view["garage_entities"],
+        vacuum_entities=sys_view["vacuum_entities"],
         configured_security_pin_policy=normalize_security_pin_policy(
             sub.get(CONF_SECURITY_PIN_POLICY, DEFAULT_SECURITY_PIN_POLICY)
         ),
@@ -511,9 +360,13 @@ def build_device_config_snapshot(
         has_device_security_pin=bool(dev_pin_hash),
         security_pin_hash=eff_pin_hash,
         has_security_pin=bool(eff_pin_hash),
-        volume_overrides=vol_overrides,
-        calendar_entities=cal_entities,
-        remote_groups=remote_groups,
+        volume_overrides={
+            ov["speaker"]: ov["target"] for ov in sys_view["volume_overrides"]
+        },
+        calendar_entities=(
+            list(raw_cals) if isinstance(raw_cals, (list, tuple)) else []
+        ),
+        remote_groups=[dict(g) for g in sys_view["remote_groups"]],
         device_remote_group=(
             str(
                 sub.get(CONF_DEVICE_REMOTE_GROUP, DEFAULT_DEVICE_REMOTE_GROUP)
@@ -521,7 +374,7 @@ def build_device_config_snapshot(
             ).strip()
             or DEFAULT_DEVICE_REMOTE_GROUP
         ),
-        remotes_list=remotes_list,
+        remotes_list=sys_view["remotes_list"],
     )
 
 
@@ -533,24 +386,16 @@ class CoordinatorPrefs:
         self._coord = coord
         self.config_lock: asyncio.Lock = asyncio.Lock()
         initial_sub = coord.live_subentry_data()
-        raw_rev = initial_sub.get("device_config_rev")
-        self.device_config_rev: int = (
-            max(1, int(raw_rev))
-            if isinstance(raw_rev, (int, float)) and not isinstance(raw_rev, bool)
-            else 1
-        )
-        raw_seq = initial_sub.get("prefs_seq")
-        self.prefs_seq: int = (
-            max(0, int(raw_seq))
-            if isinstance(raw_seq, (int, float)) and not isinstance(raw_seq, bool)
-            else 0
-        )
+        raw_rev = parse_opt_round_int(initial_sub.get("device_config_rev"))
+        self.device_config_rev: int = max(1, raw_rev) if raw_rev is not None else 1
+        raw_seq = parse_opt_round_int(initial_sub.get("prefs_seq"))
+        self.prefs_seq: int = max(0, raw_seq) if raw_seq is not None else 0
         raw_kseq = initial_sub.get("prefs_key_seq")
         self.prefs_key_seq: dict[str, int] = (
             {
-                str(k): max(0, int(v))
+                str(k): max(0, iv)
                 for k, v in raw_kseq.items()
-                if isinstance(v, (int, float)) and not isinstance(v, bool)
+                if (iv := parse_opt_round_int(v)) is not None
             }
             if isinstance(raw_kseq, Mapping)
             else {}
@@ -631,17 +476,9 @@ class CoordinatorPrefs:
             self._cfg_token = tok
         return self._cfg_snapshot
 
-    def __getattr__(self, name: str) -> Any:
-        """Expose pre-cleaned `DeviceConfigSnapshot` fields on `coord.prefs` without 45 wrapper properties."""
-        if name in _SNAPSHOT_FIELD_NAMES:
-            return getattr(self.cfg, name)
-        raise AttributeError(
-            f"'{type(self).__name__}' object has no attribute '{name}'"
-        )
-
     async def _async_revoke_removed_camera_access(self) -> None:
         """Revoke active streams and doorbell calls only for cameras removed from this Device."""
-        current_visible = frozenset(self.visible_camera_entities)
+        current_visible = frozenset(self.cfg.visible_camera_entities)
         removed = self._last_visible_cameras - current_visible
         self._last_visible_cameras = current_visible
         if not removed or self._coord.is_ble_tag:
@@ -663,10 +500,8 @@ class CoordinatorPrefs:
         raw_bri = resolve_device_pref_value(
             self._coord.live_subentry_data(), "manual_brightness"
         )
-        try:
-            return max(1, min(100, round(float(raw_bri))))
-        except (TypeError, ValueError):
-            return 80
+        parsed = parse_opt_round_int(raw_bri)
+        return max(1, min(100, parsed)) if parsed is not None else 80
 
     # -----------------------------------------------------------------------
     # Snapshots, Prefs ACK & Telemetry/Timer State
@@ -881,14 +716,12 @@ class CoordinatorPrefs:
         next_power = resolve_next_display_power(
             self.display_power_state, power_state
         )
-        next_bri = self.display_brightness_pct
-        if brightness_pct is not None and not isinstance(brightness_pct, bool):
-            try:
-                parsed_b = round(float(brightness_pct))
-                if parsed_b > 0:
-                    next_bri = max(1, min(100, parsed_b))
-            except (TypeError, ValueError):
-                pass
+        parsed_b = parse_opt_round_int(brightness_pct)
+        next_bri = (
+            max(1, min(100, parsed_b))
+            if parsed_b is not None and parsed_b > 0
+            else self.display_brightness_pct
+        )
 
         prev_power = self.display_power_state
         self.display_power_state = next_power
@@ -922,21 +755,20 @@ class CoordinatorPrefs:
         self, *, turn_on: bool, brightness_pct: int | None = None
     ) -> None:
         """Control the Device's display power & brightness via `latter_device_command`."""
+        send_cmd = self._coord.transport.async_send_device_command
         if turn_on:
             if brightness_pct is not None and not isinstance(
                 brightness_pct, bool
             ):
                 pct = max(1, min(100, round(float(brightness_pct))))
-                if not await self._coord.async_send_device_command(
-                    f"set_screen_bri:{pct}"
-                ):
+                if not await send_cmd(f"set_screen_bri:{pct}"):
                     return
                 self.display_brightness_pct = pct
-            elif not await self._coord.async_send_device_command("wake_screen"):
+            elif not await send_cmd("wake_screen"):
                 return
             self.display_power_state = 0
         else:
-            if not await self._coord.async_send_device_command("screen_off"):
+            if not await send_cmd("screen_off"):
                 return
             self.display_power_state = 2
             self._coord.media.lyrics_watch_active = False
@@ -944,7 +776,7 @@ class CoordinatorPrefs:
 
     async def async_set_screensaver(self, active: bool) -> None:
         """Activate or deactivate the Device screensaver via `latter_device_command`."""
-        if not await self._coord.async_send_device_command(
+        if not await self._coord.transport.async_send_device_command(
             "activate_screensaver" if active else "deactivate_screensaver"
         ):
             return
@@ -1070,7 +902,7 @@ class CoordinatorPrefs:
             mark_applied=mark_applied,
         )
         if apply_options:
-            await self._coord.async_apply_options()
+            await self.async_apply_options()
         return True
 
     def capture_rollback_snapshot(self) -> dict[str, Any]:
@@ -1387,7 +1219,9 @@ class CoordinatorPrefs:
                 )
                 if "device_prefs" not in dirty_domains:
                     dirty_domains = ("device_prefs", *dirty_domains)
-                self._coord.invalidate_domains(*dirty_domains, persist=False)
+                self._coord.domain_cache.invalidate(
+                    *dirty_domains, persist=False
+                )
             return cleaned
 
     async def async_handle_set_device_prefs(
@@ -1424,15 +1258,15 @@ class CoordinatorPrefs:
         if changed_keys is None:
             self._coord.bind_all_listeners()
             return
-        if changed_keys & _DEV_SPEAKER_KEYS:
+        if changed_keys & DEVICE_REBIND_KEYS["speaker"]:
             bind_coordinator_speaker_listener(self._coord)
-        if changed_keys & _DEV_AREA_LISTENER_KEYS:
+        if changed_keys & DEVICE_REBIND_KEYS["area"]:
             bind_coordinator_area_listeners(self._coord)
-        if changed_keys & _DEV_DOORBELL_KEYS:
+        if changed_keys & DEVICE_REBIND_KEYS["doorbell"]:
             bind_coordinator_doorbell_listener(self._coord)
-        if changed_keys & _DEV_WALLPAPER_KEYS:
+        if changed_keys & DEVICE_REBIND_KEYS["wallpaper"]:
             self._coord.visuals.bind_wallpaper_cycle_timer()
-        if changed_keys & _DEV_SCREENSAVER_KEYS:
+        if changed_keys & DEVICE_REBIND_KEYS["screensaver"]:
             self._coord.visuals.bind_screensaver_cycle_timer()
 
     def _rebind_listeners_for_global_keys(
@@ -1443,11 +1277,11 @@ class CoordinatorPrefs:
         if changed_keys is None:
             self._coord.bind_all_listeners()
             return
-        if changed_keys & _GLOBAL_SPEAKER_LISTENER_KEYS:
+        if changed_keys & SYSTEM_REBIND_KEYS["speaker"]:
             bind_coordinator_speaker_listener(self._coord)
-        if changed_keys & _GLOBAL_AREA_LISTENER_KEYS:
+        if changed_keys & SYSTEM_REBIND_KEYS["area"]:
             bind_coordinator_area_listeners(self._coord)
-        if changed_keys & _GLOBAL_DOORBELL_LISTENER_KEYS:
+        if changed_keys & SYSTEM_REBIND_KEYS["doorbell"]:
             bind_coordinator_doorbell_listener(self._coord)
 
     async def async_apply_options(self) -> None:
@@ -1465,33 +1299,35 @@ class CoordinatorPrefs:
             or CONF_BLE_TARGET_ADDRESS in changed_keys
         ):
             self._coord.presence.cached_effective_ble_category = None
-        if changed_keys is None or bool(changed_keys & _DEV_TRANSPORT_KEYS):
+        if changed_keys is None or bool(changed_keys & DEVICE_TRANSPORT_KEYS):
             self._coord.invalidate_bound_entity_cache()
         if (
             changed_keys is None
             or not changed_keys
-            or bool(changed_keys & (_DEV_WALLPAPER_KEYS | _DEV_SCREENSAVER_KEYS))
+            or bool(changed_keys & DEVICE_VISUAL_KEYS)
         ):
             self._coord.visuals.reconcile_on_options_change()
         if changed_keys is None or CONF_DOORBELL_NOISE_REDUCTION in changed_keys:
             self._coord.intercom.refresh_noise_reduction()
-        if changed_keys is None or bool(changed_keys & _PRESENCE_OPTION_KEY_SET):
+        if changed_keys is None or bool(
+            changed_keys & DEVICE_PRESENCE_TRIGGER_KEY_SET
+        ):
             self._coord.presence.sync_ble_tracker()
             self._coord.presence.apply_ble_and_area_option_changes()
-        if changed_keys is None or bool(changed_keys & _DEV_REMOTE_DOMAIN_KEYS):
+        if changed_keys is None or bool(changed_keys & DEVICE_REMOTE_DOMAIN_KEYS):
             self._coord.media.refresh_remote_session_pinning()
         self.applied_options_snapshot = self.capture_options_snapshot()
 
         speaker_switched = False
         if changed_keys is None or bool(
-            changed_keys & (_DEV_SPEAKER_KEYS | {CONF_DEFAULT_AREA})
+            changed_keys & (DEVICE_REBIND_KEYS["speaker"] | {CONF_DEFAULT_AREA})
         ):
             speaker_switched = (
                 self._coord.media.apply_default_speaker_option_change()
             )
         self._rebind_listeners_for_device_keys(changed_keys)
         if (
-            changed_keys is None or bool(changed_keys & _DEV_TRANSPORT_KEYS)
+            changed_keys is None or bool(changed_keys & DEVICE_TRANSPORT_KEYS)
         ) and self._coord.transport.rpc_receiver is not None:
             self._coord.transport.rpc_receiver.rebind()
         if changed_keys is None or bool(
@@ -1505,12 +1341,15 @@ class CoordinatorPrefs:
             get_ble_fabric(self._coord.hass).notify_occupancy_listeners()
         if (
             changed_keys is None
-            or bool(changed_keys & {CONF_DO_NOT_DISTURB, "bedtime_active", CONF_DEFAULT_AREA})
+            or bool(
+                changed_keys
+                & {CONF_DO_NOT_DISTURB, "bedtime_active", CONF_DEFAULT_AREA}
+            )
         ) and (
             hub := peek_call_hub(self._coord.hass, self._coord.site_id)
         ) is not None:
             hub.invalidate_site_peers()
-        if changed_keys is None or bool(changed_keys - _DEV_KNOWN_OPTION_KEYS):
+        if changed_keys is None or bool(changed_keys - DEVICE_KNOWN_OPTION_KEYS):
             self._coord.async_notify_listeners()
         elif not changed_keys:
             if presence_changed or speaker_switched:
@@ -1518,7 +1357,7 @@ class CoordinatorPrefs:
         else:
             dirty_domains = _compute_device_dirty_domains(changed_keys)
             if dirty_domains:
-                self._coord.invalidate_domains(
+                self._coord.domain_cache.invalidate(
                     *dirty_domains,
                     persist=bool(presence_changed or speaker_switched),
                 )
@@ -1535,7 +1374,7 @@ class CoordinatorPrefs:
         if self._coord.is_cleaned_up:
             return
         if changed_keys is not None and (
-            not changed_keys or changed_keys <= _GLOBAL_NOOP_COORDINATOR_KEYS
+            not changed_keys or changed_keys <= SYSTEM_NOOP_COORDINATOR_KEYS
         ):
             return
         self.rebuild_config_snapshot()
@@ -1549,7 +1388,7 @@ class CoordinatorPrefs:
         ) and not self._coord.is_ble_tag:
             pres.sync_ble_tracker()
         elif pres.ble_tracker is not None and (
-            changed_keys is None or bool(changed_keys & _GLOBAL_BLE_SPATIAL_KEYS)
+            changed_keys is None or bool(changed_keys & SYSTEM_PRESENCE_TRIGGER_KEYS)
         ):
             pres.ble_tracker.configure_spatial_engine(
                 scanner_offsets=pres.ble_scanner_offsets,
@@ -1564,18 +1403,9 @@ class CoordinatorPrefs:
             get_ble_fabric(self._coord.hass).notify_ble_areas_changed()
         if changed_keys is None or CONF_DOORBELL_NOISE_REDUCTION in changed_keys:
             self._coord.intercom.refresh_noise_reduction()
-        if changed_keys is None or bool(
-            changed_keys & _GLOBAL_REMOTE_DOMAIN_KEYS
-        ):
+        if changed_keys is None or bool(changed_keys & SYSTEM_REMOTE_DOMAIN_KEYS):
             self._coord.media.refresh_remote_session_pinning()
-        if changed_keys is None or bool(
-            changed_keys
-            & (
-                _GLOBAL_SPEAKER_LISTENER_KEYS
-                | _GLOBAL_AREA_LISTENER_KEYS
-                | _GLOBAL_DOORBELL_LISTENER_KEYS
-            )
-        ):
+        if changed_keys is None or bool(changed_keys & SYSTEM_ALL_REBIND_KEYS):
             self._rebind_listeners_for_global_keys(changed_keys)
         await _async_refresh_global_feeds(
             self._coord,
@@ -1587,9 +1417,11 @@ class CoordinatorPrefs:
         else:
             dirty_domains = _compute_global_dirty_domains(changed_keys)
             if dirty_domains:
-                self._coord.invalidate_domains(*dirty_domains, persist=False)
+                self._coord.domain_cache.invalidate(
+                    *dirty_domains, persist=False
+                )
             elif CONF_DEVICE_GROUPS in changed_keys or bool(
-                changed_keys & _GLOBAL_BLE_SPATIAL_KEYS
+                changed_keys & SYSTEM_PRESENCE_TRIGGER_KEYS
             ):
                 self._coord.async_update_listeners()
         if (
@@ -1601,10 +1433,6 @@ class CoordinatorPrefs:
                 pres.on_area_changed_push_slots(self._coord),
                 f"latter_area_pinned_slots_{self._coord.device_slug}",
             )
-
-    # -----------------------------------------------------------------------
-    # Dynamic Security Policy & Convenience Lookups Backed by `self.cfg`
-    # -----------------------------------------------------------------------
 
     @property
     def security_pin_policy(self) -> str:
@@ -1620,15 +1448,8 @@ class CoordinatorPrefs:
             alarm_has_code=alarm_has_code,
         )
 
-    def build_screensaver_cameras(self) -> dict[str, Any]:
-        """Return optional Camera View screensaver camera picks as `{"single": str, "grid": list[str]}`."""
-        return dict(self.cfg.screensaver_cameras)
-
     def get_volume_target_entity(
         self, speaker_entity_id: str | None = None
     ) -> str:
         spk = speaker_entity_id or self._coord.media.active_speaker
         return self.cfg.volume_overrides.get(spk, spk)
-
-    def get_remote_entities_list(self) -> list[str]:
-        return list(self.cfg.remotes_list)

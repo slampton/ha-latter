@@ -9,19 +9,24 @@ from unittest.mock import AsyncMock
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import SupportsResponse
-from homeassistant.helpers import device_registry as dr, entity_registry as er, issue_registry as ir
+from homeassistant.helpers import (
+    area_registry as ar,
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 import pytest
 
-from custom_components.latter.const import DOMAIN
+from custom_components.latter.areas.curation import find_area_media_entities
+from custom_components.latter.const import CONF_DEFAULT_SPEAKER, CONF_MA_PLAYER_ENTITY, DOMAIN
 from custom_components.latter.identity import is_latter_compatible_esphome_device
-from custom_components.latter.media import (
-    browse as ma_browse,
-    lyrics as ma_lyrics,
-    ma_backend,
-)
+from custom_components.latter.media import browse as ma_browse, lyrics as ma_lyrics, ma_backend
 from custom_components.latter.media.commands import execute_coordinator_media_command
 from custom_components.latter.media.linking import (
+    _collect_tracked_ma_linking_entities,
+    async_heal_coordinator_ma_links,
     clear_ma_counterpart_cache,
+    compatible_ma_player_entries,
     ma_player_entities,
     resolve_ma_counterpart_with_source,
 )
@@ -30,18 +35,28 @@ from custom_components.latter.media.ma_backend import (
     async_set_favorite,
     probe_ma_capabilities,
 )
+from custom_components.latter.media.tts_queue import async_play_media_with_ma_fallback
+from custom_components.latter.repairs import LinkMaPlayerRepairFlow
 from custom_components.latter.repairs_keys import ma_capabilities_degraded_issue_id
 from custom_components.latter.services.rpc_slots import async_push_browse_slots
-from custom_components.latter.studio.domains.system import build_studio_state_payload
+from custom_components.latter.studio.commands import async_execute_studio_command
+from custom_components.latter.studio.domains.common import StudioCommandError
+from custom_components.latter.studio.domains.system import (
+    build_base_entity_catalog,
+    build_studio_state_payload,
+    tailor_catalog_for_coordinator,
+)
 from tests.helpers import (
     add_mock_entry,
     mock_service,
     register_device,
     register_entity,
+    seed_ma_player,
 )
+from tests.helpers.http_and_media import make_ma_library_handler
 
 
-def _seed_ma_with_player(
+def _seed_office_ma(
     hass: Any,
     *,
     entry_id: str = "entry_ma_adapter",
@@ -51,63 +66,67 @@ def _seed_ma_with_player(
     runtime_data: Any = None,
     state: str = "playing",
     extra_attrs: dict[str, Any] | None = None,
-) -> tuple[Any, Any]:
-    ma_entry = add_mock_entry(
+) -> Any:
+    """Seed an Office Music Assistant player via shared `seed_ma_player`."""
+    return seed_ma_player(
         hass,
-        domain="music_assistant",
-        title="Music Assistant",
         entry_id=entry_id,
-        data={},
+        ma_entity=ma_entity,
+        queue_id=queue_id,
+        mac=mac,
+        device_name="Office Assistant",
+        runtime_data=runtime_data,
+        state=state,
+        with_track_metadata=False,
+        extra_attrs={"supported_features": 8320575, **(extra_attrs or {})},
     )
-    if hasattr(ma_entry, "mock_state"):
-        ma_entry.mock_state(hass, ConfigEntryState.LOADED)
-    ma_entry.runtime_data = runtime_data
-    dev = register_device(
-        hass,
-        config_entry_id=ma_entry.entry_id,
-        entry_domain="music_assistant",
-        identifiers={("music_assistant", queue_id)},
-        connections={(dr.CONNECTION_NETWORK_MAC, mac)},
-        name="Office Assistant",
-    )
-    register_entity(
-        hass,
-        ma_entity,
-        platform="music_assistant",
-        unique_id=queue_id,
-        config_entry=ma_entry,
-        device_id=dev.id,
-    )
-    attrs = {
-        "friendly_name": "Office Assistant",
-        "active_queue": queue_id,
-        "supported_features": 8320575,
-        **(extra_attrs or {}),
+
+
+def _register_ma_entity(
+    hass: Any,
+    ma_entry: Any,
+    entity_id: str,
+    unique_id: str,
+    state: str = "idle",
+    *,
+    device_id: str | None = None,
+    area_id: str | None = None,
+    original_device_class: str | None = None,
+    **attrs: Any,
+) -> Any:
+    """Register a `music_assistant` entity on `ma_entry` and seed its live HA state."""
+    reg_kwargs: dict[str, Any] = {
+        "platform": "music_assistant",
+        "unique_id": unique_id,
+        "config_entry": ma_entry,
     }
-    hass.states.async_set(ma_entity, state, attrs)
-    return ma_entry, dev
+    if device_id is not None:
+        reg_kwargs["device_id"] = device_id
+    if area_id is not None:
+        reg_kwargs["area_id"] = area_id
+    if original_device_class is not None:
+        reg_kwargs["original_device_class"] = original_device_class
+    ent = register_entity(hass, entity_id, **reg_kwargs)
+    hass.states.async_set(entity_id, state, attrs)
+    return ent
 
 
-def test_format_ma_audio_format_variants() -> None:
+@pytest.mark.parametrize(
+    ("raw_fmt", "expected"),
+    [
+        ({"content_type": "flac", "sample_rate": 44100, "bit_depth": 16}, "FLAC 44.1 kHz · 16-bit"),
+        (
+            {"content_type": SimpleNamespace(value="mp3"), "sample_rate": 48000, "bit_rate": 320000},
+            "MP3 48 kHz · 320 kbps",
+        ),
+        ({"content_type": "opus", "sample_rate": 48000}, "OPUS 48 kHz"),
+        ({"content_type": "?"}, ""),
+        (None, ""),
+    ],
+)
+def test_format_ma_audio_format_variants(raw_fmt: Any, expected: str) -> None:
     """Verify concise formatting of MA `AudioFormat` payloads."""
-    assert (
-        ma_backend.format_ma_audio_format(
-            {"content_type": "flac", "sample_rate": 44100, "bit_depth": 16}
-        )
-        == "FLAC 44.1 kHz · 16-bit"
-    )
-    assert (
-        ma_backend.format_ma_audio_format(
-            {"content_type": SimpleNamespace(value="mp3"), "sample_rate": 48000, "bit_rate": 320000}
-        )
-        == "MP3 48 kHz · 320 kbps"
-    )
-    assert (
-        ma_backend.format_ma_audio_format({"content_type": "opus", "sample_rate": 48000})
-        == "OPUS 48 kHz"
-    )
-    assert ma_backend.format_ma_audio_format({"content_type": "?"}) == ""
-    assert ma_backend.format_ma_audio_format(None) == ""
+    assert ma_backend.format_ma_audio_format(raw_fmt) == expected
 
 
 @pytest.mark.asyncio
@@ -124,19 +143,20 @@ async def test_ma_backend_favorite_queue_pagination_and_recently_played(hass: An
             recent_calls.append(limit)
             return [
                 {"name": "Dookie", "uri": "library://album/1", "media_type": "album"},
-                {"name": "500 Random Tracks", "uri": "library://playlist/4", "media_type": "playlist"},
+                {
+                    "name": "500 Random Tracks",
+                    "uri": "library://playlist/4",
+                    "media_type": "playlist",
+                },
             ]
 
         mass_client = SimpleNamespace(
-            music=SimpleNamespace(
-                set_item_favorite=_set_fav,
-                recently_played=_recently_played,
-            ),
+            music=SimpleNamespace(set_item_favorite=_set_fav, recently_played=_recently_played)
         )
-        ma_entry, ma_dev = _seed_ma_with_player(
-            hass,
-            runtime_data=SimpleNamespace(mass=mass_client),
-        )
+        ma_entry = _seed_office_ma(hass, runtime_data=SimpleNamespace(mass=mass_client))
+        ma_ent_reg = er.async_get(hass).async_get("media_player.ma_office")
+        assert ma_ent_reg is not None and ma_ent_reg.device_id is not None
+
         # Register native MA `button.<player>_favorite_current_song`
         er.async_get(hass).async_get_or_create(
             "button",
@@ -144,7 +164,7 @@ async def test_ma_backend_favorite_queue_pagination_and_recently_played(hass: An
             "up_office_fav",
             suggested_object_id="ma_office_favorite_current_song",
             config_entry=ma_entry,
-            device_id=ma_dev.id,
+            device_id=ma_ent_reg.device_id,
             translation_key="favorite_now_playing",
         )
         btn_calls = mock_service(hass, "button", "press")
@@ -201,8 +221,14 @@ async def test_ma_backend_favorite_queue_pagination_and_recently_played(hass: An
                     "current_index": 5,
                     "current_item": {"queue_item_id": "q5"},
                     "queue_items": [
-                        {"queue_item_id": "q5", "media_item": {"name": "Basket Case", "uri": "library://track/5"}},
-                        {"queue_item_id": "q6", "media_item": {"name": "She", "uri": "library://track/6"}},
+                        {
+                            "queue_item_id": "q5",
+                            "media_item": {"name": "Basket Case", "uri": "library://track/5"},
+                        },
+                        {
+                            "queue_item_id": "q6",
+                            "media_item": {"name": "She", "uri": "library://track/6"},
+                        },
                     ],
                 }
             }
@@ -214,9 +240,7 @@ async def test_ma_backend_favorite_queue_pagination_and_recently_played(hass: An
             _native_get_queue,
             supports_response=SupportsResponse.ONLY,
         )
-        page = await ma_backend.async_get_queue_items_page(
-            hass, "media_player.ma_office", limit=50, offset=0
-        )
+        page = await ma_backend.async_get_queue_items_page(hass, "media_player.ma_office", limit=50, offset=0)
         assert page.source == "ha_service"
         assert page.total_items == 42
         assert page.current_index == 5
@@ -234,32 +258,26 @@ async def test_ma_backend_favorite_queue_pagination_and_recently_played(hass: An
 
         # Clear `mass` -> falls back seamlessly to native `music_assistant.get_library(order_by="last_played_desc")`
         ma_entry.runtime_data = None
-        lib_orders: list[tuple[str, str]] = []
-
-        def _mock_recent_lib(call: Any) -> dict[str, Any]:
-            lib_orders.append((str(call.data.get("media_type")), str(call.data.get("order_by"))))
-            if call.data.get("media_type") == "album":
-                return {"items": [{"name": "Insomniac", "uri": "library://album/2"}]}
-            return {"items": []}
-
+        recent_lib_calls: list[dict[str, Any]] = []
         mock_service(
             hass,
             "music_assistant",
             "get_library",
-            _mock_recent_lib,
+            make_ma_library_handler(
+                {("album", "*"): [{"name": "Insomniac", "uri": "library://album/2"}]},
+                calls_out=recent_lib_calls,
+            ),
             supports_response=SupportsResponse.ONLY,
         )
         fb_recent = await ma_backend.async_get_recently_played_items(hass, ma_entry.entry_id, limit=20)
         assert [(r["name"], r["type"]) for r in fb_recent] == [("Insomniac", "album")]
-        assert all(order == "last_played_desc" for _, order in lib_orders)
+        assert all(c.get("order_by") == "last_played_desc" for c in recent_lib_calls)
     finally:
         clear_ma_counterpart_cache(hass)
 
 
 @pytest.mark.asyncio
-async def test_b1_b2_b4_b6_b7_shuffle_and_browse_cache(
-    hass: Any, setup_latter_hub: Any
-) -> None:
+async def test_b1_b2_b4_b6_b7_shuffle_and_browse_cache(hass: Any, setup_latter_hub: Any) -> None:
     """End-to-end verification of B-1, B-2, B-4, B-6, B-7, Play Shuffled, and 45s TTL browse cache."""
     entry, _sys_obj, coord = await setup_latter_hub(hass)
     assert coord is not None
@@ -281,11 +299,7 @@ async def test_b1_b2_b4_b6_b7_shuffle_and_browse_cache(
                     "metadata": {"description": "Third studio album by Green Day."},
                 },
                 streamdetails={
-                    "audio_format": {
-                        "content_type": "flac",
-                        "sample_rate": 44100,
-                        "bit_depth": 16,
-                    }
+                    "audio_format": {"content_type": "flac", "sample_rate": 44100, "bit_depth": 16}
                 },
             ),
         )
@@ -293,7 +307,7 @@ async def test_b1_b2_b4_b6_b7_shuffle_and_browse_cache(
             player_queues=SimpleNamespace(get=lambda qid: queue_obj if qid == "up_office" else None),
             music=SimpleNamespace(set_item_favorite=lambda _u, _f: None),
         )
-        ma_entry, _ = _seed_ma_with_player(
+        ma_entry = _seed_office_ma(
             hass,
             entry_id="entry_ma_e2e",
             ma_entity="media_player.ma_office",
@@ -306,37 +320,25 @@ async def test_b1_b2_b4_b6_b7_shuffle_and_browse_cache(
             },
         )
         # Seed a grouped peer speaker and a non-grouping speaker
-        register_entity(
+        _register_ma_entity(
             hass,
+            ma_entry,
             "media_player.ma_kitchen",
-            platform="music_assistant",
-            unique_id="up_kitchen",
-            config_entry=ma_entry,
-        )
-        hass.states.async_set(
-            "media_player.ma_kitchen",
+            "up_kitchen",
             "playing",
-            {
-                "friendly_name": "Kitchen",
-                "volume_level": 0.62,
-                "supported_features": 8320575,
-            },
+            friendly_name="Kitchen",
+            volume_level=0.62,
+            supported_features=8320575,
         )
-        register_entity(
+        _register_ma_entity(
             hass,
+            ma_entry,
             "media_player.ma_mono",
-            platform="music_assistant",
-            unique_id="up_mono",
-            config_entry=ma_entry,
-        )
-        hass.states.async_set(
-            "media_player.ma_mono",
+            "up_mono",
             "idle",
-            {
-                "friendly_name": "Mono",
-                "volume_level": 0.25,
-                "supported_features": 4,
-            },
+            friendly_name="Mono",
+            volume_level=0.25,
+            supported_features=4,
         )
         clear_ma_counterpart_cache(hass)
 
@@ -344,50 +346,52 @@ async def test_b1_b2_b4_b6_b7_shuffle_and_browse_cache(
         ent_id, link_src = resolve_ma_counterpart_with_source(hass, coord.local_speaker)
         assert ent_id == "media_player.ma_office"
         assert link_src == "mac"
-        studio_payload = build_studio_state_payload(
-            hass, coord, include_logs=False
-        )
+        studio_payload = build_studio_state_payload(hass, coord, include_logs=False)
         assert studio_payload["live"]["resolved_ma_player"] == "media_player.ma_office"
         assert studio_payload["live"]["ma_link_source"] == "mac"
 
         # B-1: Album library trusts MA SQL `year` order even when HA strips `year`
-        lib_calls = 0
-
-        def _mock_lib(call: Any) -> dict[str, Any]:
-            nonlocal lib_calls
-            lib_calls += 1
-            if (
-                call.data.get("media_type") == "album"
-                and call.data.get("order_by") == "year"
-            ):
-                return {
-                    "items": [
-                        {"name": "Kerplunk!", "uri": "library://album/2"},
-                        {"name": "Dookie", "uri": "library://album/1"},
-                        {"name": "American Idiot", "uri": "library://album/3"},
-                    ]
-                }
-            return {"items": []}
-
+        lib_calls: list[dict[str, Any]] = []
         mock_service(
             hass,
             "music_assistant",
             "get_library",
-            _mock_lib,
+            make_ma_library_handler(
+                lambda call: (
+                    [
+                        {"name": "Kerplunk!", "uri": "library://album/2"},
+                        {"name": "Dookie", "uri": "library://album/1"},
+                        {"name": "American Idiot", "uri": "library://album/3"},
+                    ]
+                    if call.data.get("media_type") == "album" and call.data.get("order_by") == "year"
+                    else []
+                ),
+                calls_out=lib_calls,
+            ),
             supports_response=SupportsResponse.ONLY,
         )
         yr_albums = await ma_browse.async_browse_media_items(
-            hass, "album", coord.local_speaker, coord.local_speaker, coord.local_speaker, album_sort="year"
+            hass,
+            "album",
+            coord.local_speaker,
+            coord.local_speaker,
+            coord.local_speaker,
+            album_sort="year",
         )
         assert [a["name"] for a in yr_albums] == ["Kerplunk!", "Dookie", "American Idiot"]
-        assert lib_calls == 1
+        assert len(lib_calls) == 1
 
         # 45s TTL browse cache serves identical album request without calling get_library again
         yr_albums_cached = await ma_browse.async_browse_media_items(
-            hass, "album", coord.local_speaker, coord.local_speaker, coord.local_speaker, album_sort="year"
+            hass,
+            "album",
+            coord.local_speaker,
+            coord.local_speaker,
+            coord.local_speaker,
+            album_sort="year",
         )
         assert yr_albums_cached == yr_albums
-        assert lib_calls == 1
+        assert len(lib_calls) == 1
 
         # Play Shuffled (`enqueue="shuffle"`): uses native HA 2026.12 `play_media(shuffle=True)` without `shuffle_set`
         call_order: list[tuple[str, dict[str, Any]]] = []
@@ -411,14 +415,18 @@ async def test_b1_b2_b4_b6_b7_shuffle_and_browse_cache(
             media_type="playlist",
             enqueue="shuffle",
         )
-        assert [name for name, _ in call_order] == ["play_media"]
-        assert call_order[0][1] == {
-            "entity_id": "media_player.ma_office",
-            "media_id": "library://playlist/4",
-            "media_type": "playlist",
-            "enqueue": "replace",
-            "shuffle": True,
-        }
+        assert call_order == [
+            (
+                "play_media",
+                {
+                    "entity_id": "media_player.ma_office",
+                    "media_id": "library://playlist/4",
+                    "media_type": "playlist",
+                    "enqueue": "replace",
+                    "shuffle": True,
+                },
+            )
+        ]
 
         # B-2: Long-press single-track Play Next inside a browsed album does NOT expand container
         coord.media.browsed_container = (
@@ -449,11 +457,7 @@ async def test_b1_b2_b4_b6_b7_shuffle_and_browse_cache(
 
         # B-4: Track Info includes Release + Format + Bio and omits duplicate Artist/Album
         bio_rows = await ma_lyrics.browse_track_bio(
-            hass,
-            ma_entry.entry_id,
-            coord.local_speaker,
-            "Basket Case|Green Day|Dookie",
-            "",
+            hass, ma_entry.entry_id, coord.local_speaker, "Basket Case|Green Day|Dookie", ""
         )
         bio_texts = [r["name"] for r in bio_rows]
         assert "Release: 1994" in bio_texts
@@ -478,9 +482,7 @@ async def test_b1_b2_b4_b6_b7_shuffle_and_browse_cache(
             f"{coord.device_slug}_latter_set_slots",
             lambda call: pushed.append(dict(call.data)),
         )
-        await async_push_browse_slots(
-            hass, coord, mode="speakers", page=1, items=spk_rows, req_id=77
-        )
+        await async_push_browse_slots(hass, coord, mode="speakers", page=1, items=spk_rows, req_id=77)
         assert len(pushed) == 1
         packed_rows = json.loads(pushed[0]["slots"])
         kitchen_packed = next(r for r in packed_rows if r["id"] == "media_player.ma_kitchen")
@@ -493,12 +495,10 @@ async def test_b1_b2_b4_b6_b7_shuffle_and_browse_cache(
 
 
 @pytest.mark.asyncio
-async def test_ma_dashboard_tv_entities_excluded_and_non_ma_shuffle_fallback(
-    hass: Any,
-) -> None:
+async def test_ma_dashboard_tv_entities_excluded_and_non_ma_shuffle_fallback(hass: Any) -> None:
     """Exclude MA Dashboard TV entities from linking/browsing and preserve generic speaker shuffle fallback."""
     try:
-        ma_entry, _ = _seed_ma_with_player(
+        ma_entry = _seed_office_ma(
             hass,
             entry_id="entry_ma_dash",
             ma_entity="media_player.ma_den",
@@ -506,47 +506,33 @@ async def test_ma_dashboard_tv_entities_excluded_and_non_ma_shuffle_fallback(
             mac="aa:bb:cc:dd:ee:88",
         )
         # Register a MusicAssistantDashboardPlayer (unique_id="dashboard:*" and device_class="tv")
-        register_entity(
+        _register_ma_entity(
             hass,
+            ma_entry,
             "media_player.ma_kitchen_dashboard",
-            platform="music_assistant",
-            unique_id="dashboard:kitchen_tablet",
-            config_entry=ma_entry,
+            "dashboard:kitchen_tablet",
             original_device_class="tv",
-        )
-        hass.states.async_set(
-            "media_player.ma_kitchen_dashboard",
-            "idle",
-            {"friendly_name": "Kitchen Dashboard", "device_class": "tv"},
+            friendly_name="Kitchen Dashboard",
+            device_class="tv",
         )
         # Also register a TV-class MA entity detected via state attribute alone
-        register_entity(
+        _register_ma_entity(
             hass,
+            ma_entry,
             "media_player.ma_hall_display",
-            platform="music_assistant",
-            unique_id="up_hall_display",
-            config_entry=ma_entry,
-        )
-        hass.states.async_set(
-            "media_player.ma_hall_display",
-            "idle",
-            {"friendly_name": "Hall Display", "device_class": "tv"},
+            "up_hall_display",
+            friendly_name="Hall Display",
+            device_class="tv",
         )
 
         # 1. `ma_player_entities`, `_ma_browse_entity`, and `_browse_speakers` exclude dashboard displays
         assert [e.entity_id for e in ma_player_entities(hass)] == ["media_player.ma_den"]
         assert ma_browse._ma_browse_entity(hass, []) == "media_player.ma_den"
-        spk_rows = await ma_browse.async_browse_media_items(
-            hass, "speakers", "", "", ""
-        )
+        spk_rows = await ma_browse.async_browse_media_items(hass, "speakers", "", "", "")
         assert [r["id"] for r in spk_rows] == ["media_player.ma_den"]
 
         # 2. Non-MA generic media_player still falls back to `media_player.shuffle_set` before `play_media`
-        hass.states.async_set(
-            "media_player.generic_sonos",
-            "idle",
-            {"friendly_name": "Generic Sonos"},
-        )
+        hass.states.async_set("media_player.generic_sonos", "idle", {"friendly_name": "Generic Sonos"})
         generic_calls: list[tuple[str, dict[str, Any]]] = []
         mock_service(
             hass,
@@ -560,10 +546,6 @@ async def test_ma_dashboard_tv_entities_excluded_and_non_ma_shuffle_fallback(
             "play_media",
             lambda call: generic_calls.append(("play_media", dict(call.data))),
         )
-        from custom_components.latter.media.tts_queue import (
-            async_play_media_with_ma_fallback,
-        )
-
         await async_play_media_with_ma_fallback(
             hass,
             "media_player.generic_sonos",
@@ -573,10 +555,7 @@ async def test_ma_dashboard_tv_entities_excluded_and_non_ma_shuffle_fallback(
             shuffle=True,
         )
         assert [name for name, _ in generic_calls] == ["shuffle_set", "play_media"]
-        assert generic_calls[0][1] == {
-            "entity_id": "media_player.generic_sonos",
-            "shuffle": True,
-        }
+        assert generic_calls[0][1] == {"entity_id": "media_player.generic_sonos", "shuffle": True}
     finally:
         clear_ma_counterpart_cache(hass)
 
@@ -585,59 +564,40 @@ async def test_ma_non_speaker_guards_across_linking_repairs_curation_and_studio(
     hass: Any, setup_latter_hub: Any
 ) -> None:
     """Verify MA 2.11+ dashboard/display non-speaker players are rejected across all 5 surfaces."""
-    from homeassistant.helpers import area_registry as ar
-    import pytest
-
-    from custom_components.latter.areas.curation import find_area_media_entities
-    from custom_components.latter.const import CONF_MA_PLAYER_ENTITY
-    from custom_components.latter.media.linking import (
-        _collect_tracked_ma_linking_entities,
-        resolve_ma_counterpart_with_source,
-    )
-    from custom_components.latter.repairs import LinkMaPlayerRepairFlow
-    from custom_components.latter.studio.commands import async_execute_studio_command
-    from custom_components.latter.studio.domains.common import StudioCommandError
-    from custom_components.latter.studio.domains.system import build_base_entity_catalog
-
     _entry, _sys_obj, coord = await setup_latter_hub(hass)
     area_reg = ar.async_get(hass)
     kit = area_reg.async_get_area_by_name("Kitchen") or area_reg.async_create("Kitchen")
     ma_entry = add_mock_entry(hass, domain="music_assistant", entry_id="ma_hygiene_1")
 
-    register_entity(
+    _register_ma_entity(
         hass,
+        ma_entry,
         "media_player.ma_real_spk",
-        platform="music_assistant",
-        unique_id="up_real_spk",
-        config_entry=ma_entry,
+        "up_real_spk",
         area_id=kit.id,
+        friendly_name="Kitchen Speaker",
     )
-    hass.states.async_set(
-        "media_player.ma_real_spk", "idle", {"friendly_name": "Kitchen Speaker"}
-    )
-    register_entity(
+    _register_ma_entity(
         hass,
+        ma_entry,
         "media_player.ma_tablet_dash",
-        platform="music_assistant",
-        unique_id="dashboard:kitchen_tablet",
-        config_entry=ma_entry,
+        "dashboard:kitchen_tablet",
         area_id=kit.id,
         original_device_class="tv",
-    )
-    hass.states.async_set(
-        "media_player.ma_tablet_dash",
-        "idle",
-        {"friendly_name": "Kitchen Dashboard", "device_class": "tv"},
+        friendly_name="Kitchen Dashboard",
+        device_class="tv",
     )
     await hass.async_block_till_done()
 
     try:
-        assert resolve_ma_counterpart_with_source(
-            hass, "media_player.ma_tablet_dash"
-        ) == (None, "unmatched")
-        assert resolve_ma_counterpart_with_source(
-            hass, "media_player.ma_real_spk"
-        ) == ("media_player.ma_real_spk", "direct")
+        assert resolve_ma_counterpart_with_source(hass, "media_player.ma_tablet_dash") == (
+            None,
+            "unmatched",
+        )
+        assert resolve_ma_counterpart_with_source(hass, "media_player.ma_real_spk") == (
+            "media_player.ma_real_spk",
+            "direct",
+        )
 
         tracked = _collect_tracked_ma_linking_entities(hass)
         assert "media_player.ma_real_spk" in tracked
@@ -656,9 +616,7 @@ async def test_ma_non_speaker_guards_across_linking_repairs_curation_and_studio(
 
         cat = build_base_entity_catalog(hass)
         assert all(item["id"] != "media_player.ma_tablet_dash" for item in cat["remotes"])
-        assert all(
-            item["id"] != "media_player.ma_tablet_dash" for item in cat["volume_targets"]
-        )
+        assert all(item["id"] != "media_player.ma_tablet_dash" for item in cat["volume_targets"])
         with pytest.raises(StudioCommandError) as exc_ma:
             await async_execute_studio_command(
                 hass,
@@ -676,27 +634,11 @@ async def test_conflicting_external_ma_player_rejected_healed_and_deduplicated(
     hass: Any, setup_latter_hub: Any
 ) -> None:
     """Reject external Sendspin/MA speakers as built-in pairing, self-heal stale cross-links, and keep speaker picker deduplicated."""
-    from custom_components.latter.const import CONF_DEFAULT_SPEAKER, CONF_MA_PLAYER_ENTITY
-    from custom_components.latter.media.browse import async_browse_media_items
-    from custom_components.latter.media.linking import (
-        async_heal_coordinator_ma_links,
-        compatible_ma_player_entries,
-    )
-    from custom_components.latter.studio.commands import async_execute_studio_command
-    from custom_components.latter.studio.domains.common import StudioCommandError
-    from custom_components.latter.studio.domains.system import (
-        build_base_entity_catalog,
-        tailor_catalog_for_coordinator,
-    )
-
     _entry, _sys_obj, coord = await setup_latter_hub(hass, stationary=1)
     assert coord is not None
-    dev_reg = dr.async_get(hass)
-    esp_dev = dev_reg.async_get(coord.esphome_device_id)
-    assert esp_dev is not None
-    esp_cfg_id = esp_dev.config_entry_id
-    assert esp_cfg_id is not None
-    esp_entry = hass.config_entries.async_get_entry(esp_cfg_id)
+    esp_dev = dr.async_get(hass).async_get(coord.esphome_device_id)
+    assert esp_dev is not None and esp_dev.config_entry_id is not None
+    esp_entry = hass.config_entries.async_get_entry(esp_dev.config_entry_id)
     assert esp_entry is not None
     esp_entry.runtime_data = SimpleNamespace(
         device_capabilities=SimpleNamespace(
@@ -713,18 +655,14 @@ async def test_conflicting_external_ma_player_rejected_healed_and_deduplicated(
         manufacturer="Latter",
         model="Garage Assistant",
     )
-    register_entity(
+    _register_ma_entity(
         hass,
+        ma_entry,
         "media_player.garage_assistant",
-        platform="music_assistant",
-        unique_id="pl7b4a378de4f3",
+        "pl7b4a378de4f3",
         device_id=ma_builtin_dev.id,
-        config_entry=ma_entry,
-    )
-    hass.states.async_set(
-        "media_player.garage_assistant",
-        "idle",
-        {"friendly_name": "Garage Assistant", "mass_player_type": "player"},
+        friendly_name="Garage Assistant",
+        mass_player_type="player",
     )
 
     ma_hifi_dev = register_device(
@@ -735,36 +673,26 @@ async def test_conflicting_external_ma_player_rejected_healed_and_deduplicated(
         manufacturer="sendspin-cpp",
         model="sendspin-client",
     )
-    register_entity(
+    _register_ma_entity(
         hass,
+        ma_entry,
         "media_player.garage_hifi",
-        platform="music_assistant",
-        unique_id="up98f5ba9b",
+        "up98f5ba9b",
         device_id=ma_hifi_dev.id,
-        config_entry=ma_entry,
-    )
-    hass.states.async_set(
-        "media_player.garage_hifi",
-        "idle",
-        {"friendly_name": "Garage HiFi", "mass_player_type": "player"},
+        friendly_name="Garage HiFi",
+        mass_player_type="player",
     )
     ma_entry.runtime_data = SimpleNamespace(
         mass=SimpleNamespace(
             players={
-                "pl7b4a378de4f3": SimpleNamespace(
-                    player_id="pl7b4a378de4f3",
+                pid: SimpleNamespace(
+                    player_id=pid,
                     provider="sendspin",
                     device_info=None,
                     protocols=(),
                     output_protocols=(),
-                ),
-                "up98f5ba9b": SimpleNamespace(
-                    player_id="up98f5ba9b",
-                    provider="sendspin",
-                    device_info=None,
-                    protocols=(),
-                    output_protocols=(),
-                ),
+                )
+                for pid in ("pl7b4a378de4f3", "up98f5ba9b")
             }
         )
     )
@@ -789,7 +717,7 @@ async def test_conflicting_external_ma_player_rejected_healed_and_deduplicated(
         assert exc_conflict.value.code == "invalid_format"
 
         # 3. Pre-existing corrupted subentry data with conflicting ma_player_entity is ignored & self-healed
-        coord.update_device_config(
+        coord.prefs.update_device_config(
             {**coord.device_data, CONF_MA_PLAYER_ENTITY: "media_player.garage_hifi"},
             bump_prefs_seq=False,
             mark_applied=True,
@@ -803,12 +731,8 @@ async def test_conflicting_external_ma_player_rejected_healed_and_deduplicated(
         assert coord.get_opt(CONF_MA_PLAYER_ENTITY) == "media_player.garage_assistant"
 
         # 4. Speaker picker shows built-in speaker once (never duplicate) and keeps Garage HiFi visible
-        slots = await async_browse_media_items(
-            hass,
-            "speakers",
-            coord.local_speaker,
-            coord.local_speaker,
-            coord.local_speaker,
+        slots = await ma_browse.async_browse_media_items(
+            hass, "speakers", coord.local_speaker, coord.local_speaker, coord.local_speaker
         )
         slot_ids = [s["id"] for s in slots]
         assert coord.local_speaker in slot_ids
@@ -830,12 +754,7 @@ async def test_conflicting_external_ma_player_rejected_healed_and_deduplicated(
         await async_execute_studio_command(
             hass,
             "save_device_config",
-            {
-                "config": {
-                    CONF_DEFAULT_SPEAKER: "media_player.garage_hifi",
-                    CONF_MA_PLAYER_ENTITY: "",
-                }
-            },
+            {"config": {CONF_DEFAULT_SPEAKER: "media_player.garage_hifi", CONF_MA_PLAYER_ENTITY: ""}},
             scope="device",
             coordinator=coord,
         )
@@ -861,9 +780,7 @@ async def test_ma_capability_probe_degraded_repair_and_identity_tightening(
     ma_entry = add_mock_entry(hass, domain="music_assistant", entry_id="ma_probe_entry")
     ma_entry._async_set_state(hass, ConfigEntryState.LOADED, None)
     degraded_mass = SimpleNamespace(
-        players=SimpleNamespace(),
-        player_queues=SimpleNamespace(),
-        music=SimpleNamespace(),
+        players=SimpleNamespace(), player_queues=SimpleNamespace(), music=SimpleNamespace()
     )
     ma_entry.runtime_data = SimpleNamespace(mass=degraded_mass)
 
@@ -882,10 +799,7 @@ async def test_ma_capability_probe_degraded_repair_and_identity_tightening(
     healthy_mass = SimpleNamespace(
         players=SimpleNamespace(get=lambda _pid: None),
         player_queues=SimpleNamespace(
-            get=lambda _pid: None,
-            play_index=noop,
-            delete_item=noop,
-            move_item=noop,
+            get=lambda _pid: None, play_index=noop, delete_item=noop, move_item=noop
         ),
         music=SimpleNamespace(
             set_item_favorite=noop,
@@ -930,16 +844,9 @@ async def test_ma_capability_probe_degraded_repair_and_identity_tightening(
     assert is_latter_compatible_esphome_device(hass, genuine_sw) is True
 
     # 5) Transient MA runtime error creates Repair, then subsequent success auto-clears it
-    failing_fav = AsyncMock(side_effect=RuntimeError("transient MA disconnect"))
-    healthy_mass.music.set_item_favorite = failing_fav
+    healthy_mass.music.set_item_favorite = AsyncMock(side_effect=RuntimeError("transient MA disconnect"))
     assert (
-        await async_set_favorite(
-            hass,
-            None,
-            "library://track/1",
-            target_fav=True,
-            is_current_track=False,
-        )
+        await async_set_favorite(hass, None, "library://track/1", target_fav=True, is_current_track=False)
         is False
     )
     assert ir.async_get(hass).async_get_issue(DOMAIN, ma_capabilities_degraded_issue_id()) is not None
@@ -947,13 +854,7 @@ async def test_ma_capability_probe_degraded_repair_and_identity_tightening(
 
     healthy_mass.music.set_item_favorite = AsyncMock()
     assert (
-        await async_set_favorite(
-            hass,
-            None,
-            "library://track/1",
-            target_fav=True,
-            is_current_track=False,
-        )
+        await async_set_favorite(hass, None, "library://track/1", target_fav=True, is_current_track=False)
         is True
     )
     assert probe_ma_capabilities(hass).runtime_errors == {}

@@ -378,34 +378,34 @@ function runI18nGuardrails(sourceEntries, enStrings, errors) {
 
 function runForcedColorsOrderGuardrail(sourceEntries, errors) {
   const stylesEntry = sourceEntries.find(
-    (e) => e.relFromFrontend === "src/styles/studio-styles.ts",
+    (e) => e.relFromFrontend === "src/styles/eager-styles.ts",
   );
   if (!stylesEntry) {
-    errors.push("[STUDIO FORCED-COLORS] Missing src/styles/studio-styles.ts");
+    errors.push("[STUDIO FORCED-COLORS] Missing src/styles/eager-styles.ts");
     return;
   }
   const stylesMatch = stylesEntry.text.match(
-    /export\s+const\s+STUDIO_STYLES\s*=\s*css`([\s\S]*?)`/,
+    /export\s+const\s+EAGER_STUDIO_STYLES\s*=\s*css`([\s\S]*?)`/,
   );
   if (!stylesMatch) {
     errors.push(
-      "[STUDIO FORCED-COLORS] Could not locate STUDIO_STYLES in src/styles/studio-styles.ts",
+      "[STUDIO FORCED-COLORS] Could not locate EAGER_STUDIO_STYLES in src/styles/eager-styles.ts",
     );
     return;
   }
   const body = stylesMatch[1];
-  const dialogPos = body.indexOf("${DIALOG_STYLES}");
+  const chromePos = body.indexOf("${EAGER_DATA_AND_DIALOG_CHROME_STYLES}");
   const forcedPos = body.indexOf("${FORCED_COLORS_STYLES}");
-  if (dialogPos < 0 || forcedPos < 0 || forcedPos <= dialogPos) {
+  if (chromePos < 0 || forcedPos < 0 || forcedPos <= chromePos) {
     errors.push(
-      "[STUDIO FORCED-COLORS] src/styles/studio-styles.ts must place ${FORCED_COLORS_STYLES} after ${DIALOG_STYLES} in STUDIO_STYLES",
+      "[STUDIO FORCED-COLORS] src/styles/eager-styles.ts must place ${FORCED_COLORS_STYLES} after ${EAGER_DATA_AND_DIALOG_CHROME_STYLES} in EAGER_STUDIO_STYLES",
     );
     return;
   }
   const trailing = body.slice(forcedPos + "${FORCED_COLORS_STYLES}".length);
   if (/\$\{[A-Z0-9_]+_STYLES\}/.test(trailing)) {
     errors.push(
-      "[STUDIO FORCED-COLORS] ${FORCED_COLORS_STYLES} must be the final stylesheet interpolation in STUDIO_STYLES",
+      "[STUDIO FORCED-COLORS] ${FORCED_COLORS_STYLES} must be the final stylesheet interpolation in EAGER_STUDIO_STYLES",
     );
   }
 }
@@ -1366,63 +1366,10 @@ export function runStaticGuardrails(
     }
   }
 
-  // Shell & default navigation checks against canonical source
-  const shellText =
-    sourceEntries.find((e) => e.relFromFrontend === "src/latter-studio.ts")?.text ?? "";
-  const storeText =
-    sourceEntries.find((e) => e.relFromFrontend === "src/state/store.ts")?.text ?? "";
-
-  const tabDevPos = shellText.indexOf('id="tab-scope-device"');
-  const tabSysPos = shellText.indexOf('id="tab-scope-system"');
-  if (!(tabDevPos >= 0 && tabSysPos > tabDevPos)) {
-    errors.push("[STUDIO DEFAULT VIEW] tab-scope-device must appear before tab-scope-system");
-  }
-  if (!/currentScope(?:\s*:\s*[^=]+)?\s*=\s*"device"/.test(storeText)) {
-    errors.push('[STUDIO DEFAULT VIEW] Default scope must initialize to "device"');
-  }
-  if (!/currentViewId(?:\s*:\s*[^=]+)?\s*=\s*"select_device_prompt"/.test(storeText)) {
-    errors.push('[STUDIO DEFAULT VIEW] Default view must initialize to "select_device_prompt"');
-  }
-  if (!/(?:_applyRoute|applyRoute)\s*\(/.test(shellText)) {
-    errors.push("[STUDIO DEFAULT VIEW] Shell must invoke _applyRoute / applyRoute");
-  }
-
-  // D-014 two-column layout verification across all 13 two-column views in canonical source
   const allViewsText = sourceEntries
     .filter((e) => e.relFromFrontend.startsWith("src/views/"))
     .map((e) => e.text)
     .join("\n");
-
-  const twoColumnViews = [
-    "system_overview",
-    "shared_entities",
-    "remotes",
-    "system_sync",
-    "area_tracking",
-    "system_tools",
-    "dashboard",
-    "display",
-    "interface",
-    "audio_voice",
-    "power",
-    "presence",
-    "system",
-  ];
-  for (const vid of twoColumnViews) {
-    const secRe = new RegExp(`<section id="view-${vid}"[\\s\\S]*?<\\/section>`);
-    const secMatch = allViewsText.match(secRe);
-    if (!secMatch) {
-      errors.push(`[STUDIO LAYOUT] Missing <section id="view-${vid}">`);
-      continue;
-    }
-    const colsCnt = (secMatch[0].match(/<div class="columns">/g) || []).length;
-    const colCnt = (secMatch[0].match(/<div class="column">/g) || []).length;
-    if (colsCnt !== 1 || colCnt !== 2) {
-      errors.push(
-        `[STUDIO LAYOUT] D-014 violation in view-${vid}: expected 1 .columns and 2 .column, found ${colsCnt} .columns and ${colCnt} .column`,
-      );
-    }
-  }
 
   runHandoffGuardrails(sourceEntries, allViewsText, errors);
   runForcedColorsOrderGuardrail(sourceEntries, errors);

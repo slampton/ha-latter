@@ -12,6 +12,7 @@ import type { StudioStore } from "../../state/store.js";
 import { CARD_STYLES } from "../../styles/cards.js";
 import { CONTROL_STYLES } from "../../styles/controls.js";
 import { DIALOG_STYLES } from "../../styles/dialogs.js";
+import { EAGER_DATA_AND_DIALOG_CHROME_STYLES } from "../../styles/eager-styles.js";
 import { ISLAND_BASE_STYLES } from "../../styles/island-base.js";
 import { SORTABLE_ITEM_STYLES } from "../../styles/sortable-item-styles.js";
 import { FORCED_COLORS_STYLES } from "../../styles/tokens.js";
@@ -19,6 +20,7 @@ import type { ShortcutItem } from "../../types.js";
 import { fmtNumber, parseBoolPref } from "../../utils/format.js";
 import {
   canPlaceTile,
+  clampInt,
   isCustomHexAccent,
   moveOrSwapTile,
   packLayoutToGrid,
@@ -70,7 +72,6 @@ const activeDragSessions = new WeakMap<StudioStore, PinnedGridDragSession>();
 const suppressClickUntil = new WeakMap<StudioStore, number>();
 const lastPointerTypeByStore = new WeakMap<StudioStore, string>();
 
-const clampInt = (val: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, val));
 const isRtlElement = (el: Element | null): boolean =>
   Boolean(el) && typeof getComputedStyle === "function" && getComputedStyle(el!).direction === "rtl";
 const isCoarseOrNarrowViewport = (): boolean =>
@@ -185,7 +186,7 @@ function formatPinnedEntityLivePreview(store: StudioStore, entityId: string): st
 function resolveTilePresentation(
   store: StudioStore,
   item: ShortcutItem,
-  shortcutEntityMap: ReadonlyMap<string, { id: string; name: string; icon: string }>,
+  shortcutEntityMap: ReadonlyMap<string, { id: string; name: string; icon?: string }>,
   pageTitles: Readonly<Record<string, string>>,
 ): { displayTitle: string; shortMeta: string; liveValue: string; iconSlug: string } {
   if (item.kind === "route") {
@@ -821,10 +822,16 @@ export function renderPinnedGridEditor(store: StudioStore): TemplateResult {
   </div>`;
 }
 
-export const renderPinnedGridModalBody = renderPinnedGridEditor;
-
 export class LatterPinnedGridEditor extends StudioIslandElement {
-  static override styles = [ISLAND_BASE_STYLES, CARD_STYLES, CONTROL_STYLES, SORTABLE_ITEM_STYLES, DIALOG_STYLES, FORCED_COLORS_STYLES];
+  static override styles = [
+    ISLAND_BASE_STYLES,
+    CARD_STYLES,
+    CONTROL_STYLES,
+    SORTABLE_ITEM_STYLES,
+    EAGER_DATA_AND_DIALOG_CHROME_STYLES,
+    DIALOG_STYLES,
+    FORCED_COLORS_STYLES,
+  ];
 
   override disconnectedCallback(): void {
     if (this.store) clearDragSession(this.store);

@@ -95,10 +95,6 @@ function revokeStagedUrls(files: readonly StagedUploadPhoto[]): void {
   }
 }
 
-export function revokeAllStagedPhotoUploads(files: readonly StagedUploadPhoto[]): void {
-  revokeStagedUrls(files);
-}
-
 function cachePhotos(store: StudioStoreContext, photos: readonly PhotoItem[]): void {
   for (const photo of photos) {
     if (photo?.id) store.photoKnownMetaCache.set(photo.id, photo);
@@ -106,7 +102,6 @@ function cachePhotos(store: StudioStoreContext, photos: readonly PhotoItem[]): v
 }
 
 let stagedUploadSeq = 0;
-let activeUploadAbortController: AbortController | null = null;
 let mediaBrowseSeq = 0;
 let photosPageSeq = 0;
 let pickerPageSeq = 0;
@@ -281,17 +276,6 @@ export async function resolvePhotoMetaByIdsOp(
   }
 }
 
-export function abortActivePhotoUploadOp(): void {
-  if (activeUploadAbortController) {
-    activeUploadAbortController.abort();
-    activeUploadAbortController = null;
-  }
-}
-
-export function bumpMediaBrowseSeqOp(): void {
-  mediaBrowseSeq += 1;
-}
-
 export function openPhotoUploadModalOp(
   store: StudioStoreContext,
   options?: {
@@ -381,8 +365,6 @@ export async function uploadAllStagedPhotosOp(store: StudioStoreContext): Promis
   const uploadedIds: string[] = [];
   const colId = modal.collectionId || "";
   const onComplete = modal.onComplete;
-  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-  activeUploadAbortController = controller;
 
   try {
     let completedCount = 0;
@@ -397,7 +379,6 @@ export async function uploadAllStagedPhotosOp(store: StudioStoreContext): Promis
         name: item.name.trim() || deriveBaseName(item.file.name),
         crop: normalizePhotoCrop(item.crop),
         ...(colId ? { collectionId: colId } : {}),
-        ...(controller?.signal ? { signal: controller.signal } : {}),
         onProgress: (pct) => {
           if (pct === store.photoUploadModal.currentPercent) return;
           store.photoUploadModal = { ...store.photoUploadModal, currentPercent: pct };
@@ -437,14 +418,11 @@ export async function uploadAllStagedPhotosOp(store: StudioStoreContext): Promis
     if (store.currentScope === "system" && store.currentViewId === "photos") void loadPhotosPageOp(store, true);
     onComplete?.(uploadedIds);
   } catch (err) {
-    if (controller?.signal.aborted && !store.host.isConnected) return;
     store.photoUploadModal = { ...store.photoUploadModal, uploading: false };
     store.host.requestUpdate();
     if (!isStudioRevMismatchError(err) && !store.studioRevMismatch) {
       store.showToast(formatWsError(err, store.t("photo_upload.upload_failed")), true);
     }
-  } finally {
-    if (activeUploadAbortController === controller) activeUploadAbortController = null;
   }
 }
 

@@ -142,13 +142,6 @@ def _int_or_none(value: object) -> int | None:
     return None
 
 
-def parse_firmware_core_rev(manifest: Mapping[str, object] | None) -> int | None:
-    """Return the parsed integer `core_rev` from a `device_hello` manifest, or `None`."""
-    if not manifest:
-        return None
-    return _int_or_none(manifest.get("core_rev"))
-
-
 def parse_firmware_protocol_rev(manifest: Mapping[str, object] | None) -> int | None:
     """Return the parsed integer `proto_rev` from a `device_hello` manifest, or `None`."""
     if not manifest:

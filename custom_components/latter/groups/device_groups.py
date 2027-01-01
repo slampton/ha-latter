@@ -651,9 +651,9 @@ def seed_group_baseline_from_coordinator(
                 or ""
             ).strip()
         elif k == CONF_THEME_COLOR_HEX:
-            prefs = getattr(coordinator, "prefs", coordinator)
+            cfg = getattr(coordinator, "cfg", coordinator)
             dev_cfg[k] = str(
-                getattr(prefs, "device_custom_color", resolve_behavior_key_value(dev_data, k))
+                getattr(cfg, "device_custom_color", resolve_behavior_key_value(dev_data, k))
                 or "#3898FF"
             ).strip().upper()
         else:
@@ -715,8 +715,8 @@ async def _async_apply_group_to_single_coord_locked(
     applied_count = 0
     if merged != cur_data or wp_override:
         _apply_wallpaper_override_and_timers(coord, merged, wp_override=wp_override)
-        coord.update_device_config(merged, preserve_group=True)
-        await coord.async_apply_options()
+        coord.prefs.update_device_config(merged, preserve_group=True)
+        await coord.prefs.async_apply_options()
         applied_count = len(cleaned)
         coord.async_update_listeners()
     return applied_count

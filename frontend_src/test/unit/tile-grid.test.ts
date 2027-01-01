@@ -41,10 +41,7 @@ import {
   withExplicitLayout,
 } from "../../src/utils/tile-grid.js";
 
-function makeTile(
-  label: string,
-  extra: Partial<ShortcutItem> = {},
-): ShortcutItem {
+function makeTile(label: string, extra: Partial<ShortcutItem> = {}): ShortcutItem {
   return {
     kind: "entity",
     target: `light.${label.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`,
@@ -58,30 +55,35 @@ function makeTile(
   };
 }
 
+function makePageJumpTile(
+  targetPage: string,
+  label: string,
+  extra: Partial<ShortcutItem> = {},
+): ShortcutItem {
+  return {
+    kind: "page",
+    target: targetPage,
+    action: "",
+    label,
+    icon: "mdi:folder-open",
+    confirm: false,
+    badge_style: "",
+    accent: "",
+    ...extra,
+  };
+}
+
 function createPinnedStoreHarness() {
   const { store, wsLog } = createHeadlessStore({
     system_config_rev: 1,
     device_config_rev: 1,
     ble_proxy_count: 0,
     device_groups: [],
+    device_prefs: [],
     catalog: {
       shortcut_entities: [
-        {
-          id: "light.harbor_lamp",
-          name: "Harbor Lamp",
-          domain: "light",
-          device_class: "",
-          icon: "mdi:lamp",
-          area_name: "Harbor Studio",
-        },
-        {
-          id: "scene.evening_focus",
-          name: "Evening Focus",
-          domain: "scene",
-          device_class: "",
-          icon: "mdi:shimmer",
-          area_name: "Harbor Studio",
-        },
+        { id: "light.harbor_lamp", name: "Harbor Lamp", domain: "light", icon: "mdi:lamp", area_name: "Harbor Studio" },
+        { id: "scene.evening_focus", name: "Evening Focus", domain: "scene", icon: "mdi:shimmer", area_name: "Harbor Studio" },
       ],
     },
     capabilities: {
@@ -99,7 +101,6 @@ function createPinnedStoreHarness() {
       pinned_items: [],
       pinned_page_titles: {},
     },
-    device_prefs: [],
   });
   store.hass!.callWS = async <T = unknown>(msg: Record<string, unknown>): Promise<T> => {
     wsLog.push(msg);
@@ -142,7 +143,6 @@ describe("2D Pinned Tile-Grid Solver (utils/tile-grid.ts)", () => {
   });
 
   it("computes true-aspect device screen preview geometry across round, square, watch, portrait, and landscape displays", () => {
-    // Desk 720x720 sharp square (3x3)
     const desk = resolveDeviceScreenPreview({
       is_round: false,
       screen_w: 720,
@@ -151,15 +151,13 @@ describe("2D Pinned Tile-Grid Solver (utils/tile-grid.ts)", () => {
       grid_cols: 3,
       grid_rows: 3,
     });
-    assert.equal(desk.screenW, 720);
-    assert.equal(desk.screenH, 720);
-    assert.equal(desk.frameMaxWidthPx, 440);
-    assert.equal(desk.borderRadiusCss, "var(--studio-grid-bezel-flat-radius)");
-    assert.equal(desk.hasKnownDimensions, true);
+    assert.deepEqual(
+      [desk.screenW, desk.screenH, desk.frameMaxWidthPx, desk.borderRadiusCss, desk.hasKnownDimensions],
+      [720, 720, 440, "var(--studio-grid-bezel-flat-radius)", true],
+    );
     assert.ok(desk.insetXPercent > 3 && desk.insetXPercent < 6);
     assert.ok(desk.insetTopPercent > 12 && desk.insetTopPercent < 17);
 
-    // Pocket 466x466 round (2x3)
     const pocket = resolveDeviceScreenPreview({
       is_round: true,
       screen_w: 466,
@@ -168,16 +166,12 @@ describe("2D Pinned Tile-Grid Solver (utils/tile-grid.ts)", () => {
       grid_cols: 2,
       grid_rows: 3,
     });
-    assert.equal(pocket.isRound, true);
-    assert.equal(pocket.screenW, 466);
-    assert.equal(pocket.screenH, 466);
-    assert.equal(pocket.frameMaxWidthPx, 460);
-    assert.equal(pocket.borderRadiusCss, "50%");
-    assert.equal(pocket.insetTopPercent, 19.0);
-    assert.equal(pocket.insetBottomPercent, 19.0);
+    assert.deepEqual(
+      [pocket.isRound, pocket.screenW, pocket.frameMaxWidthPx, pocket.borderRadiusCss, pocket.insetTopPercent, pocket.insetBottomPercent],
+      [true, 466, 460, "50%", 19.0, 19.0],
+    );
     assert.ok(pocket.insetXPercent > 12 && pocket.insetXPercent < 15);
 
-    // Wrist 410x502 portrait watch with curved corners (corner_r = 116)
     const wrist = resolveDeviceScreenPreview({
       is_round: false,
       screen_w: 410,
@@ -186,13 +180,14 @@ describe("2D Pinned Tile-Grid Solver (utils/tile-grid.ts)", () => {
       grid_cols: 2,
       grid_rows: 3,
     });
-    assert.equal(wrist.screenW, 410);
-    assert.equal(wrist.screenH, 502);
+    assert.deepEqual([wrist.screenW, wrist.screenH, wrist.borderRadiusCss, wrist.insetBottomPercent], [
+      410,
+      502,
+      "28.29% / 23.11%",
+      15.5,
+    ]);
     assert.ok(wrist.frameMaxWidthPx < 370 && wrist.frameMaxWidthPx > 345);
-    assert.equal(wrist.borderRadiusCss, "28.29% / 23.11%");
-    assert.equal(wrist.insetBottomPercent, 15.5);
 
-    // Mobile 480x480 rounded square (corner_r = 76)
     const mobile = resolveDeviceScreenPreview({
       is_round: false,
       screen_w: 480,
@@ -204,7 +199,6 @@ describe("2D Pinned Tile-Grid Solver (utils/tile-grid.ts)", () => {
     assert.equal(mobile.borderRadiusCss, "15.83% / 15.83%");
     assert.equal(mobile.insetBottomPercent, 12.3);
 
-    // Remote 320x480 tall portrait (corner_r = 0)
     const remote = resolveDeviceScreenPreview({
       is_round: false,
       screen_w: 320,
@@ -216,7 +210,6 @@ describe("2D Pinned Tile-Grid Solver (utils/tile-grid.ts)", () => {
     assert.ok(remote.frameMaxWidthPx < 305 && remote.frameMaxWidthPx >= 280);
     assert.equal(remote.borderRadiusCss, "var(--studio-grid-bezel-flat-radius)");
 
-    // 7" Tablet 1024x600 landscape (4x3)
     const tab7 = resolveDeviceScreenPreview({
       is_round: false,
       screen_w: 1024,
@@ -228,11 +221,8 @@ describe("2D Pinned Tile-Grid Solver (utils/tile-grid.ts)", () => {
     assert.equal(tab7.frameMaxWidthPx, 580);
     assert.ok(tab7.insetXPercent > 2 && tab7.insetXPercent < 4);
 
-    // Pre-hello fallback without explicit dimensions
     const fallback = resolveDeviceScreenPreview(undefined);
-    assert.equal(fallback.hasKnownDimensions, false);
-    assert.equal(fallback.screenW, 480);
-    assert.equal(fallback.screenH, 480);
+    assert.deepEqual([fallback.hasKnownDimensions, fallback.screenW, fallback.screenH], [false, 480, 480]);
   });
 
   it("sanitizes and normalizes per-page titles safely", () => {
@@ -502,28 +492,8 @@ describe("2D Pinned Tile-Grid Solver (utils/tile-grid.ts)", () => {
 
   it("shifts and prunes kind='page' jump tiles on deletePageAndShift and enforces kind='page' / read-only confirm rules", () => {
     const items: ShortcutItem[] = [
-      {
-        kind: "page",
-        target: "1",
-        action: "",
-        label: "Jump P1",
-        icon: "mdi:folder-open",
-        confirm: false,
-        page: 0,
-        col: 0,
-        row: 0,
-      },
-      {
-        kind: "page",
-        target: "2",
-        action: "",
-        label: "Jump P2",
-        icon: "mdi:folder-open",
-        confirm: false,
-        page: 0,
-        col: 1,
-        row: 0,
-      },
+      makePageJumpTile("1", "Jump P1", { page: 0, col: 0, row: 0 }),
+      makePageJumpTile("2", "Jump P2", { page: 0, col: 1, row: 0 }),
       makeTile("P1Tile", { page: 1, col: 0, row: 0 }),
       makeTile("P2Tile", { page: 2, col: 0, row: 0 }),
     ];
@@ -714,33 +684,9 @@ describe("Studio Pinned Grid Controller Operations (shortcuts-ops.ts)", () => {
     // 2. reorderPinnedPages remaps tiles, titles, AND kind === "page" jump targets
     const multiPageItems: ShortcutItem[] = [
       makeTile("P0 Tile", { page: 0, col: 0, row: 0, accent: "#38BDF8" }),
-      {
-        kind: "page",
-        target: "2",
-        action: "",
-        label: "Jump P2",
-        icon: "mdi:folder-open",
-        confirm: false,
-        badge_style: "",
-        accent: "",
-        page: 0,
-        col: 1,
-        row: 0,
-      },
+      makePageJumpTile("2", "Jump P2", { page: 0, col: 1, row: 0 }),
       makeTile("P1 Tile", { page: 1, col: 0, row: 0 }),
-      {
-        kind: "page",
-        target: "0",
-        action: "",
-        label: "Back P0",
-        icon: "mdi:home",
-        confirm: false,
-        badge_style: "",
-        accent: "",
-        page: 2,
-        col: 0,
-        row: 0,
-      },
+      makePageJumpTile("0", "Back P0", { icon: "mdi:home", page: 2, col: 0, row: 0 }),
     ];
     const multiTitles = { "0": "Zero", "1": "One", "2": "Two" };
     // Move page 0 -> 2: old [0, 1, 2] becomes [1, 2, 0] (0->2, 1->0, 2->1)

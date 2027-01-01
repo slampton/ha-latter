@@ -18,7 +18,6 @@ export type StudioPermission =
   | "photos.write" | "intercom.test" | "security.admin" | "privacy.shielded";
 
 export type ActorRole = "msp_admin" | "admin" | "member" | "guest";
-export type PrivacyScope = "standard" | "perimeter_checked" | "sensitive_admin" | "privacy_shielded";
 
 export interface StudioSiteInfo { id: string; name: string; is_default?: boolean; device_count?: number; }
 export interface StudioSessionInfo { role: ActorRole; permissions: StudioPermission[]; sites: StudioSiteInfo[]; active_site_id: string; }
@@ -108,9 +107,9 @@ export interface ShortcutEntityOption {
   id: string;
   name: string;
   domain: string;
-  device_class: string;
-  icon: string;
-  area_name: string;
+  device_class?: string;
+  icon?: string;
+  area_name?: string;
 }
 
 interface EntityCatalog {
@@ -654,7 +653,6 @@ export interface StudioStatePayload {
   discovered_latter_devices?: DiscoveredLatterDevice[];
   ignored_latter_devices?: DiscoveredLatterDevice[];
   discovered_ble_devices: DiscoveredBleCandidate[];
-  system_controls?: SharedControlItem[];
   device_groups: DeviceGroup[];
   system_config: SystemConfig;
   has_security_pin?: boolean;

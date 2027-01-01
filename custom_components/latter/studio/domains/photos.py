@@ -391,7 +391,7 @@ async def _prune_coordinator_pools(
                 changed = True
         if changed:
             if merged != coord.device_data:
-                coord.update_device_config(merged, mark_applied=True)
+                coord.prefs.update_device_config(merged, mark_applied=True)
             visuals.bind_wallpaper_cycle_timer()
             visuals.bind_screensaver_cycle_timer()
             coord.async_notify_listeners()

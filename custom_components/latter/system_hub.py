@@ -259,7 +259,7 @@ class LatterSystemHub:
                     coord.transport.url_signer.async_prime_lan_base_url(),
                     f"latter_lan_url_{coord.device_slug}",
                 )
-                coord.invalidate_domains(
+                coord.domain_cache.invalidate(
                     "device_media_urls", "cameras_catalog", "active_media"
                 )
 
@@ -743,7 +743,7 @@ class LatterSystemHub:
                 await shutdown_calls()
         for coord in list(self.coordinators.values()):
             coord.transport.update_hmac_secret(new_secret)
-            coord.force_republish_all_domains()
+            coord.domain_cache.force_republish_all()
             if not getattr(coord, "is_ble_tag", False):
                 coord.transport.refresh_pin_session_key()
         notify_studio_subscribers(self.hass)

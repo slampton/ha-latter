@@ -1004,6 +1004,62 @@ class DomainPayloadPacker:
             return True
         return len(self._envelope(rev, data_obj).encode("utf-8")) <= max_bytes
 
+    def _pack_chunked_list(
+        self,
+        domain: str,
+        digest_obj: Any,
+        items: list[Mapping[str, Any]],
+        *,
+        items_key: str,
+        max_chunks: int,
+        chunk_size: int,
+        trunc_context: str,
+        total_key: str = "",
+        chunk0_extras: Mapping[str, Any] | None = None,
+    ) -> tuple[int, tuple[str, ...]]:
+        eff_chunk = max(1, int(chunk_size))
+        digest = hashlib.sha256(encode_proto_json(digest_obj).encode("utf-8")).hexdigest()[:16]
+        cur_rev = self._bump_or_keep_rev(domain, digest)
+        extras = dict(chunk0_extras) if chunk0_extras else {}
+
+        buckets: list[list[Mapping[str, Any]]] = [[]]
+        dropped = 0
+        for rec in items:
+            cidx = len(buckets) - 1
+            cur_bucket = buckets[cidx]
+            probe: dict[str, Any] = {
+                "chunk_index": cidx,
+                "chunk_count": max_chunks,
+                **({total_key: len(items)} if total_key else {}),
+                items_key: [*cur_bucket, rec],
+            }
+            if cidx == 0 and extras:
+                probe.update(extras)
+            if len(cur_bucket) < eff_chunk and self._fits_domain_budget(domain, cur_rev, probe):
+                cur_bucket.append(rec)
+            elif len(buckets) >= max_chunks:
+                dropped += 1
+            else:
+                buckets.append([rec])
+
+        if dropped > 0:
+            record_proto_truncation(trunc_context, dropped)
+        eff_total = sum(len(b) for b in buckets)
+        chunk_count = len(buckets)
+        frames: list[str] = []
+        for cidx, chunk_slice in enumerate(buckets):
+            data_obj: dict[str, Any] = {
+                "chunk_index": cidx,
+                "chunk_count": chunk_count,
+                **({total_key: eff_total} if total_key else {}),
+            }
+            if cidx == 0 and extras:
+                data_obj.update(extras)
+            if chunk_slice:
+                data_obj[items_key] = chunk_slice
+            frames.append(self._envelope(cur_rev, data_obj))
+        return cur_rev, tuple(frames)
+
     def pack_shortcuts(
         self,
         dock_records: Sequence[Mapping[str, Any]],
@@ -1013,62 +1069,25 @@ class DomainPayloadPacker:
         chunk_size: int = SHORTCUTS_CHUNK_SIZE,
     ) -> tuple[int, tuple[str, ...]]:
         """Pack byte-budgeted chunked `shortcuts` frames sharing one content-hashed revision."""
-        eff_chunk_size = max(1, int(chunk_size))
         dock_list = list(dock_records)
         pinned_list = list(pinned_records)
         titles_dict = dict(pinned_page_titles) if pinned_page_titles else {}
-        digest_src = encode_proto_json({"dk": dock_list, "pn": pinned_list, "pt": titles_dict})
-        digest = hashlib.sha256(digest_src.encode("utf-8")).hexdigest()[:16]
-        cur_rev = self._bump_or_keep_rev("shortcuts", digest)
-
-        chunk_pinned_lists: list[list[Mapping[str, Any]]] = [[]]
-        dropped_pinned = 0
-        for rec in pinned_list:
-            cur_idx = len(chunk_pinned_lists) - 1
-            cur_bucket = chunk_pinned_lists[cur_idx]
-            cand_bucket = [*cur_bucket, rec]
-            probe: dict[str, Any] = {
-                "chunk_index": cur_idx,
-                "chunk_count": SHORTCUTS_MAX_CHUNKS,
-                "pinned_total": len(pinned_list),
-                "pinned_items": cand_bucket,
-            }
-            if cur_idx == 0:
-                if dock_list:
-                    probe["dock_items"] = dock_list
-                if titles_dict:
-                    probe["pinned_page_titles"] = titles_dict
-            if (
-                len(cur_bucket) < eff_chunk_size
-                and self._fits_domain_budget("shortcuts", cur_rev, probe)
-            ):
-                cur_bucket.append(rec)
-                continue
-            if len(chunk_pinned_lists) >= SHORTCUTS_MAX_CHUNKS:
-                dropped_pinned += 1
-                continue
-            chunk_pinned_lists.append([rec])
-
-        if dropped_pinned > 0:
-            record_proto_truncation("shortcuts.items", dropped_pinned)
-        pinned_total = sum(len(b) for b in chunk_pinned_lists)
-        chunk_count = len(chunk_pinned_lists)
-        frames: list[str] = []
-        for chunk_idx, chunk_slice in enumerate(chunk_pinned_lists):
-            data_obj: dict[str, Any] = {
-                "chunk_index": chunk_idx,
-                "chunk_count": chunk_count,
-                "pinned_total": pinned_total,
-            }
-            if chunk_idx == 0:
-                if dock_list:
-                    data_obj["dock_items"] = dock_list
-                if titles_dict:
-                    data_obj["pinned_page_titles"] = titles_dict
-            if chunk_slice:
-                data_obj["pinned_items"] = chunk_slice
-            frames.append(self._envelope(cur_rev, data_obj))
-        return cur_rev, tuple(frames)
+        extras: dict[str, Any] = {}
+        if dock_list:
+            extras["dock_items"] = dock_list
+        if titles_dict:
+            extras["pinned_page_titles"] = titles_dict
+        return self._pack_chunked_list(
+            "shortcuts",
+            {"dk": dock_list, "pn": pinned_list, "pt": titles_dict},
+            pinned_list,
+            items_key="pinned_items",
+            max_chunks=SHORTCUTS_MAX_CHUNKS,
+            chunk_size=chunk_size,
+            trunc_context="shortcuts.items",
+            total_key="pinned_total",
+            chunk0_extras=extras,
+        )
 
     def pack_home_hub_catalog(
         self,
@@ -1197,67 +1216,22 @@ class DomainPayloadPacker:
         chunk_size: int = CAMERAS_CHUNK_SIZE,
     ) -> tuple[int, tuple[str, ...]]:
         """Pack byte-budgeted chunked `cameras_catalog` frames sharing one content-hashed revision."""
-        eff_chunk = max(1, int(chunk_size))
         snap_s = clean_proto_text(camera_snapshot_url)
         stream_s = clean_proto_text(camera_stream_url)
         grid_s = clean_proto_text(camera_grid_url)
         cams_list = list(cameras_summary)
         replies_list = list(doorbell_reply_phrases) if doorbell_reply_phrases else []
         ss_obj = self._normalize_screensaver_cameras_obj(screensaver_cameras)
-        chunk0_extras = self._cameras_chunk0_extras(
-            snap_s, stream_s, grid_s, replies_list, ss_obj
+        return self._pack_chunked_list(
+            "cameras_catalog",
+            {"sn": snap_s, "st": stream_s, "gr": grid_s, "cs": cams_list, "dr": replies_list, "sc": ss_obj},
+            cams_list,
+            items_key="cameras_summary",
+            max_chunks=CAMERAS_MAX_CHUNKS,
+            chunk_size=chunk_size,
+            trunc_context="cameras_catalog.summary",
+            chunk0_extras=self._cameras_chunk0_extras(snap_s, stream_s, grid_s, replies_list, ss_obj),
         )
-        digest_src = encode_proto_json(
-            {
-                "sn": snap_s,
-                "st": stream_s,
-                "gr": grid_s,
-                "cs": cams_list,
-                "dr": replies_list,
-                "sc": ss_obj,
-            }
-        )
-        digest = hashlib.sha256(digest_src.encode("utf-8")).hexdigest()[:16]
-        cur_rev = self._bump_or_keep_rev("cameras_catalog", digest)
-
-        chunk_cams: list[list[Mapping[str, Any]]] = [[]]
-        dropped = 0
-        for rec in cams_list:
-            cidx = len(chunk_cams) - 1
-            cur_bucket = chunk_cams[cidx]
-            cand_bucket = [*cur_bucket, rec]
-            probe: dict[str, Any] = {
-                "chunk_index": cidx,
-                "chunk_count": CAMERAS_MAX_CHUNKS,
-                "cameras_summary": cand_bucket,
-            }
-            if cidx == 0:
-                probe.update(chunk0_extras)
-            if len(cur_bucket) < eff_chunk and self._fits_domain_budget(
-                "cameras_catalog", cur_rev, probe
-            ):
-                cur_bucket.append(rec)
-                continue
-            if len(chunk_cams) >= CAMERAS_MAX_CHUNKS:
-                dropped += 1
-                continue
-            chunk_cams.append([rec])
-
-        if dropped > 0:
-            record_proto_truncation("cameras_catalog.summary", dropped)
-        chunk_count = len(chunk_cams)
-        frames: list[str] = []
-        for cidx, chunk_slice in enumerate(chunk_cams):
-            data_obj: dict[str, Any] = {
-                "chunk_index": cidx,
-                "chunk_count": chunk_count,
-            }
-            if cidx == 0:
-                data_obj.update(chunk0_extras)
-            if chunk_slice:
-                data_obj["cameras_summary"] = chunk_slice
-            frames.append(self._envelope(cur_rev, data_obj))
-        return cur_rev, tuple(frames)
 
     def pack_remote_catalog(
         self,
@@ -1266,48 +1240,17 @@ class DomainPayloadPacker:
         chunk_size: int = REMOTE_CHUNK_SIZE,
     ) -> tuple[int, tuple[str, ...]]:
         """Pack byte-budgeted chunked `remote_catalog` frames sharing one content-hashed revision."""
-        eff_chunk = max(1, int(chunk_size))
         slots_list = list(slots_meta)
-        digest = hashlib.sha256(encode_proto_json(slots_list).encode("utf-8")).hexdigest()[:16]
-        cur_rev = self._bump_or_keep_rev("remote_catalog", digest)
-
-        chunk_slots: list[list[Mapping[str, Any]]] = [[]]
-        dropped = 0
-        for rec in slots_list:
-            cidx = len(chunk_slots) - 1
-            cur_bucket = chunk_slots[cidx]
-            cand_bucket = [*cur_bucket, rec]
-            probe: dict[str, Any] = {
-                "chunk_index": cidx,
-                "chunk_count": REMOTE_MAX_CHUNKS,
-                "total_count": len(slots_list),
-                "slots_meta": cand_bucket,
-            }
-            if len(cur_bucket) < eff_chunk and self._fits_domain_budget(
-                "remote_catalog", cur_rev, probe
-            ):
-                cur_bucket.append(rec)
-                continue
-            if len(chunk_slots) >= REMOTE_MAX_CHUNKS:
-                dropped += 1
-                continue
-            chunk_slots.append([rec])
-
-        if dropped > 0:
-            record_proto_truncation("remote_catalog.slots", dropped)
-        total_count = sum(len(b) for b in chunk_slots)
-        chunk_count = len(chunk_slots)
-        frames: list[str] = []
-        for cidx, chunk_slice in enumerate(chunk_slots):
-            data_obj: dict[str, Any] = {
-                "chunk_index": cidx,
-                "chunk_count": chunk_count,
-                "total_count": total_count,
-            }
-            if chunk_slice:
-                data_obj["slots_meta"] = chunk_slice
-            frames.append(self._envelope(cur_rev, data_obj))
-        return cur_rev, tuple(frames)
+        return self._pack_chunked_list(
+            "remote_catalog",
+            slots_list,
+            slots_list,
+            items_key="slots_meta",
+            max_chunks=REMOTE_MAX_CHUNKS,
+            chunk_size=chunk_size,
+            trunc_context="remote_catalog.slots",
+            total_key="total_count",
+        )
 
     def pack_icon_pack(
         self,

@@ -91,7 +91,7 @@ class IntercomSession:
         self.alert_camera_entity = ""
         self.alert_camera_url = ""
         self.alert_camera_expires_mono = 0.0
-        await self._coord.async_send_device_command("dismiss_ringing")
+        await self._coord.transport.async_send_device_command("dismiss_ringing")
 
     @callback
     def async_dispatch_notification(

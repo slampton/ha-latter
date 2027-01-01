@@ -149,11 +149,11 @@ def _person_owns_area_attribution(
         primary = resolve_person_primary_coordinator(
             hass, person_entity, coordinators=all_coords
         )
-        if primary is None or primary.is_device_away():
+        if primary is None or primary.presence.is_device_away():
             cache[p_low] = ""
         else:
             cache[p_low] = str(
-                primary.get_current_area_and_distance()[1].get("area_id") or ""
+                primary.presence.get_current_area_and_distance()[1].get("area_id") or ""
             )
     return cache[p_low] == area_id
 
@@ -187,7 +187,7 @@ def _collect_area_tracker_occupants(
             continue
         slug = tracker.raw_slug
         coord = resolved_coords.get(slug)
-        if coord is not None and coord.is_device_away():
+        if coord is not None and coord.presence.is_device_away():
             continue
         occupants.append(slug)
         p_ent = (
@@ -607,11 +607,10 @@ class LatterBleFabric:
             if tracker.is_away:
                 continue
             coord = coord_by_slug.get(tracker.raw_slug)
-            if coord is None or coord.is_device_away():
+            presence = getattr(coord, "presence", coord) if coord is not None else None
+            if presence is None or presence.is_device_away():
                 continue
-            p_ent = str(
-                getattr(getattr(coord, "presence", coord), "assigned_person", "") or ""
-            ).strip()
+            p_ent = str(getattr(presence, "assigned_person", "") or "").strip()
             if not p_ent.startswith("person."):
                 continue
             dist_m = tracker.filtered_distance_for_scanner(norm_mac, eval_now)

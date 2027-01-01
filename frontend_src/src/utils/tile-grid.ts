@@ -83,7 +83,7 @@ export interface ResolvedTileGridLayout {
   hasReflow: boolean;
 }
 
-function clampInt(val: number, lo: number, hi: number): number {
+export function clampInt(val: number, lo: number, hi: number): number {
   return Number.isFinite(val) ? Math.max(lo, Math.min(hi, Math.trunc(val))) : lo;
 }
 

@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 import io
 from types import SimpleNamespace
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 from aiohttp import MultipartReader
 from homeassistant.config_entries import ConfigEntryState
@@ -16,7 +16,10 @@ from homeassistant.helpers import device_registry as dr
 from multidict import CIMultiDict
 from PIL import Image
 
-from custom_components.latter.cameras.transcode import inspect_jpeg_header
+from custom_components.latter.cameras.transcode import (
+    compute_grid_cell_size,
+    inspect_jpeg_header,
+)
 from tests.helpers.ble_and_ws import make_jpeg_bytes
 from tests.helpers.ha_setup import add_mock_entry, register_device, register_entity
 
@@ -29,9 +32,7 @@ def make_mock_request(
 ) -> Any:
     """Construct a lightweight `aiohttp.web.Request` stub from `url`, `remote`, and `headers`."""
     parsed = urlsplit(url)
-    query = {
-        k: v[0] for k, v in parse_qs(parsed.query, keep_blank_values=True).items()
-    }
+    query = {k: v[0] for k, v in parse_qs(parsed.query, keep_blank_values=True).items()}
     return SimpleNamespace(
         query=query,
         headers=CIMultiDict(headers or ()),
@@ -113,11 +114,7 @@ class MultipartPartMock:
         if self._oversize_chunks > 0:
             self._oversize_chunks -= 1
             return b"\xff" * size
-        buf = (
-            self._file_bytes
-            if self._file_bytes is not None
-            else self._text_val.encode("utf-8")
-        )
+        buf = self._file_bytes if self._file_bytes is not None else self._text_val.encode("utf-8")
         if self._offset >= len(buf):
             return b""
         chunk = buf[self._offset : self._offset + size]
@@ -159,9 +156,7 @@ class MultipartRequestMock:
         is_admin: bool | None = True,
         content_length: int | None = None,
     ) -> None:
-        self._user = (
-            SimpleNamespace(is_admin=is_admin) if is_admin is not None else None
-        )
+        self._user = SimpleNamespace(is_admin=is_admin) if is_admin is not None else None
         self._parts = parts
         self.query = query or {}
         self.content_length = content_length
@@ -186,22 +181,30 @@ class FakeFfmpegStdout:
         *,
         stall_after: bool = False,
         stall_event: asyncio.Event | None = None,
+        read_gate: asyncio.Event | None = None,
         on_read: Callable[[], None] | None = None,
     ) -> None:
         self._chunks = list(chunks)
         self._stall_after = stall_after
         self._stall_event = stall_event
+        self._read_gate = read_gate
         self._on_read = on_read
         self._closed = False
         self._gate = asyncio.Event()
 
     def close(self) -> None:
         self._closed = True
+        if self._read_gate is not None:
+            self._read_gate.set()
         self._gate.set()
 
     async def read(self, _n: int = 32768) -> bytes:
         if self._on_read is not None:
             self._on_read()
+        if self._read_gate is not None and not self._closed:
+            await self._read_gate.wait()
+            if self._closed:
+                return b""
         if self._chunks:
             if self._stall_after:
                 await asyncio.sleep(0.001)
@@ -225,14 +228,20 @@ class FakeFfmpegSubproc:
         returncode: int | None = None,
         hang_terminate: bool = False,
         raise_lookup: bool = False,
+        raise_kill_lookup: bool = False,
         stall_event: asyncio.Event | None = None,
+        read_gate: asyncio.Event | None = None,
         on_read: Callable[[], None] | None = None,
+        wait_delay_s: float = 0.0,
+        on_wait_done: asyncio.Event | None = None,
+        cancel_first_wait: bool = False,
     ) -> None:
         self.stdout: FakeFfmpegStdout | None = (
             FakeFfmpegStdout(
                 chunks or [],
                 stall_after=stall_after,
                 stall_event=stall_event,
+                read_gate=read_gate,
                 on_read=on_read,
             )
             if has_stdout
@@ -241,8 +250,13 @@ class FakeFfmpegSubproc:
         self.returncode = returncode
         self.terminated = False
         self.killed = False
+        self.wait_calls = 0
         self._hang_terminate = hang_terminate
         self._raise_lookup = raise_lookup
+        self._raise_kill_lookup = raise_kill_lookup
+        self._wait_delay_s = wait_delay_s
+        self._on_wait_done = on_wait_done
+        self._cancel_first_wait = cancel_first_wait
         self._wait_gate = asyncio.Event()
 
     def terminate(self) -> None:
@@ -251,19 +265,33 @@ class FakeFfmpegSubproc:
         self.terminated = True
         if self.stdout is not None:
             self.stdout.close()
-        if not self._hang_terminate:
+        if not self._hang_terminate and self._wait_delay_s <= 0.0 and not self._cancel_first_wait:
             self.returncode = 0
             self._wait_gate.set()
 
     def kill(self) -> None:
         self.killed = True
         self.terminated = True
+        if self._raise_kill_lookup:
+            raise ProcessLookupError("process already exited")
         self.returncode = -9
         if self.stdout is not None:
             self.stdout.close()
         self._wait_gate.set()
 
     async def wait(self) -> int:
+        self.wait_calls += 1
+        if self._cancel_first_wait and self.wait_calls == 1:
+            raise asyncio.CancelledError
+        if self._wait_delay_s > 0.0 and self.returncode is None:
+            try:
+                await asyncio.sleep(self._wait_delay_s)
+            finally:
+                if self.returncode is None:
+                    self.returncode = 0
+                if self._on_wait_done is not None:
+                    self._on_wait_done.set()
+            return self.returncode
         if self.returncode is not None:
             return self.returncode
         if self._hang_terminate:
@@ -271,6 +299,183 @@ class FakeFfmpegSubproc:
             return self.returncode if self.returncode is not None else 0
         self.returncode = 0
         return 0
+
+
+class MockHttpStreamContent:
+    """Async chunked `aiohttp.ClientResponse.content` double."""
+
+    def __init__(
+        self,
+        payload: bytes = b"",
+        *,
+        chunks: list[bytes] | None = None,
+    ) -> None:
+        self._payload = payload
+        self._chunks = list(chunks) if chunks is not None else None
+
+    async def iter_chunked(self, size: int = 65536) -> AsyncIterator[bytes]:
+        if self._chunks is not None:
+            for chunk in self._chunks:
+                yield chunk
+            return
+        for idx in range(0, len(self._payload), size):
+            yield self._payload[idx : idx + size]
+
+
+class MockHttpResponse:
+    """Async context-manager `aiohttp.ClientResponse` double supporting `read`, `json`, and `content.iter_chunked`."""
+
+    def __init__(
+        self,
+        *,
+        status: int = 200,
+        body: bytes = b"",
+        chunks: list[bytes] | None = None,
+        json_data: Any = None,
+        content_length: int | None = None,
+    ) -> None:
+        self.status = status
+        self._body = b"".join(chunks) if (chunks is not None and not body) else body
+        self._json_data = json_data
+        self.content_length = content_length
+        self.content = MockHttpStreamContent(self._body, chunks=chunks)
+
+    async def __aenter__(self) -> MockHttpResponse:
+        return self
+
+    async def __aexit__(self, *_exc: Any) -> None:
+        return None
+
+    async def read(self) -> bytes:
+        return self._body
+
+    async def json(self) -> Any:
+        return self._json_data
+
+
+class CapturingStreamResponse:
+    """In-memory `aiohttp.web.StreamResponse` double capturing streamed MJPEG/WAV chunks."""
+
+    def __init__(self, *, status: int = 200, headers: dict[str, str] | None = None) -> None:
+        self.status = status
+        self.headers = dict(headers or {})
+        self._chunks: list[bytes] = []
+
+    @property
+    def body(self) -> bytes:
+        return b"".join(self._chunks)
+
+    async def prepare(self, _request: Any) -> CapturingStreamResponse:
+        return self
+
+    async def write(self, data: bytes) -> None:
+        self._chunks.append(bytes(data))
+
+    async def write_eof(self) -> None:
+        return None
+
+
+class StubIntercomWs:
+    """Minimal WebSocket double for `CallHub.attach_ws` / `detach_ws` lifecycle tests."""
+
+    def __init__(self) -> None:
+        self.closed = False
+        self.sent_bytes: list[bytes] = []
+
+    async def send_bytes(self, payload: bytes) -> None:
+        self.sent_bytes.append(bytes(payload))
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+async def no_mjpeg_stream(*_args: Any, **_kwargs: Any) -> None:
+    """Stub `camera.async_get_mjpeg_stream` returning `None` to exercise snapshot fallback."""
+    return None
+
+
+async def idle_doorbell_rx_loop(bridge: Any, _cmd: Any) -> None:
+    """Park `DoorbellBridge._async_rx_loop` until `_stop_event` fires."""
+    await bridge._stop_event.wait()
+
+
+def measure_grid_tile_bbox(grid_jpeg: bytes, out_w: int, out_h: int, quad_idx: int) -> tuple[int, int] | None:
+    """Return `(tile_w, tile_h)` of a bright green `(20, 240, 20)` tile inside quadrant `quad_idx`, or `None`."""
+    cell_w, cell_h = compute_grid_cell_size(out_w, out_h)
+    margin_x = max(0, (out_w - (cell_w * 2 + 2)) // 2)
+    margin_y = max(0, (out_h - (cell_h * 2 + 2)) // 2)
+    qx = margin_x + (quad_idx % 2) * (cell_w + 2)
+    qy = margin_y + (quad_idx // 2) * (cell_h + 2)
+    with Image.open(io.BytesIO(grid_jpeg)) as im:
+        crop = im.convert("RGB").crop((qx, qy, qx + cell_w, qy + cell_h))
+        r_ch, g_ch, _b_ch = crop.split()
+        mask = Image.eval(
+            Image.composite(
+                g_ch,
+                Image.new("L", crop.size, 0),
+                r_ch.point(lambda p: 255 if p < 100 else 0),
+            ),
+            lambda p: 255 if p > 150 else 0,
+        )
+        bbox = mask.getbbox()
+    if bbox is None:
+        return None
+    return bbox[2] - bbox[0], bbox[3] - bbox[1]
+
+
+def extract_url_sig(url: str) -> str:
+    """Extract the `sig` query parameter from a signed Latter HTTP URL."""
+    return parse_qs(urlsplit(url).query)["sig"][0]
+
+
+def mint_camera_preview_url(
+    signer_or_owner: Any,
+    entity_id: str,
+    *,
+    target_device: str = "system",
+    width: int | None = None,
+    height: int | None = None,
+    shape: str | None = None,
+    rot: int = 0,
+    fit: str = "contain",
+    query_width: int | None = None,
+    query_height: int | None = None,
+    query_rot: int | None = None,
+    query_fit: str | None = None,
+    sig_override: str | None = None,
+) -> str:
+    """Mint a signed `/api/latter/camera/<target_device>` snapshot/preview URL for tests."""
+    is_sys = target_device == "system"
+    w = (320 if is_sys else 466) if width is None else width
+    h = (180 if is_sys else 466) if height is None else height
+    shp = ("square" if is_sys else "circle") if shape is None else shape
+    signer = getattr(
+        signer_or_owner,
+        "url_signer",
+        getattr(signer_or_owner, "transport", signer_or_owner),
+    )
+    sig = (
+        sig_override
+        if sig_override is not None
+        else signer.sign_payload_resource(f"camera:{entity_id}|{w}|{h}|{shp}|{rot}|{fit}")
+    )
+    params: list[str] = [f"entity_id={quote(entity_id, safe='._-')}"]
+    qw = query_width if query_width is not None else (None if is_sys and width is None else w)
+    qh = query_height if query_height is not None else (None if is_sys and height is None else h)
+    if qw is not None:
+        params.append(f"w={qw}")
+    if qh is not None:
+        params.append(f"h={qh}")
+    if not is_sys or shape is not None:
+        params.append(f"shape={shp}")
+    qr = query_rot if query_rot is not None else (rot if rot else None)
+    qf = query_fit if query_fit is not None else (fit if fit != "contain" else None)
+    if qr is not None:
+        params.append(f"rot={qr}")
+    if qf is not None:
+        params.append(f"fit={qf}")
+    params.append(f"sig={sig}")
+    return f"/api/latter/camera/{target_device}?{'&'.join(params)}"
 
 
 def seed_music_assistant(
@@ -282,9 +487,7 @@ def seed_music_assistant(
     mac: str = "aa:bb:cc:dd:ee:01",
     with_runtime_mass: bool = True,
     queue_items: list[dict[str, Any]] | None = None,
-    supported_features: int = (
-        1 | 2 | 4 | 8 | 16 | 32 | 1024 | 16384 | 32768 | 262144 | 524288
-    ),
+    supported_features: int = (1 | 2 | 4 | 8 | 16 | 32 | 1024 | 16384 | 32768 | 262144 | 524288),
 ) -> tuple[Any, SimpleNamespace | None]:
     """Register a loaded Music Assistant config entry, linked entity, and optional `mass` runtime client."""
     ma_entry = add_mock_entry(
@@ -332,9 +535,7 @@ def seed_music_assistant(
             current_index=1,
             shuffle_enabled=False,
             repeat_mode=SimpleNamespace(value="off"),
-            current_item=(
-                q_list[1] if len(q_list) > 1 else (q_list[0] if q_list else None)
-            ),
+            current_item=(q_list[1] if len(q_list) > 1 else (q_list[0] if q_list else None)),
         )
         player_queues = SimpleNamespace(
             play_index=_play_index,
@@ -464,9 +665,7 @@ def seed_ma_player(
                 "media_album_name": "Dirt",
                 "media_content_id": "library://track/843",
                 "media_content_type": "music",
-                "supported_features": (
-                    1 | 2 | 4 | 8 | 16 | 32 | 1024 | 16384 | 262144 | 524288
-                ),
+                "supported_features": (1 | 2 | 4 | 8 | 16 | 32 | 1024 | 16384 | 262144 | 524288),
             }
         )
     if extra_attrs is not None:
@@ -475,16 +674,129 @@ def seed_ma_player(
     return ma_entry
 
 
+def seed_esphome_speaker(
+    hass: Any,
+    *,
+    entity_id: str = "media_player.desk_speaker_music",
+    mac: str = "aa:bb:cc:dd:ee:11",
+    slug: str = "desk_speaker",
+    device_name: str = "Desk Speaker",
+    state: str = "idle",
+    extra_attrs: Mapping[str, Any] | None = None,
+) -> Any:
+    """Register a bound ESPHome device and `media_player` entity."""
+    entry_id = f"esp_entry_{slug}"
+    esp_entry = hass.config_entries.async_get_entry(entry_id)
+    if esp_entry is None:
+        esp_entry = add_mock_entry(
+            hass,
+            domain="esphome",
+            title=device_name,
+            entry_id=entry_id,
+            data={"device_name": slug},
+            version=1,
+        )
+    esp_dev = register_device(
+        hass,
+        config_entry_id=esp_entry.entry_id,
+        entry_domain="esphome",
+        connections={(dr.CONNECTION_NETWORK_MAC, mac)},
+        identifiers={("esphome", mac)},
+        name=device_name,
+        manufacturer="Latter",
+    )
+    register_entity(
+        hass,
+        entity_id,
+        platform="esphome",
+        device_id=esp_dev.id,
+        config_entry=esp_entry,
+        unique_id=f"{slug}_music_uid",
+        original_name="Music",
+    )
+    hass.states.async_set(
+        entity_id,
+        state,
+        {
+            "friendly_name": f"{device_name} Music",
+            "volume_level": 0.5,
+            **(dict(extra_attrs) if extra_attrs else {}),
+        },
+    )
+    return esp_entry
+
+
+def make_ma_library_handler(
+    routes: Mapping[tuple[str, str], list[dict[str, Any]]] | Callable[[Any], list[dict[str, Any]]],
+    *,
+    favorites: Mapping[str, list[dict[str, Any]]] | None = None,
+    calls_out: list[dict[str, Any]] | None = None,
+) -> Callable[[Any], dict[str, Any]]:
+    """Build a declarative `music_assistant.get_library` service handler."""
+
+    def _handler(call: Any) -> dict[str, Any]:
+        if calls_out is not None:
+            calls_out.append(dict(call.data))
+        if callable(routes):
+            return {"items": list(routes(call))}
+        mtype = str(call.data.get("media_type") or "")
+        if call.data.get("favorite") is True and favorites is not None:
+            return {"items": list(favorites.get(mtype, []))}
+        search = str(call.data.get("search") or "").strip().lower()
+        items = routes.get((mtype, search))
+        if items is None:
+            items = routes.get((mtype, "*"), [])
+        return {"items": list(items)}
+
+    return _handler
+
+
+def make_ma_track_getter(
+    *,
+    name: str = "Track",
+    metadata: Mapping[str, Any] | None = None,
+    calls_out: list[tuple[str, str]] | None = None,
+) -> Callable[[str, str], Any]:
+    """Build an async `mass.music.get_track(item_id, provider_instance)` double."""
+
+    async def _get_track(item_id: str, provider_instance: str) -> dict[str, Any]:
+        if calls_out is not None:
+            calls_out.append((item_id, provider_instance))
+        return {
+            "item_id": item_id,
+            "provider": provider_instance,
+            "uri": f"{provider_instance}://track/{item_id}",
+            "name": name,
+            "media_type": "track",
+            "metadata": dict(metadata or {}),
+        }
+
+    return _get_track
+
+
 __all__ = [
+    "CapturingStreamResponse",
     "FakeFfmpegStdout",
     "FakeFfmpegSubproc",
+    "MockHttpResponse",
+    "MockHttpStreamContent",
     "MultipartPartMock",
     "MultipartReaderMock",
     "MultipartRequestMock",
     "NestedMultipartMock",
+    "StubIntercomWs",
+    "extract_url_sig",
+    "idle_doorbell_rx_loop",
     "jpeg_dimensions",
     "make_baseline_420_jpeg",
+    "make_ma_library_handler",
+    "make_ma_track_getter",
     "make_mock_request",
+    "make_png_bytes",
+    "measure_grid_tile_bbox",
+    "mint_camera_preview_url",
+    "no_mjpeg_stream",
+    "seed_esphome_speaker",
     "seed_ma_player",
     "seed_music_assistant",
 ]

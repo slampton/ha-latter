@@ -11,8 +11,8 @@ import {
   clearShortcutEntityOptionsCache,
   getMemoizedShortcutEntityOptions,
   scheduleShortcutIconSearchDebounce,
-  type ShortcutEntityCatalogEntry,
 } from "../../src/components/dialogs/shortcut-modal.js";
+import type { ShortcutEntityOption } from "../../src/types.js";
 import { createHeadlessStore } from "./test-harness.js";
 import {
   APP_MODAL_TITLE_KEYS,
@@ -390,7 +390,7 @@ describe("crop-math, alarms, world-clocks, MDI catalog & combobox ranking", () =
 
   it("memoizes shortcut entity options by (catalogRef, domainFilter) and debounces MDI icon search", async () => {
     clearShortcutEntityOptionsCache();
-    const catalogA: ShortcutEntityCatalogEntry[] = [
+    const catalogA: ShortcutEntityOption[] = [
       { id: "light.kitchen", name: "Kitchen", domain: "light", area_name: "Kitchen" },
       { id: "switch.fan", name: "Fan", domain: "switch", area_name: "Office" },
     ];

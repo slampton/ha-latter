@@ -95,7 +95,7 @@ def _resolve_display_targets(
             if (
                 kind == "person"
                 and c.presence.assigned_person.lower() == target_low
-                and not c.is_device_away()
+                and not c.presence.is_device_away()
             )
             or (
                 c.presence.active_area_id
@@ -137,7 +137,7 @@ async def _async_deliver_notify_to_coord(
 
     is_reachable = (
         not coord.transport.is_hibernating
-        and not coord.is_transport_unavailable()
+        and not coord.transport.is_transport_unavailable()
     )
     esp_notify_svc = (
         esphome_service(hass, coord.esphome_device_id, "latter_show_notification")
@@ -230,7 +230,7 @@ async def _async_handle_intercom_broadcast(call: ServiceCall) -> ServiceResponse
 async def _async_handle_set_active_area(call: ServiceCall) -> None:
     """Execute `latter.set_active_area`."""
     coord = resolve_coordinator_from_call(call.hass, call)
-    coord.async_set_active_area(str(call.data["area_id"]), sync_device_registry=True)
+    coord.presence.set_active_area(str(call.data["area_id"]), sync_device_registry=True)
 
 
 async def _async_handle_set_active_speaker(call: ServiceCall) -> None:
@@ -282,7 +282,7 @@ async def _async_handle_navigate(call: ServiceCall) -> None:
             and coord.get_device_pref("bedtime_active")
         )
         cmd = f"nav_silent:{route}" if (not wake or in_bedtime) else f"nav:{route}"
-        await coord.async_send_device_command(cmd, raise_if_offline=not is_multi_target)
+        await coord.transport.async_send_device_command(cmd, raise_if_offline=not is_multi_target)
 
     if len(target_coords) == 1:
         await _nav_one(target_coords[0])
@@ -337,7 +337,7 @@ def _build_ble_scanners_diagnostic(
 
 
 def _build_ble_device_diagnostic(coord: LatterCoordinator) -> JsonObjectType:
-    area_name, attrs = coord.get_current_area_and_distance()
+    area_name, attrs = coord.presence.get_current_area_and_distance()
     pres = coord.presence
     bt = pres.ble_tracker
     scanner_rows: list[JsonValueType] = (
@@ -354,7 +354,7 @@ def _build_ble_device_diagnostic(coord: LatterCoordinator) -> JsonObjectType:
         "area_name": str(area_name),
         "floor_id": str(attrs.get("floor_id") or ""),
         "floor_name": str(attrs.get("floor_name") or ""),
-        "is_away": coord.is_device_away(),
+        "is_away": coord.presence.is_device_away(),
         "match_method": str(attrs.get("match_method") or ""),
         "closest_scanner": str(attrs.get("closest_proxy") or ""),
         "distance_m": attrs.get("distance_m"),

@@ -803,7 +803,7 @@ async def async_push_music_lyrics(
                 if (
                     push_seq != transport.lyrics_push_seq
                     or getattr(coordinator, "is_cleaned_up", False)
-                    or coordinator.is_transport_unavailable()
+                    or coordinator.transport.is_transport_unavailable()
                 ):
                     return False
                 chunk_slice = encoded_rows[

@@ -60,7 +60,7 @@ async def _cmd_test_doorbell_speaker(
     if not msg:
         raise StudioCommandError("invalid_format", "message is required")
     target_info = resolve_doorbell_targets(
-        hass, cam_ent, speaker_coord.prefs.volume_overrides
+        hass, cam_ent, speaker_coord.cfg.volume_overrides
     )
     door_spk = str(target_info.get("door_speaker") or "").strip()
     if not door_spk:

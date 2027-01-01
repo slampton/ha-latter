@@ -344,9 +344,6 @@ export function syncPhotoCropCanvases(renderRoot: ShadowRoot, store: StudioStore
   else scheduleCropCanvasPaint(renderRoot, store, true);
 }
 
-export const syncPhotoUploadCanvas = syncPhotoCropCanvases;
-export const syncPhotoEditCanvas = syncPhotoCropCanvases;
-
 function syncTrackedUrlSet(map: WeakMap<StudioStore, Set<string>>, store: StudioStore, nextUrls: Set<string>): void {
   const prev = map.get(store);
   if (prev) {

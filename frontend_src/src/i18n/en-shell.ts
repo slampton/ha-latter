@@ -279,7 +279,6 @@ export const EN_SHELL_STRINGS = {
   "dev_display.rot_60": "Every hour",
   "dev_display.rot_360": "Every 6 hours",
   "dev_display.rot_1440": "Once a day",
-  "dev_display.cal_days": "{days} days",
   "common.noun_speaker": "speaker",
   "common.noun_camera": "camera",
   "common.noun_area_category": "Area category",

@@ -151,7 +151,7 @@ async def _cmd_create_device_group(
         await async_broadcast_global_config(hass, changed_keys)
     if assign_source and source_coord is not None:
         async with source_coord.config_lock:
-            source_coord.update_device_config(
+            source_coord.prefs.update_device_config(
                 {**source_coord.device_data, CONF_DEVICE_GROUP: g_id},
                 preserve_group=True,
                 mark_applied=True,
@@ -191,7 +191,7 @@ async def _cmd_delete_device_group(
             and str(c.get_opt(CONF_DEVICE_GROUP) or "").strip() == g_id
         ):
             async with c.config_lock:
-                c.update_device_config(
+                c.prefs.update_device_config(
                     {**c.device_data, CONF_DEVICE_GROUP: DEFAULT_DEVICE_GROUP},
                     mark_applied=True,
                 )

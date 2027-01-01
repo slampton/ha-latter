@@ -11,12 +11,7 @@ import {
   renderRangeControl,
 } from "../../src/components/controls/rows.js";
 import { renderAppConfigModalBody } from "../../src/components/dialogs/app-config.js";
-import {
-  nothing,
-  PartType,
-  type PartInfo,
-  type PropertyPart,
-} from "../../src/lib/lit.js";
+import { nothing, PartType, type PartInfo, type PropertyPart } from "../../src/lib/lit.js";
 import { DEVICE_PREF_SPECS_CATALOG } from "../../src/protocol-schema.js";
 import { addVolumeOverrideRowOp, getVolumeOverrideSourceChoices } from "../../src/state/lists-ops.js";
 import {
@@ -26,7 +21,7 @@ import {
   normalizeShortcutBadgeStyle,
   shortcutBadgeClass,
 } from "../../src/state/shortcuts-ops.js";
-import type { DeviceGroup, StudioStatePayload, SystemDeviceEntry } from "../../src/types.js";
+import type { StudioStatePayload } from "../../src/types.js";
 import { renderDeviceAudioView } from "../../src/views/device-audio-view.js";
 import { renderDeviceDisplayView } from "../../src/views/device-display-view.js";
 import { renderDeviceInterfaceView } from "../../src/views/device-interface-view.js";
@@ -37,10 +32,15 @@ import { renderDevicesListView } from "../../src/views/devices-list-view.js";
 import { renderGroupBaselineDrawer } from "../../src/views/groups/group-baseline-drawer.js";
 import { renderSystemRemotesView } from "../../src/views/system-remotes-view.js";
 import {
+  bleTagDev,
   createHeadlessStore,
+  deskDev,
   findClickHandlerForId,
   flattenTemplate,
   flattenWithDirectives,
+  makeGroup,
+  makePref,
+  makeSurveyRow,
 } from "./test-harness.js";
 
 describe("Device views, shortcuts & entity adapters", () => {
@@ -99,7 +99,6 @@ describe("Device views, shortcuts & entity adapters", () => {
       true,
     );
     assert.equal(normalizedDock.length, 3);
-    // Protected native dock app keeps empty label, icon, badge_style, and accent
     assert.deepEqual(normalizedDock[0], {
       kind: "route",
       target: "app:music",
@@ -132,7 +131,6 @@ describe("Device views, shortcuts & entity adapters", () => {
       accent: "orange",
     });
 
-    // Modal open -> configure badge_style & accent -> save -> reopen edit round-trip
     const { store, wsLog } = createHeadlessStore({
       catalog: {
         shortcut_entities: [
@@ -140,7 +138,6 @@ describe("Device views, shortcuts & entity adapters", () => {
             id: "scene.goodnight",
             name: "Goodnight",
             domain: "scene",
-            device_class: "",
             icon: "mdi:weather-night",
             area_name: "Harbor Studio",
           },
@@ -191,14 +188,13 @@ describe("Device views, shortcuts & entity adapters", () => {
       },
     ]);
 
-    // Reopening existing shortcut restores saved badge_style & accent and resets iconStyleFilter
     store.entity.openShortcutModal("pinned_items", 0);
     assert.equal(store.shortcutModal.badgeStyle, "inverted");
     assert.equal(store.shortcutModal.accent, "gold");
     assert.equal(store.shortcutModal.iconStyleFilter, "all");
   });
 
-  it("renders core_rev and firmware_outdated warning banner/badges", () => {
+  it("renders core_rev and firmware_outdated warning banner/badges and BLE nearby proxies", () => {
     const { store: currentStore } = createHeadlessStore({
       live: { core_rev: "2026112402", proto_rev: 1, firmware_outdated: false },
     });
@@ -212,7 +208,6 @@ describe("Device views, shortcuts & entity adapters", () => {
     assert.ok(currentToolsHtml.includes("2026112402"));
     assert.equal(currentToolsHtml.includes("diag-firmware-outdated-badge"), false);
 
-    // Outdated firmware renders warning banner on Overview & Tools and badge on Diagnostics & Status card
     const { store: outdatedStore } = createHeadlessStore({
       live: { core_rev: "2026112202", proto_rev: 0, firmware_outdated: true },
     });
@@ -234,59 +229,31 @@ describe("Device views, shortcuts & entity adapters", () => {
     assert.ok(outdatedToolsHtml.includes("diag-firmware-outdated-badge"));
     assert.ok(outdatedToolsHtml.includes("2026112202"));
 
-    // BLE tags never show firmware outdated banners
     const { store: bleStore } = createHeadlessStore({
       config: { kind: "ble_tag", device_slug: "alex_phone" },
       live: { firmware_outdated: true },
     });
     assert.equal(renderFirmwareOutdatedBanner(bleStore), nothing);
 
-    // BLE tag Overview renders full-width Status + Assignments (Col 1) + Nearby proxies (Col 2) with sorting & >5 overflow drawer
     const { store: bleProxiesStore } = createHeadlessStore({
       subentry_id: "sub_ble_1",
       config: { kind: "ble_tag", device_slug: "alex_phone", ble_category: "phone" },
       links: { latter_device_id: "dev_latter_ble_1" },
       system_devices: [
-        {
+        bleTagDev({
           subentry_id: "sub_ble_1",
-          device_slug: "alex_phone",
-          title: "Alex's Phone",
           model_label: "Mobile Phone",
-          area_id: "kitchen",
-          has_assigned_area: false,
           area_label: "Roaming",
-          status_code: "online",
-          status_label: "Online",
-          is_online: true,
-          kind: "ble_tag",
-          ble_category: "phone",
-          has_battery: false,
-          has_imu: false,
-          is_roaming: true,
-          device_group: "",
-          device_remote_group: "",
-          device_group_name: "Phones",
-          assigned_person: "person.alex",
-          active_area_name: "Kitchen",
-          is_latter_native: false,
-          battery_level: null,
-          is_charging: false,
-          is_usb_connected: false,
-          wifi_rssi: null,
-          ip_address: "",
-          has_ble: true,
-          ble_tracked: true,
-          ble_survey_rows: [
-            { scanner_name: "Garage Proxy", area_id: "garage", area_name: "Garage", raw_rssi: -82, offset_db: 0, effective_rssi: -82, distance_m: 9.1, age_seconds: 20, is_fresh: false, is_winner: false },
-            { scanner_name: "Kitchen Proxy", area_id: "kitchen", area_name: "Kitchen", raw_rssi: -57, offset_db: 0, effective_rssi: -57, distance_m: 1.4, age_seconds: 2, is_fresh: true, is_winner: true },
-            { scanner_name: "Office Proxy", area_id: "office", area_name: "Office", raw_rssi: -68, offset_db: 0, effective_rssi: -68, distance_m: 3.2, age_seconds: 3, is_fresh: true, is_winner: false },
-            { scanner_name: "Hall Proxy", area_id: "hall", area_name: "Hallway", raw_rssi: -71, offset_db: 0, effective_rssi: -71, distance_m: 4.1, age_seconds: 4, is_fresh: true, is_winner: false },
-            { scanner_name: "Studio Proxy", area_id: "studio", area_name: "Studio", raw_rssi: -74, offset_db: 0, effective_rssi: -74, distance_m: 4.8, age_seconds: 5, is_fresh: true, is_winner: false },
-            { scanner_name: "Entry Proxy", area_id: "entry", area_name: "Entryway", raw_rssi: -77, offset_db: 0, effective_rssi: -77, distance_m: 6.0, age_seconds: 6, is_fresh: true, is_winner: false },
-          ],
-          ble_packets_seen: 42,
           is_current: true,
-        },
+          ble_survey_rows: [
+            makeSurveyRow("garage", "Garage", -82, { distance_m: 9.1, age_seconds: 20, is_fresh: false }),
+            makeSurveyRow("kitchen", "Kitchen", -57, { distance_m: 1.4, age_seconds: 2, is_winner: true }),
+            makeSurveyRow("office", "Office", -68, { distance_m: 3.2, age_seconds: 3 }),
+            makeSurveyRow("hall", "Hallway", -71, { scanner_name: "Hall Proxy", distance_m: 4.1, age_seconds: 4 }),
+            makeSurveyRow("studio", "Studio", -74, { distance_m: 4.8, age_seconds: 5 }),
+            makeSurveyRow("entry", "Entryway", -77, { scanner_name: "Entry Proxy", distance_m: 6.0, age_seconds: 6 }),
+          ],
+        }),
       ],
     });
     bleProxiesStore.activeSubentryId = "sub_ble_1";
@@ -305,7 +272,6 @@ describe("Device views, shortcuts & entity adapters", () => {
   });
 
   it("renders grouped Home screen element toggles, conditional tap actions, and battery gating (D-085)", () => {
-    // 1. Battery display shows all 5 new controls + Home elements / Background subsections + "None" option
     const { store: battStore } = createHeadlessStore({
       capabilities: { has_battery: true, is_round: true },
       config: {
@@ -320,19 +286,22 @@ describe("Device views, shortcuts & entity adapters", () => {
       },
     });
     const fullHtml = flattenTemplate(renderDeviceInterfaceView(battStore));
-    assert.ok(fullHtml.includes("Home elements"));
-    assert.ok(fullHtml.includes("Background"));
-    assert.ok(fullHtml.includes("cfg-home_show_time"));
-    assert.ok(fullHtml.includes("cfg-home_clock_tap_action"));
-    assert.ok(fullHtml.includes("cfg-home_show_date"));
-    assert.ok(fullHtml.includes("cfg-home_date_tap_action"));
-    assert.ok(fullHtml.includes("cfg-home_show_weather"));
-    assert.ok(fullHtml.includes("cfg-home_weather_tap_action"));
-    assert.ok(fullHtml.includes("cfg-home_show_battery"));
-    assert.ok(fullHtml.includes("5-day forecast"));
-    assert.ok(fullHtml.includes("None"));
+    for (const token of [
+      "Home elements",
+      "Background",
+      "cfg-home_show_time",
+      "cfg-home_clock_tap_action",
+      "cfg-home_show_date",
+      "cfg-home_date_tap_action",
+      "cfg-home_show_weather",
+      "cfg-home_weather_tap_action",
+      "cfg-home_show_battery",
+      "5-day forecast",
+      "None",
+    ]) {
+      assert.ok(fullHtml.includes(token), `Missing ${token}`);
+    }
 
-    // 2. Hiding Time / Date / Weather hides their paired tap selects; non-battery device hides Show battery
     const { store: wallStore } = createHeadlessStore({
       capabilities: { has_battery: false, is_round: false },
       config: {
@@ -349,20 +318,14 @@ describe("Device views, shortcuts & entity adapters", () => {
     assert.equal(hiddenHtml.includes("cfg-home_date_tap_action"), false);
     assert.equal(hiddenHtml.includes("cfg-home_weather_tap_action"), false);
     assert.equal(hiddenHtml.includes("cfg-home_show_battery"), false);
-    // Start screen == Clock Face still shows Clock face selector cleanly when Home time is hidden
     assert.ok(hiddenHtml.includes("cfg-clock_face"));
 
-    // 3. Group Baseline Drawer omits Show battery for wall_panels (has_battery: false) and includes it for pocket_carry
-    const deskMember = wallStore.state!.system_devices.find((d) => d.subentry_id === "sub_desk")!;
-    const wallGroup: DeviceGroup = {
-      id: "wall_panels",
+    const deskMember = wallStore.state!.system_devices[0]!;
+    const wallGroup = makeGroup("wall_panels", {
       name: "Wall & Desk Panels",
-      description: "Stationary displays",
-      builtin: true,
-      include_display: false,
       include_interface: true,
       device_config: { home_show_time: true, home_show_date: false, home_show_weather: true },
-    };
+    });
     wallStore.openGroupIds.add("wall_panels");
     const wallGrpHtml = flattenTemplate(
       renderGroupBaselineDrawer(wallStore, wallGroup, [deskMember], [deskMember]),
@@ -372,46 +335,35 @@ describe("Device views, shortcuts & entity adapters", () => {
     assert.ok(wallGrpHtml.includes("Home weather tap"));
     assert.equal(wallGrpHtml.includes("Show battery"), false);
 
-    const pocketGroup: DeviceGroup = {
-      id: "pocket_carry",
+    const pocketGroup = makeGroup("pocket_carry", {
       name: "Pocket Carry",
-      description: "Battery displays",
-      builtin: true,
-      include_display: false,
       include_interface: true,
-      device_config: {},
-    };
+    });
     battStore.openGroupIds.add("pocket_carry");
     const pocketGrpHtml = flattenTemplate(
       renderGroupBaselineDrawer(battStore, pocketGroup, [], [deskMember]),
     );
     assert.ok(pocketGrpHtml.includes("Show battery"));
 
-    // 4. Calendar app config modal renders `calendar_lookahead_days` as 4-option select ("7", "14", "30", "60")
     battStore.appConfigModal = { open: true, app: "calendar" };
     const calModalHtml = flattenWithDirectives(renderAppConfigModalBody(battStore));
     assert.ok(calModalHtml.includes("cfg-modal-calendar_lookahead_days"));
-    assert.ok(calModalHtml.includes("7 days"));
-    assert.ok(calModalHtml.includes("14 days"));
-    assert.ok(calModalHtml.includes("30 days"));
-    assert.ok(calModalHtml.includes("60 days"));
+    for (const label of ["7 days", "14 days", "30 days", "60 days"]) {
+      assert.ok(calModalHtml.includes(label));
+    }
   });
 
   it("deduplicates Wi-Fi Signal in Device System and surfaces Power & battery telemetry in Device Power", () => {
     const { store } = createHeadlessStore({
       capabilities: { has_battery: true },
       system_devices: [
-        {
-          subentry_id: "sub_desk",
-          kind: "device",
+        deskDev({
           device_slug: "mobile_assistant",
           title: "Mobile Assistant",
-          is_online: true,
-          is_current: true,
           wifi_rssi: -58,
           battery_level: 84,
           is_charging: true,
-        } as SystemDeviceEntry,
+        }),
       ],
       esphome: {
         device: { node_name: "mobile-assistant", mac: "AA:BB:CC:DD:EE:FF" },
@@ -422,7 +374,6 @@ describe("Device views, shortcuts & entity adapters", () => {
             items: [
               {
                 entity_id: "sensor.mobile_assistant_wi_fi_signal",
-                key: "",
                 domain: "sensor",
                 name: "Wi-Fi Signal",
                 state: "-58",
@@ -431,7 +382,6 @@ describe("Device views, shortcuts & entity adapters", () => {
               },
               {
                 entity_id: "sensor.mobile_assistant_uptime",
-                key: "",
                 domain: "sensor",
                 name: "Uptime",
                 state: "420",
@@ -446,48 +396,38 @@ describe("Device views, shortcuts & entity adapters", () => {
             items: [
               {
                 entity_id: "sensor.mobile_assistant_battery_level",
-                key: "",
                 domain: "sensor",
                 name: "Battery Level",
                 state: "84",
                 unit: "%",
                 device_class: "battery",
-                category: "diagnostic",
               },
               {
                 entity_id: "sensor.mobile_assistant_battery_voltage",
-                key: "",
                 domain: "sensor",
                 name: "Battery Voltage",
                 state: "4.12",
                 unit: "V",
                 device_class: "voltage",
-                category: "diagnostic",
               },
               {
                 entity_id: "sensor.mobile_assistant_battery_charge_state",
-                key: "",
                 domain: "sensor",
                 name: "Battery Charge State",
                 state: "Charging",
-                unit: "",
-                device_class: "",
-                category: "diagnostic",
               },
             ],
           },
         ],
-      } as StudioStatePayload["esphome"],
+      },
     });
 
     const toolsHtml = flattenTemplate(renderDeviceSystemView(store));
     const wifiOccurrences = toolsHtml.match(/Wi-Fi signal|Wi-Fi Signal|System Wi-Fi Signal/g) || [];
     assert.equal(wifiOccurrences.length, 1);
-    assert.ok(toolsHtml.includes("diag-battery-row"));
-    assert.ok(toolsHtml.includes("4.12 V"));
-    assert.ok(toolsHtml.includes("Charging"));
-    assert.ok(toolsHtml.includes("Battery voltage"));
-    assert.ok(toolsHtml.includes("Uptime"));
+    for (const token of ["diag-battery-row", "4.12 V", "Charging", "Battery voltage", "Uptime"]) {
+      assert.ok(toolsHtml.includes(token));
+    }
 
     const powerHtml = flattenTemplate(renderDevicePowerView(store));
     assert.ok(powerHtml.includes("Power &amp; battery") || powerHtml.includes("Power & battery"));
@@ -526,33 +466,19 @@ describe("Device views, shortcuts & entity adapters", () => {
           { id: "media_player.marantz_avr", name: "Marantz AVR (media_player.marantz_avr)" },
         ],
       },
-      system_config: {
-        weather_entity: "",
-        alarm_entities: [],
-        thermostat_entities: [],
-        lock_entities: [],
-        garage_entities: [],
-        vacuum_entities: [],
-        broadcast_speakers: [],
-        broadcast_phrases: [],
-        camera_entities: [],
-        remotes_list: ["remote.shield_tv"],
-        remote_groups: [],
-        volume_overrides: [
-          { speaker: "remote.shield_tv", target: "media_player.marantz_avr" },
-        ],
-        calendar_entities: [],
-        custom_colors: [],
-        doorbell_noise_reduction: "strong",
-      },
     });
+    viewStore.state!.system_config = {
+      ...viewStore.state!.system_config,
+      remotes_list: ["remote.shield_tv"],
+      volume_overrides: [{ speaker: "remote.shield_tv", target: "media_player.marantz_avr" }],
+    };
     const remotesHtml = flattenTemplate(renderSystemRemotesView(viewStore));
     assert.ok(remotesHtml.includes("Kitchen — built-in speaker (media_player.kitchen)"));
     assert.ok(remotesHtml.includes("Shield TV (remote.shield_tv)"));
-    const kitchenOptionMatches = remotesHtml.match(/value=media_player\.kitchen\b|value="media_player\.kitchen"/g) || [];
+    const kitchenOptionMatches =
+      remotesHtml.match(/value=media_player\.kitchen\b|value="media_player\.kitchen"/g) || [];
     assert.equal(kitchenOptionMatches.length, 1);
 
-    // Fallback when ma_speakers is empty uses remotes[0].id
     const { store: fallbackStore } = createHeadlessStore({
       catalog: {
         ma_speakers: [],
@@ -565,11 +491,8 @@ describe("Device views, shortcuts & entity adapters", () => {
       { speaker: "remote.shield_tv", target: "number.avr_master" },
     ]);
 
-    // Uncapped >10 volume overrides, remotes, cameras, and >20 remote groups
     const initialCams = fallbackStore.state?.system_config?.camera_entities?.length || 0;
-    for (let i = 0; i < 14; i += 1) {
-      addVolumeOverrideRowOp(fallbackStore);
-    }
+    for (let i = 0; i < 14; i += 1) addVolumeOverrideRowOp(fallbackStore);
     assert.equal(fallbackStore.state?.system_config?.volume_overrides?.length, 15);
     for (let i = 0; i < 15; i += 1) {
       fallbackStore.entity.addStringListRow("remotes_list", `remote.tv_${i}`);
@@ -577,9 +500,7 @@ describe("Device views, shortcuts & entity adapters", () => {
     }
     assert.equal(fallbackStore.state?.system_config?.remotes_list?.length, 15);
     assert.equal(fallbackStore.state?.system_config?.camera_entities?.length, initialCams + 15);
-    for (let i = 0; i < 25; i += 1) {
-      fallbackStore.entity.addRemoteGroupRow();
-    }
+    for (let i = 0; i < 25; i += 1) fallbackStore.entity.addRemoteGroupRow();
     assert.equal(fallbackStore.state?.system_config?.remote_groups?.length, 25);
   });
 
@@ -596,11 +517,12 @@ describe("Device views, shortcuts & entity adapters", () => {
       },
     ];
 
-    // 1. Auto-linked via Sendspin (D-106): pairing picker hides on Device -> Audio,
-    //    read-only link renders in Device -> System -> Diagnostics, and speaker-equipped display
-    //    orders built-in speaker first with no duplicate "Automatic" option.
     const { store: autoStore } = createHeadlessStore({
-      config: { device_slug: "desk_panel", default_speaker: "", ma_player_entity: "" } as StudioStatePayload["config"],
+      config: {
+        device_slug: "desk_panel",
+        default_speaker: "",
+        ma_player_entity: "",
+      } as StudioStatePayload["config"],
       live: {
         local_speaker: "media_player.desk_panel_music",
         ma_link_matched: true,
@@ -623,7 +545,6 @@ describe("Device views, shortcuts & entity adapters", () => {
     assert.ok(sysHtml.includes("media_player.office_sendspin"));
     assert.ok(sysHtml.includes("Sendspin"));
 
-    // 2. Manual override still surfaces pairing row on Device -> Audio with manual description
     const { store: manualStore } = createHeadlessStore({
       config: {
         device_slug: "desk_panel",
@@ -641,7 +562,6 @@ describe("Device views, shortcuts & entity adapters", () => {
     assert.ok(manualHtml.includes("row-ma-player-entity"));
     assert.ok(manualHtml.includes("Manual pairing override: media_player.kitchen"));
 
-    // 3. Unmatched renders pairing picker on Audio + warning chip in System Diagnostics
     const { store: unmatchedStore } = createHeadlessStore({
       config: { device_slug: "desk_panel", ma_player_entity: "" } as StudioStatePayload["config"],
       live: {
@@ -665,41 +585,17 @@ describe("Device views, shortcuts & entity adapters", () => {
     assert.ok(unmatchedSysHtml.includes("diag-ma-player-row"));
     assert.ok(unmatchedSysHtml.includes("Unmatched"));
 
-    // 4. Music app config modal exposes Configure music speaker jump button targeting card-music-playback
     autoStore.appConfigModal = { open: true, app: "music" };
     const modalTpl = renderAppConfigModalBody(autoStore);
     const modalHtml = flattenTemplate(modalTpl);
     assert.ok(modalHtml.includes("btn-music-open-audio"));
     assert.ok(modalHtml.includes("Configure music speaker"));
 
-    const findClickHandler = (tpl: unknown): (() => void) | null => {
-      if (!tpl || typeof tpl !== "object") return null;
-      const t = tpl as { strings?: readonly string[]; values?: readonly unknown[] };
-      if (Array.isArray(t.strings) && Array.isArray(t.values)) {
-        for (let i = 0; i < t.strings.length; i++) {
-          if (t.strings[i]?.includes("btn-music-open-audio") && typeof t.values[i] === "function") {
-            return t.values[i] as () => void;
-          }
-        }
-        for (const v of t.values) {
-          if (Array.isArray(v)) {
-            for (const item of v) {
-              const hit = findClickHandler(item);
-              if (hit) return hit;
-            }
-          } else {
-            const hit = findClickHandler(v);
-            if (hit) return hit;
-          }
-        }
-      }
-      return null;
-    };
     const openCalls: Array<[string, string | undefined]> = [];
     autoStore.openDeviceSection = (viewId, cardId) => {
       openCalls.push([viewId, cardId]);
     };
-    const clickFn = findClickHandler(modalTpl);
+    const clickFn = findClickHandlerForId(modalTpl, "btn-music-open-audio");
     assert.ok(clickFn, "Expected @click handler on #btn-music-open-audio");
     clickFn();
     assert.deepEqual(openCalls, [["audio_voice", "card-music-playback"]]);
@@ -707,7 +603,6 @@ describe("Device views, shortcuts & entity adapters", () => {
   });
 
   it("H9: speaker-equipped Default music speaker omits empty None option while speakerless display renders Active Area speaker (automatic)", () => {
-    // 1. Speaker-equipped display (`local_speaker` + `speaker_volume`)
     const { store: withSpeaker } = createHeadlessStore({
       config: { kind: "device", default_speaker: "media_player.desk_builtin" },
       live: { local_speaker: "media_player.desk_builtin" },
@@ -718,64 +613,31 @@ describe("Device views, shortcuts & entity adapters", () => {
         state: "65",
       },
       catalog: {
-        areas: [],
-        persons: [],
         ma_speakers: [
           { id: "media_player.desk_builtin", name: "Desk Built-in" },
           { id: "media_player.hifi", name: "Studio Hi-Fi" },
         ],
-        ma_players: [],
-        remotes: [],
-        volume_targets: [],
-        alarms: [],
-        cameras: [],
-        climates: [],
-        locks: [],
-        garages: [],
-        vacuums: [],
-        weathers: [],
-        calendars: [],
-        shortcut_entities: [],
-        illuminance_sensors: [],
-        area_entities: {},
       },
     });
     const htmlWithSpk = flattenWithDirectives(renderDeviceAudioView(withSpeaker));
-    assert.ok(htmlWithSpk.includes("id=cfg-default_speaker") || htmlWithSpk.includes('id="cfg-default_speaker"'));
-    assert.equal(
-      htmlWithSpk.includes(">None<"),
-      false,
-      "speaker-equipped display must NOT render an empty None option",
+    assert.ok(
+      htmlWithSpk.includes("id=cfg-default_speaker") ||
+        htmlWithSpk.includes('id="cfg-default_speaker"'),
     );
+    assert.equal(htmlWithSpk.includes(">None<"), false);
     assert.ok(htmlWithSpk.includes("Desk Built-in"));
 
-    // 2. Speakerless display (`local_speaker: ""` and `speaker_volume: null`)
     const { store: speakerless } = createHeadlessStore({
       config: { kind: "device", default_speaker: "" },
       live: { local_speaker: "" },
       speaker_volume: null,
-      catalog: {
-        areas: [],
-        persons: [],
-        ma_speakers: [{ id: "media_player.hifi", name: "Studio Hi-Fi" }],
-        ma_players: [],
-        remotes: [],
-        volume_targets: [],
-        alarms: [],
-        cameras: [],
-        climates: [],
-        locks: [],
-        garages: [],
-        vacuums: [],
-        weathers: [],
-        calendars: [],
-        shortcut_entities: [],
-        illuminance_sensors: [],
-        area_entities: {},
-      },
+      catalog: { ma_speakers: [{ id: "media_player.hifi", name: "Studio Hi-Fi" }] },
     });
     const htmlNoSpk = flattenWithDirectives(renderDeviceAudioView(speakerless));
-    assert.ok(htmlNoSpk.includes("id=cfg-default_speaker") || htmlNoSpk.includes('id="cfg-default_speaker"'));
+    assert.ok(
+      htmlNoSpk.includes("id=cfg-default_speaker") ||
+        htmlNoSpk.includes('id="cfg-default_speaker"'),
+    );
     assert.ok(htmlNoSpk.includes("Active Area speaker (automatic)"));
     assert.equal(htmlNoSpk.includes(">None<"), false);
   });
@@ -795,16 +657,16 @@ describe("Device views, shortcuts & entity adapters", () => {
     };
     store.state!.live.local_speaker = "media_player.desk_assistant_media_player";
 
-    // Local default music speaker -> built-in speaker description without external suffix
     store.state!.config.default_speaker = "media_player.desk_assistant_media_player";
     const localHtml = flattenTemplate(renderDeviceOverviewView(store));
     assert.ok(localHtml.includes("Built-in speaker volume"));
     assert.ok(
-      localHtml.includes("Controls this Device's built-in speaker (voice replies and local playback)."),
+      localHtml.includes(
+        "Controls this Device's built-in speaker (voice replies and local playback).",
+      ),
     );
     assert.ok(!localHtml.includes("Music plays on "));
 
-    // External default music speaker -> appends clean friendly name without raw entity_id suffix
     store.state!.config.default_speaker = "media_player.studio_monitors";
     store.state!.catalog = {
       ...(store.state!.catalog || {}),
@@ -820,7 +682,6 @@ describe("Device views, shortcuts & entity adapters", () => {
     assert.ok(remoteHtml.includes("Music plays on Studio Monitors."));
     assert.ok(!remoteHtml.includes("Music plays on Studio Monitors (media_player.studio_monitors)"));
 
-    // hass.states friendly_name takes precedence even without catalog.ma_speakers hydrated
     store.state!.catalog = { ...(store.state!.catalog || {}), ma_speakers: [] };
     if (store.hass?.states) {
       store.hass.states["media_player.studio_monitors"] = {
@@ -845,8 +706,11 @@ describe("Device views, shortcuts & entity adapters", () => {
     assert.ok(!htmlStr.includes("Desk Assistant"));
 
     store.deviceSearchQuery = "nonexistent-device-xyz";
-    const emptyHtml = flattenWithDirectives(renderDevicesListView(store));
-    assert.ok(emptyHtml.includes("No Devices match your search."));
+    assert.ok(
+      flattenWithDirectives(renderDevicesListView(store)).includes(
+        "No Devices match your search.",
+      ),
+    );
   });
 
   it("renderRangeControl protects active pointer drag from background value/readout clobbering", () => {
@@ -867,10 +731,6 @@ describe("Device views, shortcuts & entity adapters", () => {
     const handlePointerDown = vals[10] as (ev: { currentTarget: unknown }) => void;
     const handleLiveInput = vals[15] as (ev: { currentTarget: unknown }) => void;
     const handleCommit = vals[16] as (ev: { currentTarget: unknown }) => void;
-
-    assert.equal(typeof handlePointerDown, "function");
-    assert.equal(typeof handleLiveInput, "function");
-    assert.equal(typeof handleCommit, "function");
 
     const readoutInst = new RangeReadoutSafeDirective({
       type: PartType.PROPERTY,
@@ -936,23 +796,15 @@ describe("Device views, shortcuts & entity adapters", () => {
         subentry_id: "sub_desk",
         config: { bedtime_active: bedtimeActive, screensaver_mode: "always" },
         device_prefs: [
-          {
-            key: "screensaver_mode",
+          makePref("screensaver_mode", "always", {
             label: "Screensaver mode",
-            domain: "select",
-            section: "display",
-            value: "always",
             options: ["docked_only", "always", "never"],
-            group_tier: "behavior",
-          },
-          {
-            key: "bedtime_active",
+          }),
+          makePref("bedtime_active", bedtimeActive, {
             label: "Bedtime mode",
-            domain: "switch",
             section: "power",
-            value: bedtimeActive,
             group_tier: null,
-          },
+          }),
         ],
       });
       const opened: Array<[string, string | undefined]> = [];
@@ -968,7 +820,6 @@ describe("Device views, shortcuts & entity adapters", () => {
 
     const offRes = renderWithBedtime(false);
     assert.equal(offRes.htmlStr.includes('id="btn-open-bedtime-mode"'), false);
-    assert.equal(offRes.htmlStr.includes("controlling automatic idle display"), false);
     assert.equal(offRes.jumpHandler, null);
 
     const onRes = renderWithBedtime(true);

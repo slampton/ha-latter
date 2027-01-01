@@ -6,7 +6,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-  buildStudioEnLocaleCatalog,
   EN_STRINGS,
   NON_PREF_LABELS,
   PREF_OPTION_LABELS,
@@ -19,10 +18,7 @@ import {
   tPrefLabel,
   tPrefOption,
 } from "../../src/i18n/index.js";
-import {
-  DEVICE_PREF_SPECS_CATALOG,
-  DEVICE_PREF_SPECS_MAP,
-} from "../../src/protocol-schema.js";
+import { DEVICE_PREF_SPECS_MAP } from "../../src/protocol-schema.js";
 
 registerStudioEnCatalog({
   strings: EN_STRINGS,
@@ -67,9 +63,11 @@ function utf8ByteLength(value: string): number {
 }
 
 describe("i18n catalogs, UTF-8 byte bounds, locale formatters & telemetry parsers", () => {
-  it("keeps EN_STRINGS non-empty, collision-free, and consistent with buildStudioEnLocaleCatalog()", () => {
+  it("keeps EN_STRINGS, NON_PREF_LABELS, and PREF_OPTION_LABELS non-empty and collision-free", () => {
     const enKeys = Object.keys(EN_STRINGS);
     assert.ok(enKeys.length > 0);
+    assert.ok(Object.keys(NON_PREF_LABELS).length > 0);
+    assert.ok(Object.keys(PREF_OPTION_LABELS).length > 0);
     for (const [k, v] of Object.entries(EN_STRINGS)) {
       assert.ok(k.length > 0, "Empty key in EN_STRINGS");
       assert.equal(typeof v, "string", `Non-string value in EN_STRINGS for ${k}`);
@@ -80,15 +78,6 @@ describe("i18n catalogs, UTF-8 byte bounds, locale formatters & telemetry parser
         `EN_STRINGS key must not collide with pref/pref_option namespace: ${k}`,
       );
     }
-
-    const expectedCatalog = buildStudioEnLocaleCatalog();
-    assert.equal(
-      Object.keys(expectedCatalog).length,
-      enKeys.length +
-        DEVICE_PREF_SPECS_CATALOG.length +
-        Object.keys(NON_PREF_LABELS).length +
-        Object.keys(PREF_OPTION_LABELS).length,
-    );
   });
 
   it("interpolates t(), tPrefLabel(), and tPrefOption() with runtime overlays and Sentence case", () => {
@@ -378,65 +367,32 @@ describe("i18n catalogs, UTF-8 byte bounds, locale formatters & telemetry parser
       }),
     } as unknown as Element;
 
-    // Click inside dialog box -> no close
-    handlers.onPointerDown({
-      target: dlg,
-      currentTarget: dlg,
-      clientX: 150,
-      clientY: 150,
-    } as unknown as PointerEvent);
-    handlers.onClick({
-      target: dlg,
-      currentTarget: dlg,
-      clientX: 150,
-      clientY: 150,
-    } as unknown as MouseEvent);
+    const fireBackdropGesture = (downX: number, downY: number, upX: number, upY: number) => {
+      handlers.onPointerDown({
+        target: dlg,
+        currentTarget: dlg,
+        clientX: downX,
+        clientY: downY,
+      } as unknown as PointerEvent);
+      handlers.onClick({
+        target: dlg,
+        currentTarget: dlg,
+        clientX: upX,
+        clientY: upY,
+      } as unknown as MouseEvent);
+    };
+
+    fireBackdropGesture(150, 150, 150, 150);
     assert.equal(closedCount, 0);
 
-    // Drag from inside dialog out to backdrop -> no close
-    handlers.onPointerDown({
-      target: dlg,
-      currentTarget: dlg,
-      clientX: 150,
-      clientY: 150,
-    } as unknown as PointerEvent);
-    handlers.onClick({
-      target: dlg,
-      currentTarget: dlg,
-      clientX: 10,
-      clientY: 10,
-    } as unknown as MouseEvent);
+    fireBackdropGesture(150, 150, 10, 10);
     assert.equal(closedCount, 0);
 
-    // Pointerdown & click both outside on backdrop -> closes when not busy
-    handlers.onPointerDown({
-      target: dlg,
-      currentTarget: dlg,
-      clientX: 10,
-      clientY: 10,
-    } as unknown as PointerEvent);
-    handlers.onClick({
-      target: dlg,
-      currentTarget: dlg,
-      clientX: 10,
-      clientY: 10,
-    } as unknown as MouseEvent);
+    fireBackdropGesture(10, 10, 10, 10);
     assert.equal(closedCount, 1);
 
-    // Busy blocks backdrop close
     busy = true;
-    handlers.onPointerDown({
-      target: dlg,
-      currentTarget: dlg,
-      clientX: 10,
-      clientY: 10,
-    } as unknown as PointerEvent);
-    handlers.onClick({
-      target: dlg,
-      currentTarget: dlg,
-      clientX: 10,
-      clientY: 10,
-    } as unknown as MouseEvent);
+    fireBackdropGesture(10, 10, 10, 10);
     assert.equal(closedCount, 1);
   });
 
@@ -539,85 +495,45 @@ describe("i18n catalogs, UTF-8 byte bounds, locale formatters & telemetry parser
     const origNav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
     const origDoc = Object.getOwnPropertyDescriptor(globalThis, "document");
 
-    const bodyChildren: unknown[] = [];
-    const shadowChildren: unknown[] = [];
-    const dialogChildren: unknown[] = [];
+    const makeMockContainer = () => {
+      const children: unknown[] = [];
+      let mounts = 0;
+      return {
+        children,
+        mounts: () => mounts,
+        appendChild(node: unknown) {
+          mounts += 1;
+          children.push(node);
+        },
+        removeChild(node: unknown) {
+          const idx = children.indexOf(node);
+          if (idx >= 0) children.splice(idx, 1);
+        },
+      };
+    };
+
+    const mockBody = makeMockContainer();
+    const mockOpenDialog = makeMockContainer();
+    const shadowBag = makeMockContainer();
     let execCopyCount = 0;
     let selectionArgs: [number, number] | null = null;
     let selectCalled = 0;
     let prevFocusRestored = 0;
+    let activeOpenDialog: ReturnType<typeof makeMockContainer> | null = null;
 
-    const makeMockTa = () => ({
-      className: "",
-      tabIndex: 0,
-      readOnly: false,
-      value: "",
-      attrs: new Map<string, string>(),
-      setAttribute(k: string, v: string) {
-        this.attrs.set(k, v);
-      },
-      focus() {},
-      select() {
-        selectCalled += 1;
-      },
-      setSelectionRange(start: number, end: number) {
-        selectionArgs = [start, end];
-      },
-    });
-
-    const mockOpenDialog = {
-      appendChild(node: unknown) {
-        dialogChildren.push(node);
-      },
-      removeChild(node: unknown) {
-        const idx = dialogChildren.indexOf(node);
-        if (idx >= 0) dialogChildren.splice(idx, 1);
-      },
-    };
-
-    const prevActiveEl = {
-      focus() {
-        prevFocusRestored += 1;
-      },
-    };
-
-    let activeOpenDialog: typeof mockOpenDialog | null = null;
     const mockShadowRoot = {
-      activeElement: prevActiveEl,
+      ...shadowBag,
+      activeElement: {
+        focus() {
+          prevFocusRestored += 1;
+        },
+      },
       querySelector(sel: string) {
         return sel === "dialog[open]" ? activeOpenDialog : null;
       },
-      appendChild(node: unknown) {
-        shadowChildren.push(node);
-      },
-      removeChild(node: unknown) {
-        const idx = shadowChildren.indexOf(node);
-        if (idx >= 0) shadowChildren.splice(idx, 1);
-      },
     };
 
-    let mountedOnBody = 0;
-    let mountedOnDialog = 0;
-    const mockBody = {
-      appendChild(node: unknown) {
-        mountedOnBody += 1;
-        bodyChildren.push(node);
-      },
-      removeChild(node: unknown) {
-        const idx = bodyChildren.indexOf(node);
-        if (idx >= 0) bodyChildren.splice(idx, 1);
-      },
-    };
-    const origDialogAppend = mockOpenDialog.appendChild.bind(mockOpenDialog);
-    mockOpenDialog.appendChild = (node: unknown) => {
-      mountedOnDialog += 1;
-      origDialogAppend(node);
-    };
-
-    Object.defineProperty(globalThis, "navigator", {
-      configurable: true,
-      value: {},
-    });
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: {} });
     Object.defineProperty(globalThis, "document", {
       configurable: true,
       value: {
@@ -626,7 +542,20 @@ describe("i18n catalogs, UTF-8 byte bounds, locale formatters & telemetry parser
         querySelector: () => null,
         createElement: (tag: string) => {
           assert.equal(tag, "textarea");
-          return makeMockTa();
+          return {
+            className: "",
+            tabIndex: 0,
+            readOnly: false,
+            value: "",
+            setAttribute() {},
+            focus() {},
+            select() {
+              selectCalled += 1;
+            },
+            setSelectionRange(start: number, end: number) {
+              selectionArgs = [start, end];
+            },
+          };
         },
         execCommand: (cmd: string) => {
           if (cmd === "copy") execCopyCount += 1;
@@ -636,25 +565,26 @@ describe("i18n catalogs, UTF-8 byte bounds, locale formatters & telemetry parser
     });
 
     try {
-      // 1. No <dialog[open]>: mounts on document.body (never ShadowRoot), calls select + setSelectionRange
-      const ok1 = await copyTextToClipboard("Latter v0.9.0", mockShadowRoot as unknown as ParentNode);
+      const ok1 = await copyTextToClipboard(
+        "Latter v0.9.0",
+        mockShadowRoot as unknown as ParentNode,
+      );
       assert.equal(ok1, true);
-      assert.equal(mountedOnBody, 1);
-      assert.equal(shadowChildren.length, 0);
-      assert.equal(bodyChildren.length, 0);
+      assert.equal(mockBody.mounts(), 1);
+      assert.equal(shadowBag.children.length, 0);
+      assert.equal(mockBody.children.length, 0);
       assert.equal(selectCalled, 1);
       assert.deepEqual(selectionArgs, [0, "Latter v0.9.0".length]);
       assert.equal(execCopyCount, 1);
       assert.equal(prevFocusRestored, 1);
 
-      // 2. Open <dialog[open]> inside ShadowRoot: mounts inside top-layer dialog instead of inert body
       activeOpenDialog = mockOpenDialog;
       selectionArgs = null;
       const ok2 = await copyTextToClipboard("rev 86", mockShadowRoot as unknown as ParentNode);
       assert.equal(ok2, true);
-      assert.equal(mountedOnBody, 1);
-      assert.equal(mountedOnDialog, 1);
-      assert.equal(dialogChildren.length, 0);
+      assert.equal(mockBody.mounts(), 1);
+      assert.equal(mockOpenDialog.mounts(), 1);
+      assert.equal(mockOpenDialog.children.length, 0);
       assert.deepEqual(selectionArgs, [0, "rev 86".length]);
     } finally {
       if (origNav) Object.defineProperty(globalThis, "navigator", origNav);

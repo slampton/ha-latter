@@ -73,7 +73,7 @@ class _BaseLatterPrefNumber(LatterEntity, NumberEntity):
             self._min_val,
             min(self._max_val, int(round(value / self._step) * self._step)),
         )
-        await self.coordinator.async_update_device_prefs({self._pref_key: stepped})
+        await self.coordinator.prefs.async_update_device_prefs({self._pref_key: stepped})
 
 
 class LatterAlertVolumeNumber(_BaseLatterPrefNumber):

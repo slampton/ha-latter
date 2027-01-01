@@ -372,10 +372,6 @@ class LatterCoordinator:
         ).strip()
 
     @property
-    def last_boot_id(self) -> str:
-        return self.runtime.last_boot_id
-
-    @property
     def hardware_manifest(self) -> dict[str, Any]:
         return normalize_hardware_manifest(self.runtime.hello_manifest)
 
@@ -703,33 +699,11 @@ class LatterCoordinator:
         self._notify_debouncer.async_schedule_call()
 
     @callback
-    def invalidate_domains(
-        self,
-        *domains: str,
-        persist: bool = False,
-        immediate: bool = False,
-    ) -> None:
-        """Invalidate only the specified Protocol v1 domain caches and schedule a push."""
-        self.domain_cache.invalidate(
-            *domains, persist=persist, immediate=immediate
-        )
-
-    @callback
     def async_notify_listeners(self) -> None:
         """Invalidate domain payload caches, persist runtime state, and schedule debounced push."""
         self.domain_cache.clear_all()
         self.schedule_persist_runtime_state()
         self.schedule_debounced_notify()
-
-    @callback
-    def force_republish_all_domains(self) -> None:
-        """Bump packer epoch, invalidate cached frames, and schedule a full Protocol v1 republish."""
-        self.domain_cache.force_republish_all()
-
-    @callback
-    def rebind_speaker_listener(self) -> None:
-        """Rebind the active speaker + Music Assistant counterpart listener (Domain callback hook)."""
-        bind_coordinator_speaker_listener(self)
 
     async def async_flush_runtime_state(self) -> None:
         """Immediately persist runtime state to disk."""
@@ -743,110 +717,6 @@ class LatterCoordinator:
             await self.runtime.async_flush_if_dirty(
                 build_persisted_snapshot(self)
             )
-
-    # -----------------------------------------------------------------------
-    # Concise Top-Level Delegation Entrypoints
-    # -----------------------------------------------------------------------
-
-    def update_device_config(
-        self,
-        merged_data: dict[str, Any],
-        *,
-        bump_prefs_seq: bool = True,
-        preserve_group: bool = False,
-        mark_applied: bool = False,
-    ) -> None:
-        self.prefs.update_device_config(
-            merged_data,
-            bump_prefs_seq=bump_prefs_seq,
-            preserve_group=preserve_group,
-            mark_applied=mark_applied,
-        )
-
-    async def async_update_device_prefs(
-        self,
-        updates: Mapping[str, Any],
-        *,
-        min_next_seq: int | None = None,
-        force_bump: bool = False,
-        boot_id: str = "",
-        client_seq: int = 0,
-    ) -> dict[str, Any]:
-        return await self.prefs.async_update_device_prefs(
-            updates,
-            min_next_seq=min_next_seq,
-            force_bump=force_bump,
-            boot_id=boot_id,
-            client_seq=client_seq,
-        )
-
-    async def async_handle_device_hello(
-        self,
-        boot_id: str,
-        manifest_raw: Mapping[str, Any] | None = None,
-        prefs_seq: int = 0,
-        dirty_prefs: Mapping[str, Any] | None = None,
-        client_seq: int = 0,
-    ) -> None:
-        await self.prefs.async_handle_device_hello(
-            boot_id,
-            manifest_raw,
-            prefs_seq=prefs_seq,
-            dirty_prefs=dirty_prefs,
-            client_seq=client_seq,
-        )
-
-    async def async_apply_options(self) -> None:
-        await self.prefs.async_apply_options()
-
-    def is_transport_unavailable(self) -> bool:
-        return self.transport.is_transport_unavailable()
-
-    def is_device_away(self) -> bool:
-        return self.presence.is_device_away()
-
-    def get_current_area_and_distance(self) -> tuple[str, dict[str, Any]]:
-        return self.presence.get_current_area_and_distance()
-
-    @callback
-    def async_set_active_area(
-        self,
-        area_id_or_name: str,
-        handoff_media: bool | None = None,
-        sync_device_registry: bool = False,
-        ble_driven: bool = False,
-    ) -> None:
-        self.presence.set_active_area(
-            area_id_or_name,
-            handoff_media=handoff_media,
-            sync_device_registry=sync_device_registry,
-            ble_driven=ble_driven,
-        )
-
-    @callback
-    def apply_active_speaker_change(
-        self,
-        new_speaker: str,
-        *,
-        update_last_speaker: bool = True,
-        clear_transfer_hold: bool = True,
-        reset_lyrics: bool = True,
-        persist: bool = True,
-    ) -> bool:
-        return self.media.apply_active_speaker_change(
-            new_speaker,
-            update_last_speaker=update_last_speaker,
-            clear_transfer_hold=clear_transfer_hold,
-            reset_lyrics=reset_lyrics,
-            persist=persist,
-        )
-
-    async def async_send_device_command(
-        self, command: str, *, raise_if_offline: bool = False
-    ) -> bool:
-        return await self.transport.async_send_device_command(
-            command, raise_if_offline=raise_if_offline
-        )
 
     # -----------------------------------------------------------------------
     # Startup, Listener Binding & Teardown

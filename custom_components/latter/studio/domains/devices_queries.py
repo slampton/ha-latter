@@ -291,7 +291,7 @@ def _resolve_system_device_area(
     if not (coord.presence.native_ble_tracking_enabled or coord.is_ble_tag):
         return "", "", False
 
-    c_away = coord.is_device_away()
+    c_away = coord.presence.is_device_away()
     tracker = coord.presence.ble_tracker
     roaming_aid = (
         str(tracker.current_area_id or "").strip()
@@ -318,7 +318,7 @@ def _resolve_system_device_status(
     if coord.is_ble_tag:
         if is_online:
             return "online", "Online"
-        return ("away", "Away") if coord.is_device_away() else ("scanning", "Scanning")
+        return ("away", "Away") if coord.presence.is_device_away() else ("scanning", "Scanning")
     if not is_online:
         return (
             ("offline", "Sleeping")
@@ -379,7 +379,7 @@ def build_system_device_item(
     """Build one Device/BLE-tag summary dict for `system_devices`."""
     area_reg, dev_reg, ent_reg = registries
     c_area_name = coord.presence.active_area_name
-    live_area_state, _ = coord.get_current_area_and_distance()
+    live_area_state, _ = coord.presence.get_current_area_and_distance()
     c_grp = device_group if device_group is not None else coord.device_group
     c_manifest = coord.hardware_manifest
     c_dev_id = coord.esphome_device_id
@@ -503,7 +503,7 @@ def build_system_device_item(
             )
         ),
         "assigned_person": coord.presence.assigned_person,
-        "pinned_count": 0 if coord.is_ble_tag else len(coord.prefs.pinned_items),
+        "pinned_count": 0 if coord.is_ble_tag else len(coord.cfg.pinned_items),
         "active_area_name": live_area_state if coord.is_ble_tag else c_area_name,
         "is_latter_native": bool(
             not coord.is_ble_tag and (c_has_native_svc or c_has_fw_upd_ent)
@@ -633,7 +633,7 @@ def build_device_config_data(
             if resolved_device_group is not None
             else coordinator.device_group
         ),
-        CONF_DEVICE_REMOTE_GROUP: coordinator.prefs.device_remote_group,
+        CONF_DEVICE_REMOTE_GROUP: coordinator.cfg.device_remote_group,
         CONF_DEFAULT_SPEAKER: raw_def_spk,
         CONF_MA_PLAYER_ENTITY: str(coordinator.get_opt(CONF_MA_PLAYER_ENTITY, "") or ""),
         CONF_DEFAULT_AREA: effective_default_area,
@@ -658,17 +658,17 @@ def build_device_config_data(
         CONF_SYNC_DEVICE_AREA: coordinator.presence.sync_device_area_enabled,
         CONF_AREA_FOLLOW_DWELL_S: coordinator.presence.area_follow_dwell_s,
         CONF_AREA_HANDOFF: coordinator.presence.area_handoff_enabled,
-        CONF_DOCK_ITEMS: coordinator.prefs.dock_items,
-        CONF_PINNED_ITEMS: coordinator.prefs.pinned_items,
-        CONF_PINNED_PAGE_TITLES: coordinator.prefs.pinned_page_titles,
-        CONF_AREA_CATEGORIES: coordinator.prefs.area_categories_csv,
-        CONF_HOME_CATEGORIES: coordinator.prefs.home_categories_csv,
-        CONF_BROADCAST_SPEAKER_ENTITIES: coordinator.prefs.configured_broadcast_speaker_entities,
-        CONF_CAMERA_VISIBLE_ENTITIES: coordinator.prefs.configured_camera_visible_entities,
-        CONF_CAMERA_CAROUSEL_ENTITIES: coordinator.prefs.configured_camera_carousel_entities,
-        CONF_CAMERA_PINNED_ENTITY: coordinator.prefs.configured_camera_pinned_entity,
-        CONF_ACTIVITY_CARD: coordinator.prefs.activity_card_enabled,
-        CONF_ACTIVITY_SOURCES: coordinator.prefs.activity_sources_csv,
+        CONF_DOCK_ITEMS: coordinator.cfg.dock_items,
+        CONF_PINNED_ITEMS: coordinator.cfg.pinned_items,
+        CONF_PINNED_PAGE_TITLES: coordinator.cfg.pinned_page_titles,
+        CONF_AREA_CATEGORIES: coordinator.cfg.area_categories_csv,
+        CONF_HOME_CATEGORIES: coordinator.cfg.home_categories_csv,
+        CONF_BROADCAST_SPEAKER_ENTITIES: coordinator.cfg.configured_broadcast_speaker_entities,
+        CONF_CAMERA_VISIBLE_ENTITIES: coordinator.cfg.configured_camera_visible_entities,
+        CONF_CAMERA_CAROUSEL_ENTITIES: coordinator.cfg.configured_camera_carousel_entities,
+        CONF_CAMERA_PINNED_ENTITY: coordinator.cfg.configured_camera_pinned_entity,
+        CONF_ACTIVITY_CARD: coordinator.cfg.activity_card_enabled,
+        CONF_ACTIVITY_SOURCES: coordinator.cfg.activity_sources_csv,
         CONF_WALLPAPER_MODE: coordinator.visuals.wallpaper_mode,
         CONF_WALLPAPER_SOURCE: coordinator.visuals.wallpaper_source,
         CONF_WALLPAPER_COLLECTION: coordinator.visuals.wallpaper_collection,
@@ -680,17 +680,17 @@ def build_device_config_data(
         CONF_SCREENSAVER_PHOTO_IDS: clean_screensaver_photo_ids,
         CONF_SCREENSAVER_CYCLE_MINUTES: coordinator.visuals.screensaver_cycle_minutes,
         CONF_SCREENSAVER_SHUFFLE: coordinator.visuals.screensaver_shuffle,
-        CONF_SCREENSAVER_CAMERA_ENTITY: coordinator.prefs.configured_screensaver_camera_entity,
-        CONF_SCREENSAVER_CAMERA_GRID_ENTITIES: coordinator.prefs.configured_screensaver_camera_grid_entities,
-        CONF_SECURITY_PIN_POLICY: coordinator.prefs.configured_security_pin_policy,
-        "has_security_pin": coordinator.prefs.has_security_pin,
-        "has_device_security_pin": bool(coordinator.prefs.device_security_pin_hash),
+        CONF_SCREENSAVER_CAMERA_ENTITY: coordinator.cfg.configured_screensaver_camera_entity,
+        CONF_SCREENSAVER_CAMERA_GRID_ENTITIES: coordinator.cfg.configured_screensaver_camera_grid_entities,
+        CONF_SECURITY_PIN_POLICY: coordinator.cfg.configured_security_pin_policy,
+        "has_security_pin": coordinator.cfg.has_security_pin,
+        "has_device_security_pin": bool(coordinator.cfg.device_security_pin_hash),
         **{
             spec.key: resolve_device_pref_value(dev_pref_data, spec.key)
             for spec in DEVICE_PREF_SPECS
         },
         CONF_BLE_BEACON_ENABLED: coordinator.presence.native_ble_tracking_enabled,
-        CONF_THEME_COLOR_HEX: coordinator.prefs.device_custom_color,
+        CONF_THEME_COLOR_HEX: coordinator.cfg.device_custom_color,
     }
     if (
         not config_data.get("home_screen_enabled", True)
@@ -752,7 +752,9 @@ def build_device_live_payload(
         }
     )
     if coordinator.is_ble_tag:
-        active_area_name, ble_area_attrs = coordinator.get_current_area_and_distance()
+        active_area_name, ble_area_attrs = (
+            coordinator.presence.get_current_area_and_distance()
+        )
         active_area_id = str(ble_area_attrs.get("area_id") or "")
     else:
         active_area_name = coordinator.presence.active_area_name

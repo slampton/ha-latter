@@ -109,7 +109,7 @@ async def _cmd_set_device_security_pin(
         cur_data = target_coord.device_data
         if (
             is_clear
-            and not target_coord.prefs.device_security_pin_hash
+            and not target_coord.cfg.device_security_pin_hash
             and CONF_SECURITY_PIN not in cur_data
         ):
             _reset_pin_lockout(hass, target_coord)
@@ -119,8 +119,8 @@ async def _cmd_set_device_security_pin(
             CONF_SECURITY_PIN_HASH: pin_hash,
         }
         merged_pin_cfg.pop(CONF_SECURITY_PIN, None)
-        target_coord.update_device_config(merged_pin_cfg)
-        await target_coord.async_apply_options()
+        target_coord.prefs.update_device_config(merged_pin_cfg)
+        await target_coord.prefs.async_apply_options()
     _reset_pin_lockout(hass, target_coord)
     target_coord.transport.refresh_pin_session_key()
     log_studio_event(hass, "INFO", target_coord.device_slug, log_msg)
@@ -144,7 +144,7 @@ async def _cmd_set_system_security_pin(
         if changed_keys:
             await async_broadcast_global_config(hass, changed_keys)
             for coord in iter_coordinators(hass):
-                if not coord.is_ble_tag and not coord.prefs.has_device_security_pin:
+                if not coord.is_ble_tag and not coord.cfg.has_device_security_pin:
                     coord.transport.refresh_pin_session_key()
             log_studio_event(hass, "INFO", "system", "Cleared System security PIN")
         return
@@ -165,7 +165,7 @@ async def _cmd_set_system_security_pin(
     if changed_keys:
         await async_broadcast_global_config(hass, changed_keys)
         for coord in iter_coordinators(hass):
-            if not coord.is_ble_tag and not coord.prefs.has_device_security_pin:
+            if not coord.is_ble_tag and not coord.cfg.has_device_security_pin:
                 coord.transport.refresh_pin_session_key()
         log_studio_event(hass, "INFO", "system", "Updated System security PIN")
 

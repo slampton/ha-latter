@@ -42,6 +42,7 @@ from custom_components.latter.media.tts_queue import resolve_default_tts_entity
 from custom_components.latter.presence.ble_fabric import get_ble_fabric
 from custom_components.latter.protocol_codec import (
     CAMERAS_MAX_RECORDS,
+    bind_proto_truncation_tracker,
     camera_records,
     get_proto_truncation_stats,
     pack_calendar_window_chunks,
@@ -52,6 +53,7 @@ from custom_components.latter.protocol_specs import PROTOCOL_LIMITS
 from custom_components.latter.services.rpc_slots import (
     async_execute_intercom_broadcast as _async_execute_intercom_broadcast,
 )
+from custom_components.latter.site_runtime import get_site_runtime
 from custom_components.latter.studio.settings_cleaners import (
     SettingsScopeError,
     clean_device_settings,
@@ -67,6 +69,41 @@ from tests.helpers import (
     register_device,
     register_entity,
 )
+
+
+async def _async_add_second_display_subentry(
+    hass: Any,
+    entry: Any,
+    make_esphome_device: Any,
+    *,
+    slug: str,
+    mac: str,
+    name: str,
+    area_id: str,
+    subentry_id: str,
+    extra_data: dict[str, Any] | None = None,
+) -> tuple[Any, Any, Any]:
+    """Register a 2nd stationary display ESPHome device + subentry and return `(esp_dev, caller_coord, second_coord)`."""
+    esp_dev, dev_mac = make_esphome_device(hass, slug=slug, mac=mac, name=name, area_id=area_id, stationary=1)
+    sub = make_subentry(
+        {
+            CONF_ESPHOME_DEVICE_ID: esp_dev.id,
+            "mac": dev_mac,
+            CONF_DEVICE_SLUG: slug,
+            **(extra_data or {}),
+        },
+        subentry_type=SUBENTRY_DEVICE,
+        title=name,
+        unique_id=dev_mac,
+        subentry_id=subentry_id,
+    )
+    hass.config_entries.async_add_subentry(entry, sub)
+    await hass.async_block_till_done()
+    if subentry_id not in entry.runtime_data.coordinators:
+        assert await hass.config_entries.async_reload(entry.entry_id) is True
+        await hass.async_block_till_done()
+    coordinators = entry.runtime_data.coordinators
+    return esp_dev, coordinators["sub_pocket"], coordinators[subentry_id]
 
 
 def test_broadcast_settings_validation_and_defaults() -> None:
@@ -85,22 +122,16 @@ def test_broadcast_settings_validation_and_defaults() -> None:
             "broadcast_phrases": ["  Dinner time  ", "Dinner time", "", "A" * 80],
         }
     )
-    assert cleaned_sys["broadcast_speakers"] == [
-        "media_player.kitchen",
-        "media_player.living_room",
-    ]
+    assert cleaned_sys["broadcast_speakers"] == ["media_player.kitchen", "media_player.living_room"]
     assert cleaned_sys["broadcast_phrases"] == ["Dinner time", "A" * 64]
-
-    view_empty_phrases = system_settings_view({"broadcast_phrases": []})
-    assert view_empty_phrases["broadcast_phrases"] == []
+    assert system_settings_view({"broadcast_phrases": []})["broadcast_phrases"] == []
 
     with pytest.raises(SettingsScopeError):
         clean_system_settings({"broadcast_speakers": ["light.kitchen"]})
 
-    cleaned_dev = clean_device_settings(
-        {"broadcast_speaker_entities": ["media_player.kitchen"]}
-    )
-    assert cleaned_dev["broadcast_speaker_entities"] == ["media_player.kitchen"]
+    assert clean_device_settings({"broadcast_speaker_entities": ["media_player.kitchen"]})[
+        "broadcast_speaker_entities"
+    ] == ["media_player.kitchen"]
 
     with pytest.raises(SettingsScopeError):
         clean_device_settings({"broadcast_speaker_entities": ["switch.lamp"]})
@@ -112,34 +143,17 @@ async def test_broadcast_delivery_excludes_caller_and_bedtime_displays(
 ) -> None:
     """Verify configured speaker routing, per-Device override, caller exclusion, and Bedtime Mode skip."""
     entry, _sys_obj_init, _caller_init = await setup_latter_hub(hass)
-
-    # Add a 2nd Latter display in the Bedroom that is currently in Bedtime Mode
-    esp_dev_2, mac_2 = make_esphome_device(
+    esp_dev_2, caller, bed_coord = await _async_add_second_display_subentry(
         hass,
+        entry,
+        make_esphome_device,
         slug="bedroom_panel",
         mac="aa:bb:cc:dd:ee:44",
         name="Bedroom Panel",
         area_id="bedroom",
-        stationary=1,
-    )
-    sub_bedroom = make_subentry(
-        {
-            CONF_ESPHOME_DEVICE_ID: esp_dev_2.id,
-            "mac": mac_2,
-            CONF_DEVICE_SLUG: "bedroom_panel",
-            "bedtime_active": True,
-        },
-        subentry_type=SUBENTRY_DEVICE,
-        title="Bedroom Panel",
-        unique_id=mac_2,
         subentry_id="sub_bedroom",
+        extra_data={"bedtime_active": True},
     )
-    hass.config_entries.async_add_subentry(entry, sub_bedroom)
-    await hass.async_block_till_done()
-
-    sys_obj = entry.runtime_data
-    caller = sys_obj.coordinators["sub_pocket"]
-    bed_coord = sys_obj.coordinators["sub_bedroom"]
 
     # Register speakers: caller's local speaker, bedroom display's local speaker, kitchen MA speaker, unconfigured TV
     ma_dev = register_device(
@@ -168,33 +182,23 @@ async def test_broadcast_delivery_excludes_caller_and_bedtime_displays(
         original_name="Bedroom Speaker",
         unique_id="bedroom_panel_spk_uid",
     )
-    hass.states.async_set(
-        caller.local_speaker, "idle", {"friendly_name": "Desk Speaker"}
-    )
-    hass.states.async_set(
-        "media_player.bedroom_panel_media_player",
-        "idle",
-        {"friendly_name": "Bedroom Speaker"},
-    )
-    hass.states.async_set(
-        "media_player.kitchen_sonos",
-        "idle",
-        {"friendly_name": "Kitchen Sonos", "mass_player_type": "player"},
-    )
-    hass.states.async_set(
-        "media_player.unconfigured_avr",
-        "idle",
-        {"friendly_name": "Living Room AVR", "mass_player_type": "player"},
-    )
+    for eid, attrs in (
+        (caller.local_speaker, {"friendly_name": "Desk Speaker"}),
+        ("media_player.bedroom_panel_media_player", {"friendly_name": "Bedroom Speaker"}),
+        (
+            "media_player.kitchen_sonos",
+            {"friendly_name": "Kitchen Sonos", "mass_player_type": "player"},
+        ),
+        (
+            "media_player.unconfigured_avr",
+            {"friendly_name": "Living Room AVR", "mass_player_type": "player"},
+        ),
+    ):
+        hass.states.async_set(eid, "idle", attrs)
     hass.states.async_set("tts.piper", "unknown", {})
 
     tts_calls: list[dict[str, Any]] = []
-    mock_service(
-        hass,
-        "tts",
-        "speak",
-        lambda call: tts_calls.append(dict(call.data)),
-    )
+    mock_service(hass, "tts", "speak", lambda call: tts_calls.append(dict(call.data)))
 
     global_cfg = get_global_config(hass)
     global_cfg[CONF_BROADCAST_SPEAKERS] = [
@@ -205,7 +209,7 @@ async def test_broadcast_delivery_excludes_caller_and_bedtime_displays(
     global_cfg[CONF_BROADCAST_PHRASES] = ["Dinner is ready", "Time to leave"]
 
     # Home Hub catalog packs custom broadcast phrases at field index 10 and device_runtime_config enables 'intercom'
-    caller.invalidate_domains("device_runtime_config", "home_hub_catalog")
+    caller.domain_cache.invalidate("device_runtime_config", "home_hub_catalog")
     _rc_st, rc_attrs = caller.domain_cache.get_device_runtime_config_payload()
     _st, attrs = caller.domain_cache.get_home_hub_catalog_payload()
     assert "intercom" in rc_attrs["home_categories"].split(",")
@@ -214,28 +218,23 @@ async def test_broadcast_delivery_excludes_caller_and_bedtime_displays(
         "Time to leave",
     ]
 
+    async def _broadcast(target: str, msg: str) -> dict[str, Any]:
+        return await hass.services.async_call(
+            DOMAIN,
+            SERVICE_INTERCOM_BROADCAST,
+            {"target_device": target, "message": msg},
+            blocking=True,
+            return_response=True,
+        )
+
     # 1. Device-originated broadcast excludes caller's own speaker + Bedtime Mode display + unconfigured AVR
-    res = await hass.services.async_call(
-        DOMAIN,
-        SERVICE_INTERCOM_BROADCAST,
-        {"target_device": caller.device_slug, "message": "Dinner is ready"},
-        blocking=True,
-        return_response=True,
-    )
+    res = await _broadcast(caller.device_slug, "Dinner is ready")
     assert res["delivered"] is True
     assert res["targets"] == ["media_player.kitchen_sonos"]
 
     # 2. Turning off Bedtime Mode on Bedroom Panel includes it while still excluding caller
-    bed_coord.update_device_config(
-        {**bed_coord.device_data, "bedtime_active": False}
-    )
-    res_awake = await hass.services.async_call(
-        DOMAIN,
-        SERVICE_INTERCOM_BROADCAST,
-        {"target_device": caller.device_slug, "message": "Time to leave"},
-        blocking=True,
-        return_response=True,
-    )
+    bed_coord.prefs.update_device_config({**bed_coord.device_data, "bedtime_active": False})
+    res_awake = await _broadcast(caller.device_slug, "Time to leave")
     assert res_awake["delivered"] is True
     assert res_awake["targets"] == [
         "media_player.bedroom_panel_media_player",
@@ -252,11 +251,7 @@ async def test_broadcast_delivery_excludes_caller_and_bedtime_displays(
         studio_rev=STUDIO_REV,
         subentry_id=caller.subentry_id,
         command="save_device_config",
-        payload={
-            "config": {
-                CONF_BROADCAST_SPEAKER_ENTITIES: ["media_player.unconfigured_avr"]
-            }
-        },
+        payload={"config": {CONF_BROADCAST_SPEAKER_ENTITIES: ["media_player.unconfigured_avr"]}},
     )
     assert conn.errors and conn.errors[-1][1] == "not_found"
     conn.errors.clear()
@@ -269,37 +264,19 @@ async def test_broadcast_delivery_excludes_caller_and_bedtime_displays(
         studio_rev=STUDIO_REV,
         subentry_id=caller.subentry_id,
         command="save_device_config",
-        payload={
-            "config": {CONF_BROADCAST_SPEAKER_ENTITIES: ["media_player.kitchen_sonos"]}
-        },
+        payload={"config": {CONF_BROADCAST_SPEAKER_ENTITIES: ["media_player.kitchen_sonos"]}},
     )
     assert conn.errors == []
-    assert caller.prefs.effective_broadcast_speakers == ["media_player.kitchen_sonos"]
+    assert caller.cfg.effective_broadcast_speakers == ["media_player.kitchen_sonos"]
 
-    res_subset = await hass.services.async_call(
-        DOMAIN,
-        SERVICE_INTERCOM_BROADCAST,
-        {"target_device": caller.device_slug, "message": "Subset test"},
-        blocking=True,
-        return_response=True,
-    )
+    res_subset = await _broadcast(caller.device_slug, "Subset test")
     assert res_subset["targets"] == ["media_player.kitchen_sonos"]
 
     # 4. System-wide target_device="all" uses System broadcast_speakers and skips unconfigured AVR + Bedtime displays
-    bed_coord.update_device_config(
-        {**bed_coord.device_data, "bedtime_active": True}
-    )
-    res_all = await hass.services.async_call(
-        DOMAIN,
-        SERVICE_INTERCOM_BROADCAST,
-        {"target_device": "all", "message": "Site-wide notice"},
-        blocking=True,
-        return_response=True,
-    )
+    bed_coord.prefs.update_device_config({**bed_coord.device_data, "bedtime_active": True})
+    res_all = await _broadcast("all", "Site-wide notice")
     assert res_all["delivered"] is True
     assert res_all["targets"] == [caller.local_speaker, "media_player.kitchen_sonos"]
-    assert "media_player.bedroom_panel_media_player" not in res_all["targets"]
-    assert "media_player.unconfigured_avr" not in res_all["targets"]
 
     # 5. target_device="occupied_areas" intersects System broadcast_speakers with occupied areas
     ensure_area(hass, "Kitchen", area_id="kitchen")
@@ -310,18 +287,9 @@ async def test_broadcast_delivery_excludes_caller_and_bedtime_displays(
 
     fabric = get_ble_fabric(hass)
     orig_occ = fabric.get_area_occupancy
-    fabric.get_area_occupancy = lambda area_id: {
-        "is_occupied": area_id == "kitchen",
-        "persons": [],
-    }
+    fabric.get_area_occupancy = lambda area_id: {"is_occupied": area_id == "kitchen", "persons": []}
     try:
-        res_occ = await hass.services.async_call(
-            DOMAIN,
-            SERVICE_INTERCOM_BROADCAST,
-            {"target_device": "occupied_areas", "message": "Occupied only"},
-            blocking=True,
-            return_response=True,
-        )
+        res_occ = await _broadcast("occupied_areas", "Occupied only")
     finally:
         fabric.get_area_occupancy = orig_occ
     assert res_occ["delivered"] is True
@@ -335,44 +303,26 @@ async def test_broadcast_caller_exclusion_empty_pool_and_dnd_behavior(
 ) -> None:
     """Verify caller_subentry_id & empty broadcast_speakers error, plus DND suppression & silent doorbell."""
     entry, _initial_sys, _initial_pocket = await setup_latter_hub(hass)
-
-    # Add a second display Device in Kitchen (`desk_panel`) via real ConfigSubentry + reload
-    esp_desk, mac_desk = make_esphome_device(
+    _esp_desk, coord_pocket, coord_desk = await _async_add_second_display_subentry(
         hass,
+        entry,
+        make_esphome_device,
         slug="desk_panel",
         mac="aa:bb:cc:dd:ee:02",
         name="Desk Panel",
         area_id="kitchen",
-        stationary=1,
-    )
-    sub_desk = make_subentry(
-        {
-            CONF_ESPHOME_DEVICE_ID: esp_desk.id,
-            "mac": mac_desk,
-            CONF_DEVICE_SLUG: "desk_panel",
+        subentry_id="sub_desk",
+        extra_data={
             CONF_DEFAULT_AREA: "kitchen",
             CONF_DEFAULT_SPEAKER: "media_player.desk_panel_music",
             CONF_BLE_BEACON_ENABLED: False,
         },
-        subentry_type=SUBENTRY_DEVICE,
-        title="Desk Panel",
-        unique_id=mac_desk,
-        subentry_id="sub_desk",
     )
-    hass.config_entries.async_add_subentry(entry, sub_desk)
-    await hass.async_block_till_done()
-    if "sub_desk" not in entry.runtime_data.coordinators:
-        assert await hass.config_entries.async_reload(entry.entry_id) is True
-        await hass.async_block_till_done()
     sys_obj = entry.runtime_data
-    coord_pocket = sys_obj.coordinators["sub_pocket"]
-    coord_desk = sys_obj.coordinators["sub_desk"]
 
     tts_calls: list[dict[str, Any]] = []
     hass.states.async_set("tts.piper", "unknown", {})
-    mock_service(
-        hass, "tts", "speak", lambda call: tts_calls.append(dict(call.data))
-    )
+    mock_service(hass, "tts", "speak", lambda call: tts_calls.append(dict(call.data)))
 
     pocket_notifies: list[dict[str, Any]] = []
     desk_notifies: list[dict[str, Any]] = []
@@ -393,10 +343,7 @@ async def test_broadcast_caller_exclusion_empty_pool_and_dnd_behavior(
     get_global_config(hass)[CONF_BROADCAST_SPEAKERS] = []
     with pytest.raises(ServiceValidationError) as exc_empty:
         await hass.services.async_call(
-            DOMAIN,
-            SERVICE_INTERCOM_BROADCAST,
-            {"message": "Hello everyone"},
-            blocking=True,
+            DOMAIN, SERVICE_INTERCOM_BROADCAST, {"message": "Hello everyone"}, blocking=True
         )
     assert exc_empty.value.translation_key == "no_broadcast_speakers"
     assert tts_calls == []
@@ -420,18 +367,14 @@ async def test_broadcast_caller_exclusion_empty_pool_and_dnd_behavior(
     # Device-originated RPC intercom_broadcast from sub_pocket with target="all" excludes sub_pocket speaker
     tts_calls.clear()
     await sys_obj.rpc_dispatcher.async_dispatch(
-        coord_pocket,
-        RPC_INTERCOM_BROADCAST,
-        {"message": "Broadcast from pocket"},
+        coord_pocket, RPC_INTERCOM_BROADCAST, {"message": "Broadcast from pocket"}
     )
     assert len(tts_calls) == 1
     assert tts_calls[0]["media_player_entity_id"] == ["media_player.desk_panel_music"]
 
     # 2. Enable Do Not Disturb on desk_panel -> suppresses normal/warning notify & intercom_broadcast,
     # critical notify breaks through, and doorbell ring dispatches silent visual popup (chime=False)!
-    coord_desk.update_device_config(
-        {**coord_desk.device_data, CONF_DO_NOT_DISTURB: True}
-    )
+    coord_desk.prefs.update_device_config({**coord_desk.device_data, CONF_DO_NOT_DISTURB: True})
     assert coord_desk.prefs.do_not_disturb is True
 
     pocket_notifies.clear()
@@ -451,7 +394,6 @@ async def test_broadcast_caller_exclusion_empty_pool_and_dnd_behavior(
             },
             blocking=True,
         )
-    # Pocket received both; Desk in DND received ZERO!
     assert len(pocket_notifies) == 2
     assert desk_notifies == []
 
@@ -509,29 +451,20 @@ async def test_broadcast_caller_exclusion_empty_pool_and_dnd_behavior(
         area_id="living_room",
         original_name="Visitor",
     )
-    hass.states.async_set(
-        "camera.front_doorbell", "streaming", {"friendly_name": "Front Doorbell"}
-    )
-    hass.states.async_set(
-        "binary_sensor.front_doorbell_visitor", "off", {"friendly_name": "Visitor"}
-    )
-    get_global_config(hass)[CONF_CAMERA_ENTITIES] = [
-        "camera.front_doorbell"
-    ]
+    hass.states.async_set("camera.front_doorbell", "streaming", {"friendly_name": "Front Doorbell"})
+    hass.states.async_set("binary_sensor.front_doorbell_visitor", "off", {"friendly_name": "Visitor"})
+    get_global_config(hass)[CONF_CAMERA_ENTITIES] = ["camera.front_doorbell"]
     bind_coordinator_doorbell_listener(coord_pocket)
     bind_coordinator_doorbell_listener(coord_desk)
 
     pocket_notifies.clear()
     desk_notifies.clear()
-    hass.states.async_set(
-        "binary_sensor.front_doorbell_visitor", "on", {"friendly_name": "Visitor"}
-    )
+    hass.states.async_set("binary_sensor.front_doorbell_visitor", "on", {"friendly_name": "Visitor"})
     await hass.async_block_till_done()
 
     assert len(pocket_notifies) == 1
     assert pocket_notifies[0]["camera_entity"] == "camera.front_doorbell"
     assert pocket_notifies[0]["chime"] is True
-
     assert len(desk_notifies) == 1
     assert desk_notifies[0]["camera_entity"] == "camera.front_doorbell"
     assert desk_notifies[0]["chime"] is False
@@ -550,13 +483,11 @@ async def test_tts_resolution_and_truncation_diagnostics(
         hass.states.async_set("tts.google_en", "idle", {"friendly_name": "Google TTS"})
         hass.states.async_set("tts.piper", "idle", {"friendly_name": "Piper"})
 
-        # 1) Explicit argument always wins
+        # 1) Explicit argument always wins; 2) Fallback without config/pipeline picks first available tts.*
         assert resolve_default_tts_entity(hass, "tts.google_en") == "tts.google_en"
-
-        # 2) Fallback without config/pipeline picks first available tts.* (skipping unavailable)
         assert resolve_default_tts_entity(hass) == "tts.google_en"
 
-        # 3) Preferred Assist pipeline tts_engine wins when CONF_TTS_ENTITY is unset (both entity_id and platform)
+        # 3) Preferred Assist pipeline tts_engine wins when CONF_TTS_ENTITY is unset
         hass.data["assist_pipeline"] = SimpleNamespace(
             pipeline_store=SimpleNamespace(
                 async_get_preferred_item=lambda: "pipe_default",
@@ -583,9 +514,6 @@ async def test_tts_resolution_and_truncation_diagnostics(
         assert any(t["id"] == "tts.piper" for t in catalog["tts_engines"])
 
         # 5) Runtime truncation telemetry emits deduplicated warning & surfaces in Diagnostics
-        from custom_components.latter.protocol_codec import bind_proto_truncation_tracker
-        from custom_components.latter.site_runtime import get_site_runtime
-
         site_tracker = get_site_runtime(hass).proto_truncations
         reset_proto_truncation_stats(tracker=site_tracker)
         with bind_proto_truncation_tracker(site_tracker), caplog.at_level(logging.WARNING):
@@ -599,8 +527,7 @@ async def test_tts_resolution_and_truncation_diagnostics(
                 }
                 for i in range(CAMERAS_MAX_RECORDS + 3)
             ]
-            packed = camera_records(overflow_cams)
-            assert len(packed) == CAMERAS_MAX_RECORDS
+            assert len(camera_records(overflow_cams)) == CAMERAS_MAX_RECORDS
             record_proto_truncation("cameras_catalog.summary", 2)
             max_ev = PROTOCOL_LIMITS["calendar_window_max_events"]
             pack_calendar_window_chunks(
@@ -666,23 +593,18 @@ async def test_public_services_reject_blank_area_and_non_media_player_speaker(
 ) -> None:
     """`latter.set_active_area` rejects blank area_id and `latter.set_active_speaker` rejects non-media_player entities."""
     entry, _sys_obj, coord = await setup_latter_hub(hass, with_device=True)
-
-    for bad_area in ("", "   "):
+    invalid_calls = [
+        *(
+            (SERVICE_SET_ACTIVE_AREA, {"target_device": coord.device_slug, "area_id": bad})
+            for bad in ("", "   ")
+        ),
+        *(
+            (SERVICE_SET_ACTIVE_SPEAKER, {"target_device": coord.device_slug, "entity_id": bad})
+            for bad in ("light.living_room", "switch.kitchen", "", "   ")
+        ),
+    ]
+    for svc_name, payload in invalid_calls:
         with pytest.raises(vol.Invalid):
-            await hass.services.async_call(
-                DOMAIN,
-                SERVICE_SET_ACTIVE_AREA,
-                {"target_device": coord.device_slug, "area_id": bad_area},
-                blocking=True,
-            )
-
-    for bad_speaker in ("light.living_room", "switch.kitchen", "", "   "):
-        with pytest.raises(vol.Invalid):
-            await hass.services.async_call(
-                DOMAIN,
-                SERVICE_SET_ACTIVE_SPEAKER,
-                {"target_device": coord.device_slug, "entity_id": bad_speaker},
-                blocking=True,
-            )
+            await hass.services.async_call(DOMAIN, svc_name, payload, blocking=True)
 
     assert await hass.config_entries.async_unload(entry.entry_id) is True

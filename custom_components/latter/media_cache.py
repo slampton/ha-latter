@@ -311,27 +311,6 @@ class ImageCacheStore:
                 while len(self.wallpapers) > MAX_WALLPAPER_CACHE_ENTRIES:
                     self.wallpapers.popitem(last=False)
 
-    def read_disk_render_sync(self, key: ImageCacheKey) -> bytes | None:
-        """Read a persisted wallpaper render from `<wallpaper_root>/renders/` (executor)."""
-        renders_dir = self._disk_renders_dir
-        fname = _encode_disk_render_filename(key) if renders_dir is not None else None
-        if renders_dir is None or fname is None:
-            return None
-        target = renders_dir / fname
-        with self._disk_io_lock, contextlib.suppress(OSError):
-            if target.is_file():
-                data = target.read_bytes()
-                if data:
-                    with contextlib.suppress(OSError):
-                        os.utime(target, None)
-                    with self.lock:
-                        self.wallpapers[key] = data
-                        self.wallpapers.move_to_end(key)
-                        while len(self.wallpapers) > MAX_WALLPAPER_CACHE_ENTRIES:
-                            self.wallpapers.popitem(last=False)
-                    return data
-        return None
-
     def _persist_disk_render_sync(self, renders_dir: Path, fname: str, value: bytes) -> None:
         with self._disk_io_lock, contextlib.suppress(OSError):
             renders_dir.mkdir(parents=True, exist_ok=True)

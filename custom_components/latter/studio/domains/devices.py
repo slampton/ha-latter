@@ -318,16 +318,16 @@ async def _cmd_save_device_config(
                     wp_val = str(combined.get(CONF_WALLPAPER_SOURCE) or "").strip()
                     coordinator.visuals.current_wallpaper = wp_val
                     coordinator.visuals.set_configured_wallpaper_source(wp_val)
-                coordinator.update_device_config(
+                coordinator.prefs.update_device_config(
                     combined,
                     preserve_group=not bool(explicit_other_updates),
                 )
                 if ma_link_changed:
                     async_refresh_ma_link(hass, coordinator)
-                await coordinator.async_apply_options()
+                await coordinator.prefs.async_apply_options()
                 did_save = True
         elif merged_device != current or group_changed:
-            coordinator.update_device_config(
+            coordinator.prefs.update_device_config(
                 merged_device,
                 preserve_group=bool(
                     CONF_DEVICE_GROUP in updates and new_grp_id == DEFAULT_DEVICE_GROUP
@@ -335,7 +335,7 @@ async def _cmd_save_device_config(
             )
             if ma_link_changed:
                 async_refresh_ma_link(hass, coordinator)
-            await coordinator.async_apply_options()
+            await coordinator.prefs.async_apply_options()
             did_save = True
     if not did_save:
         return
@@ -421,7 +421,7 @@ async def _cmd_device_action(
             f"Unsupported device action '{action}' (expected one of {', '.join(ALLOWED_DEVICE_ACTIONS)})",
         )
     try:
-        await coordinator.async_send_device_command(action, raise_if_offline=True)
+        await coordinator.transport.async_send_device_command(action, raise_if_offline=True)
     except HomeAssistantError as err:
         raise StudioCommandError("command_failed", str(err)) from err
     log_studio_event(
@@ -591,7 +591,7 @@ def _apply_photo_pool_locked(
         setattr(visuals, spec.current_attr, next_current)
         if not spec.supports_shuffle and reset_source:
             visuals.set_configured_wallpaper_source(next_current)
-    coordinator.update_device_config(merged, mark_applied=True)
+    coordinator.prefs.update_device_config(merged, mark_applied=True)
     getattr(visuals, spec.timer_method)()
     return True
 
@@ -688,10 +688,10 @@ async def _cmd_copy_pinned_from_device(
                 "Settings changed in another session; refreshed latest state.",
             )
         copied_items = normalize_pinned_items(
-            source_coord.prefs.pinned_items, strict=False
+            source_coord.cfg.pinned_items, strict=False
         )
         copied_titles = normalize_pinned_page_titles(
-            source_coord.prefs.pinned_page_titles, strict=False
+            source_coord.cfg.pinned_page_titles, strict=False
         )
         current = coordinator.device_data
         merged: dict[str, Any] = {
@@ -701,8 +701,8 @@ async def _cmd_copy_pinned_from_device(
         }
         _strip_global_keys_from_device_cfg(merged)
         if merged != current:
-            coordinator.update_device_config(merged)
-            await coordinator.async_apply_options()
+            coordinator.prefs.update_device_config(merged)
+            await coordinator.prefs.async_apply_options()
     log_studio_event(
         hass,
         "INFO",

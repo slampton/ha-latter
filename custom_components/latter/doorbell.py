@@ -406,7 +406,7 @@ def bind_coordinator_doorbell_listener(coordinator: Any) -> None:
     if coordinator.is_ble_tag:
         return
 
-    visible_cams = coordinator.prefs.visible_camera_entities
+    visible_cams = coordinator.cfg.visible_camera_entities
     valid_cams = set(visible_cams)
     now_mono = time.monotonic()
     cooldowns = ic.doorbell_ring_cooldown_until
@@ -426,7 +426,7 @@ def bind_coordinator_doorbell_listener(coordinator: Any) -> None:
         entity_id = _is_valid_ring_transition(event)
         if not entity_id:
             return
-        cam_ent = ic.doorbell_ring_map.get(entity_id) or coordinator.prefs.camera_entity
+        cam_ent = ic.doorbell_ring_map.get(entity_id) or coordinator.cfg.camera_entity
         if not cam_ent:
             return
 
@@ -441,7 +441,7 @@ def bind_coordinator_doorbell_listener(coordinator: Any) -> None:
         cooldowns[cam_ent] = now_mono + _RING_COOLDOWN_S
 
         cam_friendly = resolve_camera_label(
-            coordinator.hass, cam_ent, coordinator.prefs.camera_configs
+            coordinator.hass, cam_ent, coordinator.cfg.camera_configs
         )
         title = "Doorbell Ringing"
         message = f"Visitor at {cam_friendly}"

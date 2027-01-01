@@ -11,6 +11,7 @@ import type { StudioStore } from "../state/store.js";
 import { CARD_STYLES } from "../styles/cards.js";
 import { CONTROL_STYLES } from "../styles/controls.js";
 import { DATA_STYLES } from "../styles/data.js";
+import { EAGER_DATA_AND_DIALOG_CHROME_STYLES } from "../styles/eager-styles.js";
 import { ISLAND_BASE_STYLES } from "../styles/island-base.js";
 import { LAYOUT_STYLES } from "../styles/layout.js";
 import { FORCED_COLORS_STYLES } from "../styles/tokens.js";
@@ -1006,6 +1007,7 @@ export class LatterSystemPresenceView extends StudioIslandElement {
     LAYOUT_STYLES,
     CARD_STYLES,
     CONTROL_STYLES,
+    EAGER_DATA_AND_DIALOG_CHROME_STYLES,
     DATA_STYLES,
     FORCED_COLORS_STYLES,
   ];

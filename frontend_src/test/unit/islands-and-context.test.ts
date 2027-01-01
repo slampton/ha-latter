@@ -19,7 +19,6 @@ import { StudioIslandElement } from "../../src/components/islands/studio-island-
 import {
   deriveGroupCapabilities,
   renderBoundSettingRow,
-  renderUnifiedDevicePrefRow,
 } from "../../src/components/settings-renderer.js";
 import {
   DEVICE_PREF_SPECS_MAP,
@@ -217,9 +216,26 @@ describe("D-111 StudioIslandElement, <latter-dialog>, Multi-Site Routing, RBAC &
       options: ["always_on", "docked_only", "disabled"],
       min_protocol_rev: 3,
     };
-    const gatedHtml = flattenWithDirectives(renderUnifiedDevicePrefRow(store, gatedPref));
+    const gatedHtml = flattenWithDirectives(
+      renderBoundSettingRow(store, "wake_word_mode", {
+        binding: { kind: "device", pref: gatedPref },
+      }),
+    );
     assert.match(gatedHtml, /protocol v3/i);
     assert.match(gatedHtml, /disabled/);
+    assert.match(gatedHtml, /id=cfg-wake_word_mode|id="cfg-wake_word_mode"/);
+
+    const grpHtml = flattenWithDirectives(
+      renderBoundSettingRow(store, "wake_word_mode", {
+        binding: {
+          kind: "group",
+          group: store.state!.device_groups[0]!,
+          caps: {},
+          currentVal: "always_on",
+        },
+      }),
+    );
+    assert.match(grpHtml, /always_on/);
 
     store.ingestPayload(
       {
@@ -394,12 +410,17 @@ describe("D-111 StudioIslandElement, <latter-dialog>, Multi-Site Routing, RBAC &
       live: { proto_rev: 3, proto_caps: noGamesMask },
     });
     const prefHtml = flattenWithDirectives(
-      renderUnifiedDevicePrefRow(store, {
-        key: "game_sound_effects",
-        label: "Game sound effects",
-        domain: "switch",
-        value: true,
-        section: "audio",
+      renderBoundSettingRow(store, "game_sound_effects", {
+        binding: {
+          kind: "device",
+          pref: {
+            key: "game_sound_effects",
+            label: "Game sound effects",
+            domain: "switch",
+            value: true,
+            section: "audio",
+          },
+        },
       }),
     );
     assert.match(prefHtml, /\?disabled=|disabled/);

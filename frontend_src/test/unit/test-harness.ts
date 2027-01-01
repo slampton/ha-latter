@@ -1,11 +1,20 @@
 /**
- * Shared headless StudioStore harness & pure template inspection helpers for unit tests.
+ * Shared headless StudioStore harness, typed entity/device/pref factories,
+ * DOM/history shims, and pure template inspection helpers for unit tests.
  */
 
 import { nothing, type ReactiveController, type ReactiveControllerHost } from "../../src/lib/lit.js";
 import { STUDIO_REV } from "../../src/protocol-schema.js";
 import { StudioStore } from "../../src/state/store.js";
-import type { DeviceGroup, HomeAssistant, StudioStatePayload } from "../../src/types.js";
+import type {
+  BleAreaSignatureSummary,
+  BleSurveyRow,
+  DeviceGroup,
+  DevicePrefItem,
+  HomeAssistant,
+  StudioStatePayload,
+  SystemDeviceEntry,
+} from "../../src/types.js";
 
 export function flattenTemplate(node: unknown): string {
   if (node === null || node === undefined || node === nothing) return "";
@@ -36,10 +45,7 @@ export function flattenWithDirectives(node: unknown): string {
   }
   if (Array.isArray(node)) return node.map(flattenWithDirectives).join("");
   if (typeof node === "object") {
-    const tpl = node as {
-      strings?: readonly string[];
-      values?: readonly unknown[];
-    };
+    const tpl = node as { strings?: readonly string[]; values?: readonly unknown[] };
     if (Array.isArray(tpl.strings)) {
       let out = "";
       for (let i = 0; i < tpl.strings.length; i += 1) {
@@ -51,9 +57,7 @@ export function flattenWithDirectives(node: unknown): string {
       return out;
     }
     if (Array.isArray(tpl.values)) {
-      if (tpl.values.length === 1) {
-        return flattenWithDirectives(tpl.values[0]);
-      }
+      if (tpl.values.length === 1) return flattenWithDirectives(tpl.values[0]);
       if (tpl.values.length === 2 && typeof tpl.values[1] === "function") {
         return flattenWithDirectives((tpl.values[1] as () => unknown)());
       }
@@ -72,11 +76,14 @@ export function flattenWithDirectives(node: unknown): string {
   return "";
 }
 
-export function findClickHandlerForId(node: unknown, idAttr: string): (() => void) | null {
+export function findTemplateHandler<T = (...args: never[]) => unknown>(
+  node: unknown,
+  matchChunk: (chunk: string) => boolean,
+): T | null {
   if (!node || typeof node !== "object") return null;
   if (Array.isArray(node)) {
     for (const item of node) {
-      const found = findClickHandlerForId(item, idAttr);
+      const found = findTemplateHandler<T>(item, matchChunk);
       if (found) return found;
     }
     return null;
@@ -84,16 +91,212 @@ export function findClickHandlerForId(node: unknown, idAttr: string): (() => voi
   const tpl = node as { strings?: readonly string[]; values?: readonly unknown[] };
   if (Array.isArray(tpl.strings) && Array.isArray(tpl.values)) {
     for (let i = 0; i < tpl.strings.length; i += 1) {
-      if (tpl.strings[i]?.includes(`id="${idAttr}"`) && typeof tpl.values[i] === "function") {
-        return tpl.values[i] as () => void;
+      if (matchChunk(tpl.strings[i] ?? "") && typeof tpl.values[i] === "function") {
+        return tpl.values[i] as T;
       }
     }
     for (const v of tpl.values) {
-      const found = findClickHandlerForId(v, idAttr);
+      const found = findTemplateHandler<T>(v, matchChunk);
       if (found) return found;
     }
   }
   return null;
+}
+
+export function findClickHandlerForId(node: unknown, idAttr: string): (() => void) | null {
+  return findTemplateHandler<() => void>(
+    node,
+    (chunk) => chunk.includes(`id="${idAttr}"`) || chunk.includes(idAttr),
+  );
+}
+
+export async function withWindowHistoryStub<T>(fn: () => T | Promise<T>): Promise<T> {
+  const origHistory = Object.getOwnPropertyDescriptor(globalThis, "history");
+  const origDispatch = globalThis.dispatchEvent;
+  Object.defineProperty(globalThis, "history", {
+    configurable: true,
+    value: { pushState() {}, replaceState() {} },
+  });
+  (globalThis as unknown as { dispatchEvent: () => boolean }).dispatchEvent = () => true;
+  try {
+    return await fn();
+  } finally {
+    if (origHistory) Object.defineProperty(globalThis, "history", origHistory);
+    else delete (globalThis as Record<string, unknown>).history;
+    globalThis.dispatchEvent = origDispatch;
+  }
+}
+
+export function makeDeviceEntry(overrides: Partial<SystemDeviceEntry> = {}): SystemDeviceEntry {
+  return {
+    subentry_id: "sub_desk",
+    device_slug: "desk_assistant",
+    title: "Desk Assistant",
+    model_label: 'Desk Assistant 4.0"',
+    area_id: "harbor_studio",
+    has_assigned_area: true,
+    area_label: "Harbor Studio",
+    status_code: "online",
+    status_label: "Online",
+    is_online: true,
+    kind: "device",
+    has_battery: false,
+    has_imu: false,
+    hw_jpeg: true,
+    is_roaming: false,
+    device_group: "wall_panels",
+    device_remote_group: "area_auto",
+    device_group_name: "Wall & Desk Panels",
+    assigned_person: "",
+    active_area_name: "Harbor Studio",
+    is_latter_native: true,
+    battery_level: null,
+    is_charging: false,
+    is_usb_connected: true,
+    wifi_rssi: -49,
+    ip_address: "192.168.10.24",
+    has_ble: true,
+    ble_tracked: false,
+    ble_survey_rows: [],
+    ble_packets_seen: 0,
+    is_current: true,
+    ...overrides,
+  };
+}
+
+export function deskDev(overrides: Partial<SystemDeviceEntry> = {}): SystemDeviceEntry {
+  return makeDeviceEntry(overrides);
+}
+
+export function pocketDev(overrides: Partial<SystemDeviceEntry> = {}): SystemDeviceEntry {
+  return makeDeviceEntry({
+    subentry_id: "sub_pocket",
+    device_slug: "pocket_assistant",
+    title: "Pocket Assistant",
+    model_label: 'Pocket Assistant 1.75"',
+    area_id: "kitchen",
+    has_assigned_area: false,
+    area_label: "Kitchen (Roaming)",
+    status_code: "offline",
+    status_label: "Sleeping",
+    is_online: false,
+    has_battery: true,
+    has_imu: true,
+    hw_jpeg: false,
+    is_roaming: true,
+    device_group: "pocket_carry",
+    device_group_name: "Pocket Carry",
+    assigned_person: "person.alex",
+    active_area_name: "Kitchen",
+    battery_level: 82,
+    is_usb_connected: false,
+    wifi_rssi: null,
+    ip_address: "192.168.10.31",
+    ble_tracked: true,
+    ble_packets_seen: 12,
+    is_current: false,
+    ...overrides,
+  });
+}
+
+export function bleTagDev(overrides: Partial<SystemDeviceEntry> = {}): SystemDeviceEntry {
+  return makeDeviceEntry({
+    subentry_id: "sub_tag",
+    device_slug: "alex_phone",
+    title: "Alex's Phone",
+    model_label: "Pixel 9 Pro (HA Companion App)",
+    area_id: "kitchen",
+    has_assigned_area: false,
+    area_label: "Kitchen (Roaming)",
+    kind: "ble_tag",
+    ble_category: "phone",
+    is_roaming: true,
+    device_group: "",
+    device_remote_group: "",
+    device_group_name: "Phones",
+    assigned_person: "person.alex",
+    active_area_name: "Kitchen",
+    is_latter_native: false,
+    is_usb_connected: false,
+    wifi_rssi: null,
+    ip_address: "",
+    ble_tracked: true,
+    ble_packets_seen: 42,
+    is_current: false,
+    ...overrides,
+  });
+}
+
+export function makePref(
+  key: string,
+  value: unknown,
+  overrides: Partial<DevicePrefItem> = {},
+): DevicePrefItem {
+  const domain =
+    overrides.domain ??
+    (typeof value === "boolean" ? "switch" : typeof value === "number" ? "number" : "select");
+  return {
+    key,
+    label: overrides.label ?? key.replace(/_/g, " "),
+    section: overrides.section ?? "display",
+    group_tier: "group_tier" in overrides ? (overrides.group_tier ?? null) : "behavior",
+    domain,
+    value,
+    ...overrides,
+  };
+}
+
+export function makeGroup(id: string, overrides: Partial<DeviceGroup> = {}): DeviceGroup {
+  return {
+    id,
+    name: overrides.name ?? id,
+    description: "",
+    builtin: true,
+    include_display: false,
+    include_interface: false,
+    device_config: {},
+    ...overrides,
+  };
+}
+
+export function makeBleSig(
+  areaId: string,
+  areaName: string,
+  overrides: Partial<BleAreaSignatureSummary> = {},
+): BleAreaSignatureSummary {
+  return {
+    area_id: areaId,
+    area_name: areaName,
+    has_ble_proxy: false,
+    has_signature: false,
+    scanner_count: 0,
+    sample_count: 0,
+    captured_at: "",
+    ...overrides,
+  };
+}
+
+export function makeSurveyRow(
+  areaId: string,
+  areaName: string,
+  rawRssi: number,
+  overrides: Partial<BleSurveyRow> = {},
+): BleSurveyRow {
+  const offset = overrides.offset_db ?? 0;
+  return {
+    scanner_source: `proxy_${areaId}`,
+    scanner_name: `${areaName} Proxy`,
+    area_id: areaId,
+    area_name: areaName,
+    raw_rssi: rawRssi,
+    offset_db: offset,
+    effective_rssi: rawRssi + offset,
+    distance_m: 1.5,
+    age_seconds: 1,
+    is_fresh: true,
+    is_winner: false,
+    ...overrides,
+  };
 }
 
 export interface HeadlessStoreHarness {
@@ -119,7 +322,9 @@ export function createMockHost(): ReactiveControllerHost & HTMLElement {
   return host as unknown as ReactiveControllerHost & HTMLElement;
 }
 
-export function createHeadlessStore(initialPayload?: Partial<StudioStatePayload>): HeadlessStoreHarness {
+export function createHeadlessStore(
+  initialPayload?: Partial<StudioStatePayload>,
+): HeadlessStoreHarness {
   let updates = 0;
   const controllers = new Set<ReactiveController>();
   const host: ReactiveControllerHost & { isConnected: boolean } = {
@@ -169,13 +374,9 @@ export function createHeadlessStore(initialPayload?: Partial<StudioStatePayload>
   store.setHass(hass);
 
   const defaultGroups: DeviceGroup[] = [
-    {
-      id: "wall_panels",
+    makeGroup("wall_panels", {
       name: "Wall & Desk Panels",
       description: "Stationary panels",
-      builtin: true,
-      include_display: false,
-      include_interface: false,
       device_config: {
         wake_word_mode: "always_on",
         auto_brightness_mode: "ambient_light",
@@ -183,20 +384,16 @@ export function createHeadlessStore(initialPayload?: Partial<StudioStatePayload>
         night_brightness: 35,
         bedtime_brightness: 15,
       },
-    },
-    {
-      id: "pocket_carry",
+    }),
+    makeGroup("pocket_carry", {
       name: "Pocket Carry",
       description: "Pocket carry",
-      builtin: true,
-      include_display: false,
-      include_interface: false,
       device_config: {
         wake_word_mode: "docked_only",
         tap_to_wake: "docked_only",
         pickup_to_wake: "disabled",
       },
-    },
+    }),
   ];
 
   const basePayload: StudioStatePayload = {
@@ -214,106 +411,7 @@ export function createHeadlessStore(initialPayload?: Partial<StudioStatePayload>
       studio_rev: STUDIO_REV,
     },
     internal_logs: [],
-    system_devices: [
-      {
-        subentry_id: "sub_desk",
-        device_slug: "desk_assistant",
-        title: "Desk Assistant",
-        model_label: "Desk Assistant 4.0\"",
-        area_id: "harbor_studio",
-        has_assigned_area: true,
-        area_label: "Harbor Studio",
-        status_code: "online",
-        status_label: "Online",
-        is_online: true,
-        kind: "device",
-        has_battery: false,
-        has_imu: false,
-        hw_jpeg: true,
-        is_roaming: false,
-        device_group: "wall_panels",
-        device_remote_group: "area_auto",
-        device_group_name: "Wall & Desk Panels",
-        assigned_person: "",
-        active_area_name: "Harbor Studio",
-        is_latter_native: true,
-        battery_level: null,
-        is_charging: false,
-        is_usb_connected: true,
-        wifi_rssi: -49,
-        ip_address: "192.168.10.24",
-        has_ble: true,
-        ble_tracked: false,
-        ble_survey_rows: [],
-        ble_packets_seen: 0,
-        is_current: true,
-      },
-      {
-        subentry_id: "sub_pocket",
-        device_slug: "pocket_assistant",
-        title: "Pocket Assistant",
-        model_label: "Pocket Assistant 1.75\"",
-        area_id: "kitchen",
-        has_assigned_area: false,
-        area_label: "Kitchen (Roaming)",
-        status_code: "offline",
-        status_label: "Sleeping",
-        is_online: false,
-        kind: "device",
-        has_battery: true,
-        has_imu: true,
-        hw_jpeg: false,
-        is_roaming: true,
-        device_group: "pocket_carry",
-        device_remote_group: "area_auto",
-        device_group_name: "Pocket Carry",
-        assigned_person: "person.alex",
-        active_area_name: "Kitchen",
-        is_latter_native: true,
-        battery_level: 82,
-        is_charging: false,
-        is_usb_connected: false,
-        wifi_rssi: null,
-        ip_address: "192.168.10.31",
-        has_ble: true,
-        ble_tracked: true,
-        ble_survey_rows: [],
-        ble_packets_seen: 12,
-        is_current: false,
-      },
-      {
-        subentry_id: "sub_tag",
-        device_slug: "alex_phone",
-        title: "Alex's Phone",
-        model_label: "Pixel 9 Pro (HA Companion App)",
-        area_id: "kitchen",
-        has_assigned_area: false,
-        area_label: "Kitchen (Roaming)",
-        status_code: "online",
-        status_label: "Online",
-        is_online: true,
-        kind: "ble_tag",
-        ble_category: "phone",
-        has_battery: false,
-        is_roaming: true,
-        device_group: "",
-        device_remote_group: "",
-        device_group_name: "Phones",
-        assigned_person: "person.alex",
-        active_area_name: "Kitchen",
-        is_latter_native: false,
-        battery_level: null,
-        is_charging: false,
-        is_usb_connected: false,
-        wifi_rssi: null,
-        ip_address: "",
-        has_ble: true,
-        ble_tracked: true,
-        ble_survey_rows: [],
-        ble_packets_seen: 42,
-        is_current: false,
-      },
-    ],
+    system_devices: [deskDev(), pocketDev(), bleTagDev()],
     issues: [],
     ble_proxy_count: 2,
     discovered_ble_devices: [],
@@ -348,39 +446,18 @@ export function createHeadlessStore(initialPayload?: Partial<StudioStatePayload>
       home_screen_enabled: true,
     },
     device_prefs: [
-      {
-        key: "do_not_disturb",
-        label: "Do not disturb",
-        section: "power",
-        group_tier: null,
-        domain: "switch",
-        value: false,
-      },
-      {
-        key: "bedtime_active",
-        label: "Bedtime mode",
-        section: "power",
-        group_tier: null,
-        domain: "switch",
-        value: false,
-      },
-      {
-        key: "wake_word_mode",
+      makePref("do_not_disturb", false, { label: "Do not disturb", section: "power", group_tier: null }),
+      makePref("bedtime_active", false, { label: "Bedtime mode", section: "power", group_tier: null }),
+      makePref("wake_word_mode", "always_on", {
         label: "Wake word mode",
         section: "voice",
-        group_tier: "behavior",
-        domain: "select",
-        value: "always_on",
         options: ["always_on", "docked_only", "disabled"],
-      },
-      {
-        key: "clock_face",
+      }),
+      makePref("clock_face", "minimal_digital", {
         label: "Clock face",
         section: "interface",
         group_tier: "interface",
-        domain: "select",
-        value: "minimal_digital",
-      },
+      }),
     ],
     esphome: { sections: [] },
     live: {},
@@ -398,4 +475,3 @@ export function createHeadlessStore(initialPayload?: Partial<StudioStatePayload>
     },
   };
 }
-

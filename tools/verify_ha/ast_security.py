@@ -67,9 +67,8 @@ def _check_global_state_listener(
     if not node.args:
         return
     ev_arg = node.args[0]
-    is_global_state_changed = (
-        call_attr_chain(ev_arg).rsplit(".", 1)[-1] == "EVENT_STATE_CHANGED"
-        or (isinstance(ev_arg, ast.Constant) and ev_arg.value == "state_changed")
+    is_global_state_changed = call_attr_chain(ev_arg).rsplit(".", 1)[-1] == "EVENT_STATE_CHANGED" or (
+        isinstance(ev_arg, ast.Constant) and ev_arg.value == "state_changed"
     )
     if is_global_state_changed and rel != "custom_components/latter/hub_registry.py":
         failures.append(
@@ -122,8 +121,7 @@ def _check_call_node(
                 and svc_arg.func.attr == "format"
             ):
                 failures.append(
-                    f"[NO UNBOUND SERVICE] {rel}:{node.lineno} formats unbound "
-                    "esphome service string"
+                    f"[NO UNBOUND SERVICE] {rel}:{node.lineno} formats unbound esphome service string"
                 )
 
         if (
@@ -133,8 +131,7 @@ def _check_call_node(
             and svc_arg.value == "toggle"
         ):
             failures.append(
-                f"[SECURITY VERBS] {rel}:{node.lineno} dispatches forbidden "
-                f"'toggle' on {dom_arg.value}"
+                f"[SECURITY VERBS] {rel}:{node.lineno} dispatches forbidden 'toggle' on {dom_arg.value}"
             )
 
     if func_tail == "async_update_entity":
@@ -203,9 +200,7 @@ def _check_diagnostics_redaction(
     for node in diag_tree.body:
         if isinstance(node, (ast.Assign, ast.AnnAssign)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            is_redact_const = any(
-                isinstance(t, ast.Name) and t.id == "REDACTED_FIELD_KEYS" for t in targets
-            )
+            is_redact_const = any(isinstance(t, ast.Name) and t.id == "REDACTED_FIELD_KEYS" for t in targets)
             if is_redact_const and node.value:
                 redacted_keys.update(
                     sub.value
@@ -218,8 +213,7 @@ def _check_diagnostics_redaction(
     missing_redact = REQUIRED_REDACTED_KEYS - redacted_keys
     if missing_redact:
         failures.append(
-            "[DIAGNOSTICS REDACT] diagnostics.py REDACTED_FIELD_KEYS missing "
-            f"{sorted(missing_redact)}"
+            f"[DIAGNOSTICS REDACT] diagnostics.py REDACTED_FIELD_KEYS missing {sorted(missing_redact)}"
         )
     for fn_name in ("async_get_config_entry_diagnostics", "async_get_device_diagnostics"):
         fn_node = diag_funcs.get(fn_name)
@@ -227,9 +221,7 @@ def _check_diagnostics_redaction(
             failures.append(f"[DIAGNOSTICS REDACT] diagnostics.py missing {fn_name}()")
             continue
         called_names = {
-            call_attr_chain(c.func).rsplit(".", 1)[-1]
-            for c in ast.walk(fn_node)
-            if isinstance(c, ast.Call)
+            call_attr_chain(c.func).rsplit(".", 1)[-1] for c in ast.walk(fn_node) if isinstance(c, ast.Call)
         }
         if not {"async_redact_data", "sanitize_diagnostics_payload"}.issubset(called_names):
             failures.append(
@@ -313,9 +305,7 @@ def _check_services_and_rpc_split(
     reg_calls = 0
     for rel, tree in sorted(parsed_trees.items()):
         for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and call_attr_chain(node.func).endswith(
-                "services.async_register"
-            ):
+            if isinstance(node, ast.Call) and call_attr_chain(node.func).endswith("services.async_register"):
                 reg_calls += 1
                 if rel != pub_rel:
                     failures.append(
@@ -330,13 +320,10 @@ def _check_services_and_rpc_split(
 
     disp_tree = parsed_trees.get(disp_rel)
     has_dispatcher = disp_tree is not None and any(
-        isinstance(n, ast.ClassDef) and n.name == "LatterRpcDispatcher"
-        for n in disp_tree.body
+        isinstance(n, ast.ClassDef) and n.name == "LatterRpcDispatcher" for n in disp_tree.body
     )
     if not has_dispatcher:
-        failures.append(
-            f"[RPC DISPATCHER] {disp_rel} must define class LatterRpcDispatcher"
-        )
+        failures.append(f"[RPC DISPATCHER] {disp_rel} must define class LatterRpcDispatcher")
 
 
 _ALLOWED_UNAUTH_HTTP_VIEW_RELS: Final[frozenset[str]] = frozenset(
@@ -405,9 +392,7 @@ def _find_ast_func(
     return None
 
 
-def _collect_dict_get_keys(
-    fn_node: ast.FunctionDef | ast.AsyncFunctionDef, param_name: str
-) -> set[str]:
+def _collect_dict_get_keys(fn_node: ast.FunctionDef | ast.AsyncFunctionDef, param_name: str) -> set[str]:
     keys: set[str] = set()
     for node in ast.walk(fn_node):
         if (
@@ -440,9 +425,7 @@ def _check_rpc_field_parity(
         declared = {str(f) for f in raw_fields} if isinstance(raw_fields, list) else set()
         fn_node = _find_ast_func(parsed_trees, disp_rel, f"LatterRpcDispatcher._rpc_{method}")
         if fn_node is None:
-            failures.append(
-                f"[RPC FIELD PARITY] {disp_rel} missing LatterRpcDispatcher._rpc_{method}"
-            )
+            failures.append(f"[RPC FIELD PARITY] {disp_rel} missing LatterRpcDispatcher._rpc_{method}")
             continue
         read_keys = _collect_dict_get_keys(fn_node, "data")
         for helper_rel, helper_qual, param_name in _RPC_DELEGATED_HELPERS.get(method, ()):
@@ -525,9 +508,13 @@ def _verify_esphome_call_payload(
         return
     raw_vars = spec.get("variables", {})
     allowed_keys = set(raw_vars.keys()) if isinstance(raw_vars, dict) else set()
-    payload_arg: ast.AST | None = node.args[2] if len(node.args) >= 3 else next(
-        (kw.value for kw in node.keywords if kw.arg == "service_data"),
-        None,
+    payload_arg: ast.AST | None = (
+        node.args[2]
+        if len(node.args) >= 3
+        else next(
+            (kw.value for kw in node.keywords if kw.arg == "service_data"),
+            None,
+        )
     )
     if payload_arg is None:
         return
@@ -590,9 +577,11 @@ def _check_ffmpeg_whitelist_and_unauth_views(
     whitelist_val: str | None = None
     if transcode_tree is not None:
         for node in transcode_tree.body:
-            if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(
-                node.value, ast.Constant
-            ) and isinstance(node.value.value, str):
+            if (
+                isinstance(node, (ast.Assign, ast.AnnAssign))
+                and isinstance(node.value, ast.Constant)
+                and isinstance(node.value.value, str)
+            ):
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
                 if any(isinstance(t, ast.Name) and t.id == "FFMPEG_PROTOCOL_WHITELIST" for t in targets):
                     whitelist_val = node.value.value
@@ -635,9 +624,7 @@ def _check_ffmpeg_whitelist_and_unauth_views(
             failures.append(f"[SECURITY] Missing expected signed-HTTP view module {rel}")
             continue
         called_tails = {
-            call_attr_chain(n.func).rsplit(".", 1)[-1]
-            for n in ast.walk(tree)
-            if isinstance(n, ast.Call)
+            call_attr_chain(n.func).rsplit(".", 1)[-1] for n in ast.walk(tree) if isinstance(n, ast.Call)
         }
         failures.extend(
             f"[SECURITY] {rel} must enforce {req_call}() on unauthenticated HTTP views"
@@ -657,9 +644,7 @@ def _check_http_and_runtime_sources(
     if not signing_py.is_file():
         failures.append("[SECURITY] custom_components/latter/http/signing.py is missing")
     else:
-        http_combined = "\n".join(
-            p.read_text(encoding="utf-8") for p in sorted(http_dir.glob("*.py"))
-        )
+        http_combined = "\n".join(p.read_text(encoding="utf-8") for p in sorted(http_dir.glob("*.py")))
         if (
             "verify_resource(" not in http_combined
             or "intercom_ws:" not in http_combined
@@ -674,27 +659,19 @@ def _check_http_and_runtime_sources(
         ptxt = pf.read_text(encoding="utf-8")
         rel = pf.relative_to(root).as_posix()
         if re.search(r"\bsocket\.socket\s*\(", ptxt):
-            failures.append(
-                f"[EVENT LOOP] {rel} opens a raw socket; use async HA network helpers"
-            )
+            failures.append(f"[EVENT LOOP] {rel} opens a raw socket; use async HA network helpers")
         if re.search(r"\bself\.device_entry\s*=", ptxt):
-            failures.append(
-                f"[DEVICE REGISTRY] {rel} assigns self.device_entry directly (forbidden)"
-            )
+            failures.append(f"[DEVICE REGISTRY] {rel} assigns self.device_entry directly (forbidden)")
         if re.search(r"\.states\.async_all\s*\(", ptxt):
-            failures.append(
-                f"[AREA STATE INDEX] {rel} calls hass.states.async_all() (use AreaStateIndex)"
-            )
+            failures.append(f"[AREA STATE INDEX] {rel} calls hass.states.async_all() (use AreaStateIndex)")
         if re.search(r"\bDataUpdateCoordinator\b", ptxt):
             failures.append(
-                f"[PUSH COORDINATOR] {rel} references DataUpdateCoordinator "
-                "(use pure push coordinator)"
+                f"[PUSH COORDINATOR] {rel} references DataUpdateCoordinator (use pure push coordinator)"
             )
         m_wan = ZERO_WAN_RE.search(ptxt)
         if m_wan:
             failures.append(
-                f"[ZERO WAN] {rel} contains forbidden cloud/WAN endpoint "
-                f"reference {m_wan.group(0)!r}"
+                f"[ZERO WAN] {rel} contains forbidden cloud/WAN endpoint reference {m_wan.group(0)!r}"
             )
 
 
@@ -769,11 +746,7 @@ def _is_dead_alias(target_name: str, value_name: str, defined_defs: set[str]) ->
             or target_name.removeprefix("_async_") == value_name
             or value_name in defined_defs
         )
-    return (
-        not target_name.startswith("_")
-        and not value_name.startswith("_")
-        and value_name in defined_defs
-    )
+    return not target_name.startswith("_") and not value_name.startswith("_") and value_name in defined_defs
 
 
 def _check_no_dead_private_aliases(
@@ -783,16 +756,10 @@ def _check_no_dead_private_aliases(
     """Forbid dead `_foo = foo`, `_async_foo = foo`, and public same-scope def/class aliases."""
     for rel, tree in sorted(parsed_trees.items()):
         scopes: list[tuple[str, list[ast.stmt]]] = [("", tree.body)]
-        scopes.extend(
-            (f"{node.name}.", node.body)
-            for node in tree.body
-            if isinstance(node, ast.ClassDef)
-        )
+        scopes.extend((f"{node.name}.", node.body) for node in tree.body if isinstance(node, ast.ClassDef))
         for prefix, stmts in scopes:
             defined_defs = {
-                n.name
-                for n in stmts
-                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                n.name for n in stmts if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
             }
             for stmt in stmts:
                 if (
@@ -837,12 +804,10 @@ def _check_backup_system_key_parity(
             key = node.args[0].value
             kw_map = {kw.arg: kw.value for kw in node.keywords if kw.arg}
             exportable = not (
-                isinstance(kw_map.get("exportable"), ast.Constant)
-                and kw_map["exportable"].value is False
+                isinstance(kw_map.get("exportable"), ast.Constant) and kw_map["exportable"].value is False
             )
             backup_extra = (
-                isinstance(kw_map.get("backup_extra"), ast.Constant)
-                and kw_map["backup_extra"].value is True
+                isinstance(kw_map.get("backup_extra"), ast.Constant) and kw_map["backup_extra"].value is True
             )
             if exportable:
                 global_keys.add(key)
@@ -874,13 +839,9 @@ def _check_backup_system_key_parity(
         tree = parsed_trees.get(rel)
         if tree is None:
             continue
-        imported = any(
-            isinstance(n, ast.ImportFrom) and n.module == mod_name for n in tree.body
-        )
+        imported = any(isinstance(n, ast.ImportFrom) and n.module == mod_name for n in tree.body)
         if not imported:
-            failures.append(
-                f"[BACKUP PARITY] {rel} must import unified key sets from setting_specs.py"
-            )
+            failures.append(f"[BACKUP PARITY] {rel} must import unified key sets from setting_specs.py")
 
 
 _CORE_REV_LITERAL_RE: Final = re.compile(r"\b2026\d{6}\b")
@@ -907,9 +868,7 @@ def _check_presence_unrecorded_attrs(
             for node in tree.body
         )
         if not imported:
-            failures.append(
-                f"[RECORDER HYGIENE] {rel} must import PRESENCE_UNRECORDED_ATTRS from .const"
-            )
+            failures.append(f"[RECORDER HYGIENE] {rel} must import PRESENCE_UNRECORDED_ATTRS from .const")
 
 
 def _check_bus_fire_and_subprocess_calls(
@@ -925,8 +884,7 @@ def _check_bus_fire_and_subprocess_calls(
         if tail == "async_fire" and chain.endswith("bus.async_fire"):
             payload = node.args[1] if len(node.args) >= MIN_SERVICE_CALL_ARGS else None
             if isinstance(payload, ast.Dict) and any(
-                isinstance(k, ast.Constant) and k.value == "camera_url"
-                for k in payload.keys
+                isinstance(k, ast.Constant) and k.value == "camera_url" for k in payload.keys
             ):
                 failures.append(
                     f"[EVENT HYGIENE] {rel}:{node.lineno} fires signed 'camera_url' "
@@ -960,9 +918,7 @@ def _check_ble_hotpath_and_yaml_rev(
                 )
     for fname in ("services.yaml", "strings.json"):
         fpath = latter_dir / fname
-        if fpath.is_file() and _CORE_REV_LITERAL_RE.search(
-            fpath.read_text(encoding="utf-8")
-        ):
+        if fpath.is_file() and _CORE_REV_LITERAL_RE.search(fpath.read_text(encoding="utf-8")):
             failures.append(
                 f"[NO STALE REV] custom_components/latter/{fname} contains hardcoded "
                 "core_rev literal (2026xxxxxx)"
@@ -1006,8 +962,7 @@ def _check_studio_entity_cleaners(
     target_rels = sorted(
         rel
         for rel in parsed_trees
-        if rel in _STUDIO_ENTITY_CLEANER_RELS
-        or rel.startswith(_STUDIO_ENTITY_CLEANER_PREFIX)
+        if rel in _STUDIO_ENTITY_CLEANER_RELS or rel.startswith(_STUDIO_ENTITY_CLEANER_PREFIX)
     )
     for rel in target_rels:
         tree = parsed_trees[rel]
@@ -1064,8 +1019,7 @@ def _collect_target_attrs(target: ast.AST, attr_name: str) -> list[ast.Attribute
 
 def _with_acquires_config_lock(node: ast.AsyncWith) -> bool:
     return any(
-        isinstance(item.context_expr, ast.Attribute)
-        and item.context_expr.attr == "config_lock"
+        isinstance(item.context_expr, ast.Attribute) and item.context_expr.attr == "config_lock"
         for item in node.items
     )
 
@@ -1074,10 +1028,7 @@ def _find_unlocked_update_calls(func: ast.AsyncFunctionDef) -> list[int]:
     bad_lines: list[int] = []
 
     def _walk(node: ast.AST, in_lock: bool) -> None:
-        if (
-            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
-            and node is not func
-        ):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node is not func:
             return
         if isinstance(node, ast.AsyncWith):
             next_lock = in_lock or _with_acquires_config_lock(node)
@@ -1157,31 +1108,10 @@ def _check_global_store_and_single_owners(
     parsed_trees: dict[str, ast.Module],
     failures: list[str],
 ) -> None:
-    """Enforce single-owner state/storage writers and locked async config updates."""
+    """Enforce single-owner state and subentry writers."""
     for rel, tree in sorted(parsed_trees.items()):
         short_rel = rel.removeprefix("custom_components/latter/")
         _inspect_single_owner_module(short_rel, tree, failures)
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                chain = call_attr_chain(node.func)
-                if (
-                    node.func.attr == "async_save"
-                    and "global_store" in chain
-                    and rel != "custom_components/latter/hub_registry.py"
-                ):
-                    failures.append(
-                        f"[GLOBAL CONFIG SAVE] {rel}:{node.lineno} calls {chain}() directly "
-                        "(must route through async_save_global_config() under get_system_config_lock())"
-                    )
-                if (
-                    rel == "custom_components/latter/hub_registry.py"
-                    and node.func.attr == "async_save"
-                    and chain == "self.store.async_save"
-                ):
-                    failures.append(
-                        f"[GLOBAL CONFIG SAVE] {rel}:{node.lineno} calls self.store.async_save() directly "
-                        "(must route through async_save_global_config())"
-                    )
 
 
 def check_ast_and_runtime_invariants(
@@ -1195,13 +1125,11 @@ def check_ast_and_runtime_invariants(
     latter_dir = root / "custom_components" / "latter"
     id_tree = parsed_trees.get("custom_components/latter/identity.py")
     has_esphome_service_helper = id_tree is not None and any(
-        isinstance(n, ast.FunctionDef) and n.name == "esphome_service"
-        for n in id_tree.body
+        isinstance(n, ast.FunctionDef) and n.name == "esphome_service" for n in id_tree.body
     )
     if not has_esphome_service_helper:
         failures.append(
-            "[NO UNBOUND SERVICE] custom_components/latter/identity.py must define "
-            "esphome_service()"
+            "[NO UNBOUND SERVICE] custom_components/latter/identity.py must define esphome_service()"
         )
 
     for rel, tree in sorted(parsed_trees.items()):

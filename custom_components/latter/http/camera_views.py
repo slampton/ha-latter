@@ -66,7 +66,7 @@ def _allowed_camera_entities_for_device(
     coord: LatterCoordinator, *, include_alert_camera: bool = True
 ) -> set[str]:
     """Return canonical camera allow-list for `coord` (optionally including unexpired alert camera)."""
-    allowed = set(coord.prefs.visible_camera_entities)
+    allowed = set(coord.cfg.visible_camera_entities)
     if include_alert_camera:
         alert_cam = getattr(
             coord.intercom,
@@ -94,7 +94,7 @@ def _resolve_device_snapshot_target(
 ) -> tuple[_SnapshotTarget | None, web.Response | None]:
     """Validate signature (binding rot & fit on single-camera tokens) and camera allow-list."""
     cam_entity = str(
-        request.query.get("entity_id") or coordinator.prefs.camera_entity or ""
+        request.query.get("entity_id") or coordinator.cfg.camera_entity or ""
     ).strip()
     if not cam_entity or not cam_entity.startswith("camera."):
         return None, web.Response(
@@ -105,7 +105,7 @@ def _resolve_device_snapshot_target(
         coordinator,
         default_circle=(coordinator.display_shape == "circle"),
     )
-    visible_cams = coordinator.prefs.visible_camera_entities
+    visible_cams = coordinator.cfg.visible_camera_entities
     allowed_cams = _allowed_camera_entities_for_device(coordinator)
     allow_hash = camera_allowlist_hash(visible_cams)
     sig = request.query.get("sig")
@@ -304,7 +304,7 @@ def _validate_video_stream_coord(
         return None, web.Response(
             status=HTTPStatus.NOT_FOUND, text="Unknown target device"
         )
-    allowed = coord.prefs.visible_camera_entities
+    allowed = coord.cfg.visible_camera_entities
     max_w, max_h = coord.video_max_dims
     max_fps = coord.video_max_fps
     allow_hash = camera_allowlist_hash(allowed)
@@ -388,7 +388,7 @@ class LatterCameraStreamView(HomeAssistantView):
         if err_resp is not None or coord is None:
             return err_resp or web.Response(status=HTTPStatus.NOT_FOUND)
 
-        allowed = coord.prefs.visible_camera_entities
+        allowed = coord.cfg.visible_camera_entities
         allowed_set = _allowed_camera_entities_for_device(
             coord, include_alert_camera=False
         )
@@ -450,7 +450,7 @@ def _validate_video_grid_coord(
         return None, web.Response(
             status=HTTPStatus.NOT_FOUND, text="Unknown target device"
         )
-    allowed = coord.prefs.visible_camera_entities
+    allowed = coord.cfg.visible_camera_entities
     max_w, max_h = coord.video_max_dims
     max_fps = coord.video_max_fps
     grid_fps = min(max_fps, coord.video_grid_fps)
@@ -504,7 +504,7 @@ class LatterCameraGridView(HomeAssistantView):
         if err_resp is not None or coord is None:
             return err_resp or web.Response(status=HTTPStatus.NOT_FOUND)
 
-        allowed = coord.prefs.visible_camera_entities
+        allowed = coord.cfg.visible_camera_entities
         allowed_set = set(allowed)
         requested = _parse_grid_requested_cameras(
             str(request.query.get("cameras") or "").strip(), allowed
@@ -536,7 +536,7 @@ class LatterCameraGridView(HomeAssistantView):
         )
         fit_mode = normalize_fit_mode(request.query.get("fit"))
 
-        cam_configs = coord.prefs.camera_configs
+        cam_configs = coord.cfg.camera_configs
         label_overrides = {
             cid: str(cfg.get("label") or "").strip()
             for cid, cfg in cam_configs.items()

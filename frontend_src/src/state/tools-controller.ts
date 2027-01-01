@@ -26,26 +26,15 @@ import {
   emptyConfirmModalState,
   type OpenConfirmOptions,
   type StudioStoreContext,
-  type ToolsControllerContract,
 } from "./store-types.js";
 
 export { type ConfirmModalState, emptyConfirmModalState, type OpenConfirmOptions };
 
-export class ToolsController implements ToolsControllerContract {
+export class ToolsController {
   private readonly store: StudioStoreContext;
 
   constructor(store: StudioStoreContext) {
     this.store = store;
-  }
-
-  openConfirm(opts: OpenConfirmOptions): void {
-    this.store.openConfirm(opts);
-  }
-  closeConfirm(): void {
-    this.store.closeConfirm();
-  }
-  async runConfirmedAction(): Promise<void> {
-    await this.store.runConfirmedAction();
   }
 
   private async handleCmdError(
@@ -146,7 +135,7 @@ export class ToolsController implements ToolsControllerContract {
       fromScope === "device" && this.store.hasSystemSecurityPin
         ? "confirm.clear_device_pin.body"
         : "confirm.clear_pin.body";
-    this.openConfirm({
+    this.store.openConfirm({
       kind: "clear_pin",
       title: this.store.t("confirm.clear_pin.title"),
       consequence: this.store.t(bodyKey),
@@ -177,7 +166,7 @@ export class ToolsController implements ToolsControllerContract {
     const displayCount = (this.store.state?.system_devices || []).filter(
       (d) => d.kind !== "ble_tag",
     ).length;
-    this.openConfirm({
+    this.store.openConfirm({
       kind: "rotate_signing_key",
       title: this.store.t("confirm.rotate_signing_key.title"),
       consequence: this.store.t("confirm.rotate_signing_key.body"),
@@ -383,7 +372,7 @@ export class ToolsController implements ToolsControllerContract {
     const isBleOnly =
       devEntry?.kind === "ble_tag" ||
       (this.store.state?.subentry_id === subId && this.store.state?.config?.kind === "ble_tag");
-    this.openConfirm({
+    this.store.openConfirm({
       kind: "remove_device",
       title: this.store.t("confirm.remove_device.title", { title: cleanTitle }),
       consequence: this.store.t(
@@ -829,7 +818,7 @@ export class ToolsController implements ToolsControllerContract {
       const parsed = await this.parseBackupBundleFile();
       if (!parsed) return;
       const { scope, targetId } = parsed;
-      this.openConfirm({
+      this.store.openConfirm({
         kind: "restore_backup",
         title: this.store.t("confirm.restore_backup.title"),
         consequence: this.store.t("confirm.restore_backup.body"),

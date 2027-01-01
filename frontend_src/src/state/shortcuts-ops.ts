@@ -20,28 +20,29 @@ import {
   NATIVE_DOCK_APP_TOKENS,
   PINNED_GRID_MAX_COLS,
   PINNED_GRID_MAX_ROWS,
-  SHORTCUT_ACCENTS_CATALOG,
   SHORTCUT_ROUTES_CATALOG,
   TOOLS_ITEMS_CATALOG,
 } from "../constants.js";
 import {
   computePinnedTotalPages as computeDomainPinnedTotalPages,
-  defaultDockShortcutItems as buildDomainDefaultDockShortcuts,
+  defaultDockShortcutItems,
+  isProtectedNativeDockItem,
+  normalizeShortcutAccent,
+  normalizeShortcutBadgeStyle,
   ROUTE_SPEC_MAP,
   sanitizeShortcutLabel,
+  shortcutBadgeClass,
 } from "../domain/shortcuts.js";
 import type { StudioTranslationKey } from "../i18n/index.js";
 import { ensureMdiCatalogLoaded, isKnownMdiIcon } from "../mdi-catalog.js";
 import { SHORTCUT_DOMAIN_ACTIONS as PROTOCOL_SHORTCUT_DOMAIN_ACTIONS } from "../protocol-schema.js";
-import type { ShortcutAccent, ShortcutBadgeStyle, ShortcutItem } from "../types.js";
+import type { ShortcutItem } from "../types.js";
 import { normalizeMdiIconSlug } from "../utils/format.js";
 import {
   canPlaceTile,
   deletePageAndShift,
   duplicateTileOnGrid,
   findFirstOpenSlot,
-  isCustomHexAccent,
-  normalizeCustomHexAccent,
   normalizePinnedPageTitles,
   packLayoutToGrid,
   reorderPinnedPages,
@@ -56,7 +57,14 @@ import {
   type TokenListOps,
 } from "./store-types.js";
 
-export { sanitizeShortcutLabel };
+export {
+  defaultDockShortcutItems,
+  isProtectedNativeDockItem,
+  normalizeShortcutAccent,
+  normalizeShortcutBadgeStyle,
+  sanitizeShortcutLabel,
+  shortcutBadgeClass,
+};
 
 export interface TokenListSpec {
   readonly key: TokenListKey;
@@ -160,25 +168,6 @@ export function createTokenListOps(store: StudioStoreContext, spec: TokenListSpe
     store.entity.stageDeviceSetting(spec.key, current.join(","));
   };
 
-  const move = (rawToken: string, delta: -1 | 1): void => {
-    const token = String(rawToken || "").trim().toLowerCase();
-    const current = getEnabled();
-    const idx = current.indexOf(token);
-    if (idx < 0) return;
-    let swapIdx = idx + delta;
-    while (swapIdx >= 0 && swapIdx < current.length) {
-      const candidate = current[swapIdx];
-      if (candidate !== undefined && isTokenSupported(candidate)) break;
-      swapIdx += delta;
-    }
-    const curVal = current[idx];
-    const swapVal = swapIdx >= 0 && swapIdx < current.length ? current[swapIdx] : undefined;
-    if (curVal === undefined || swapVal === undefined) return;
-    current[idx] = swapVal;
-    current[swapIdx] = curVal;
-    store.entity.stageDeviceSetting(spec.key, current.join(","));
-  };
-
   const reorder = (fromEnabledIndex: number, toEnabledIndex: number): void => {
     const current = getEnabled();
     const supportedIndices: number[] = [];
@@ -206,48 +195,7 @@ export function createTokenListOps(store: StudioStoreContext, spec: TokenListSpe
     store.entity.stageDeviceSetting(spec.key, current.join(","));
   };
 
-  return { getEnabled, toggle, move, reorder };
-}
-
-const VALID_SHORTCUT_ACCENTS = new Set<ShortcutAccent>(
-  SHORTCUT_ACCENTS_CATALOG.map((item) => item.token as ShortcutAccent),
-);
-
-export function normalizeShortcutBadgeStyle(raw: unknown): ShortcutBadgeStyle {
-  return String(raw ?? "").trim().toLowerCase() === "inverted" ? "inverted" : "";
-}
-
-export function normalizeShortcutAccent(raw: unknown): ShortcutAccent {
-  const trimmed = String(raw ?? "").trim();
-  if (!trimmed) return "";
-  const lower = trimmed.toLowerCase();
-  if (lower === "default") return "";
-  if (VALID_SHORTCUT_ACCENTS.has(lower as ShortcutAccent)) return lower as ShortcutAccent;
-  const customHex = normalizeCustomHexAccent(trimmed);
-  return customHex ? (customHex as ShortcutAccent) : "";
-}
-
-export function shortcutBadgeClass(badgeStyle?: ShortcutBadgeStyle, accent?: ShortcutAccent): string {
-  const classes = ["shortcut-icon-badge"];
-  if (normalizeShortcutBadgeStyle(badgeStyle) === "inverted") classes.push("badge-inverted");
-  const cleanAccent = normalizeShortcutAccent(accent);
-  if (cleanAccent) classes.push(isCustomHexAccent(cleanAccent) ? "accent-custom" : `accent-${cleanAccent}`);
-  return classes.join(" ");
-}
-
-export function isProtectedNativeDockItem(item: ShortcutItem): boolean {
-  return (
-    item.kind === "route" &&
-    NATIVE_DOCK_APP_TOKENS.includes(item.target) &&
-    !item.label &&
-    !item.icon &&
-    !normalizeShortcutBadgeStyle(item.badge_style) &&
-    !normalizeShortcutAccent(item.accent)
-  );
-}
-
-export function defaultDockShortcutItems(): ShortcutItem[] {
-  return buildDomainDefaultDockShortcuts().map((it) => ({ ...it, badge_style: "", accent: "" }));
+  return { getEnabled, toggle, reorder };
 }
 
 function applyNormalizedPinnedLayout(rec: Record<string, unknown>, target: ShortcutItem): void {

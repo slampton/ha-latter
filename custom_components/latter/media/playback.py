@@ -219,7 +219,7 @@ def _maybe_schedule_proactive_lyrics_push(
     new_lyr_key = build_lyrics_track_key(
         media.last_media_title, media.last_media_artist
     )
-    if not new_lyr_key or coordinator.is_transport_unavailable():
+    if not new_lyr_key or coordinator.transport.is_transport_unavailable():
         return
     prefs = getattr(coordinator, "prefs", coordinator)
     power_state = getattr(prefs, "display_power_state", 0)
@@ -284,7 +284,7 @@ def _maybe_auto_switch_to_default_speaker(
         cur_spk,
         default_spk,
     )
-    coordinator.apply_active_speaker_change(
+    coordinator.media.apply_active_speaker_change(
         default_spk,
         update_last_speaker=True,
         clear_transfer_hold=True,
@@ -394,7 +394,7 @@ def handle_volume_state_change(
         not was_known
         and resolve_volume_half_step_cap(coordinator.hass, changed_eid)
     )
-    coordinator.invalidate_domains(
+    coordinator.domain_cache.invalidate(
         domain_name,
         persist=learned_half,
         immediate=True,
@@ -414,7 +414,7 @@ def enforce_local_speaker_if_remote_idle(coordinator: Any, reason: str) -> None:
             and coordinator.is_local_speaker_entity(default_spk)
             and media.active_speaker != coordinator.local_speaker
         ):
-            coordinator.apply_active_speaker_change(
+            coordinator.media.apply_active_speaker_change(
                 coordinator.local_speaker,
                 update_last_speaker=False,
                 clear_transfer_hold=True,
@@ -433,7 +433,7 @@ def enforce_local_speaker_if_remote_idle(coordinator: Any, reason: str) -> None:
             default_spk,
             reason,
         )
-        coordinator.apply_active_speaker_change(
+        media.apply_active_speaker_change(
             default_spk,
             update_last_speaker=True,
             clear_transfer_hold=True,
@@ -585,7 +585,7 @@ def set_coordinator_active_speaker(
             _start_active_speaker_queue_transfer(
                 coordinator, prev_speaker, speaker_entity_id
             )
-            coordinator.apply_active_speaker_change(
+            coordinator.media.apply_active_speaker_change(
                 speaker_entity_id,
                 update_last_speaker=True,
                 clear_transfer_hold=False,
@@ -594,7 +594,7 @@ def set_coordinator_active_speaker(
             )
         else:
             media.next_queue_transfer_gen()
-            coordinator.apply_active_speaker_change(
+            coordinator.media.apply_active_speaker_change(
                 speaker_entity_id,
                 update_last_speaker=True,
                 clear_transfer_hold=True,

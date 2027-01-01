@@ -31,6 +31,7 @@ import {
   VIRTUAL_COLLECTION_UPLOADS,
   WAKE_WORD_BY_SENS_KEY,
 } from "../constants.js";
+import { type StudioTranslationKey, t } from "../i18n/index.js";
 import type {
   DeviceCapabilities,
   DeviceGroup,
@@ -113,12 +114,16 @@ const SHARED_CONTROL_LAYOUT: Readonly<Record<string, readonly [string, number]>>
   security_pin_policy: ["security", 10], settings_access_policy: ["security", 20],
 };
 
-const BUILTIN_WALLPAPER_PRESET_OPTIONS: ReadonlyArray<readonly [string, string]> = [
-  ["preset:day_night_sky", "Day & Night Sky"],
-  ["preset:forest_mountains", "Forest Mountains"],
-  ["preset:coastal_horizon", "Coastal Horizon"],
-  ["preset:desert_dunes", "Desert Dunes"],
-  ["preset:northern_lights", "Northern Lights"],
+export const BUILTIN_WALLPAPER_PRESET_OPTIONS: ReadonlyArray<
+  readonly [id: `preset:${string}`, labelKey: StudioTranslationKey]
+> = [
+  ["preset:day_night_sky", "wp_preset.day_night_sky"],
+  ["preset:forest_mountains", "wp_preset.forest_mountains"],
+  ["preset:wheat_field", "wp_preset.wheat_field"],
+  ["preset:ocean_waves", "wp_preset.ocean_waves"],
+  ["preset:sahara_dunes", "wp_preset.sahara_dunes"],
+  ["preset:andromeda_galaxy", "wp_preset.andromeda_galaxy"],
+  ["preset:mars_crater", "wp_preset.mars_crater"],
 ];
 
 function parseCsvTokens(raw: string | undefined | null): string[] {
@@ -147,11 +152,8 @@ function readDevPrefRaw(dev: SystemDeviceEntry, state: StudioStatePayload, key: 
 export function deriveBatchControls(state: StudioStatePayload | null | undefined): SharedControlItem[] {
   if (!state) return [];
   const hwDevices = (state.system_devices || []).filter((d) => d.kind !== "ble_tag");
-  const hasDevPrefs = hwDevices.some((d) => d.prefs && Object.keys(d.prefs).length > 0);
-  if (!hasDevPrefs && Array.isArray(state.system_controls) && state.system_controls.length > 0) {
-    return state.system_controls;
-  }
   if (!hwDevices.length) return [];
+  const overlay = state.locale_strings ?? null;
 
   const controls: SharedControlItem[] = [];
   const makeEntry = (
@@ -258,16 +260,21 @@ export function deriveBatchControls(state: StudioStatePayload | null | undefined
   );
 
   const wpOpts = ["", ...BUILTIN_WALLPAPER_PRESET_OPTIONS.map(([id]) => id)];
-  const wpLabels: Record<string, string> = { "": "None (weather or solid)", ...Object.fromEntries(BUILTIN_WALLPAPER_PRESET_OPTIONS) };
+  const wpLabels: Record<string, string> = {
+    "": t("batch.wp_none", undefined, overlay),
+    ...Object.fromEntries(
+      BUILTIN_WALLPAPER_PRESET_OPTIONS.map(([id, labelKey]) => [id, t(labelKey, undefined, overlay)]),
+    ),
+  };
   makeEntry("wallpaper_source", "display", "select", "Wallpaper", makeTargets("wallpaper_source", (dev) => String(readDevPrefRaw(dev, state, "wallpaper_source", "") ?? "")), { options: wpOpts, option_labels: wpLabels });
   makeEntry("wallpaper_cycle_minutes", "display", "select", "Wallpaper rotation", makeTargets("wallpaper_cycle_minutes", (dev) => String(readDevPrefRaw(dev, state, "wallpaper_cycle_minutes", 0) ?? 0)), { state: "0", options: ["0", "5", "15", "30", "60", "360", "1440"] });
 
   const colOpts = [VIRTUAL_COLLECTION_ALL, VIRTUAL_COLLECTION_DEFAULTS, VIRTUAL_COLLECTION_UPLOADS, VIRTUAL_COLLECTION_UNCATEGORIZED];
   const colLabels: Record<string, string> = {
-    [VIRTUAL_COLLECTION_ALL]: "All photos",
-    [VIRTUAL_COLLECTION_DEFAULTS]: "Defaults",
-    [VIRTUAL_COLLECTION_UPLOADS]: "My photos",
-    [VIRTUAL_COLLECTION_UNCATEGORIZED]: "Uncategorized",
+    [VIRTUAL_COLLECTION_ALL]: t("photos.filter_all", undefined, overlay),
+    [VIRTUAL_COLLECTION_DEFAULTS]: t("photos.filter_defaults", undefined, overlay),
+    [VIRTUAL_COLLECTION_UPLOADS]: t("photos.filter_my_photos", undefined, overlay),
+    [VIRTUAL_COLLECTION_UNCATEGORIZED]: t("photos.filter_uncategorized", undefined, overlay),
   };
   for (const col of state.photo_collections || []) {
     if (col.id && !(col.id in colLabels)) {
@@ -277,7 +284,7 @@ export function deriveBatchControls(state: StudioStatePayload | null | undefined
   }
   makeEntry("wallpaper_collection", "display", "select", "Wallpaper collection", makeTargets("wallpaper_collection", (dev) => String(readDevPrefRaw(dev, state, "wallpaper_collection", "") ?? "")), {
     options: ["", ...colOpts],
-    option_labels: { "": "Not using a collection", ...colLabels },
+    option_labels: { "": t("batch.col_not_using", undefined, overlay), ...colLabels },
   });
   makeEntry("screensaver_photo_collection", "display", "select", "Photo Frame collection", makeTargets("screensaver_photo_collection", (dev) => String(readDevPrefRaw(dev, state, "screensaver_photo_collection", VIRTUAL_COLLECTION_ALL) || VIRTUAL_COLLECTION_ALL)), {
     state: VIRTUAL_COLLECTION_ALL,
@@ -376,11 +383,6 @@ export class BatchController {
   }
 
   get batchDraftCount(): number { return this.stagedKeySet().size; }
-
-  resolvedBatchTargetId(): string {
-    const filter = this.store.batchTargetFilter || "all";
-    return filter.startsWith("group:") ? filter.slice(6) : filter;
-  }
 
   setBatchTargetFilter(nextFilter: string): void {
     const cleaned = String(nextFilter || "all").trim() || "all";

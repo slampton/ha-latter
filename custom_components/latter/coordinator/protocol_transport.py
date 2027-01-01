@@ -187,14 +187,14 @@ def build_shortcuts_payload_with_icons(
 ) -> tuple[tuple[int, tuple[str, ...]], tuple[str, ...]]:
     """Build and pack the Protocol v1 `shortcuts` domain frames alongside extracted icon slugs."""
     dock_wire = resolve_shortcut_wire_items(
-        coord.hass, coord.prefs.dock_items, max_len=MAX_DOCK_ITEMS
+        coord.hass, coord.cfg.dock_items, max_len=MAX_DOCK_ITEMS
     )
     pinned_wire = resolve_shortcut_wire_items(
-        coord.hass, coord.prefs.pinned_items, max_len=MAX_PINNED_ITEMS
+        coord.hass, coord.cfg.pinned_items, max_len=MAX_PINNED_ITEMS
     )
     dock_recs = shortcut_records(dock_wire, max_records=MAX_DOCK_ITEMS)
     pinned_recs = shortcut_records(pinned_wire, max_records=MAX_PINNED_ITEMS)
-    title_recs = pinned_page_title_records(coord.prefs.pinned_page_titles)
+    title_recs = pinned_page_title_records(coord.cfg.pinned_page_titles)
     icon_slugs = tuple(
         icon
         for recs in (dock_recs, pinned_recs)
@@ -209,14 +209,6 @@ def build_shortcuts_payload_with_icons(
     )
 
 
-def build_shortcuts_payload(
-    coord: LatterCoordinator,
-    packer: DomainPayloadPacker,
-) -> tuple[int, tuple[str, ...]]:
-    """Build and pack the Protocol v1 `shortcuts` domain frames."""
-    return build_shortcuts_payload_with_icons(coord, packer)[0]
-
-
 def build_device_prefs_payload(
     coord: LatterCoordinator,
     *,
@@ -229,7 +221,7 @@ def build_device_prefs_payload(
     eff_cfg = {
         **raw_subentry_data,
         CONF_BLE_BEACON_ENABLED: coord.presence.native_ble_tracking_enabled,
-        CONF_THEME_COLOR_HEX: coord.prefs.device_custom_color,
+        CONF_THEME_COLOR_HEX: coord.cfg.device_custom_color,
     }
     fields = pack_device_prefs_fields(
         eff_seq,
@@ -376,7 +368,7 @@ async def async_push_domain_pairs(
 ) -> bool:
     """Push dirty `(domain, payload)` frames to `esphome.<svc>`, aborting on disconnect."""
     for dom, payload in pairs:
-        if coord.is_transport_unavailable():
+        if coord.transport.is_transport_unavailable():
             return False
         if not payload or last_pushed.get(dom) == payload:
             continue
@@ -388,7 +380,7 @@ async def async_push_domain_pairs(
         except Exception as err:  # noqa: BLE001
             last_pushed.pop(dom, None)
             _LOGGER.debug("esphome.%s (%s) failed: %s", svc, dom, err)
-            if coord.is_transport_unavailable():
+            if coord.transport.is_transport_unavailable():
                 return False
     return True
 
@@ -406,7 +398,7 @@ async def async_push_chunked_domain_frames(
         return True
     try:
         for frame in frames:
-            if coord.is_transport_unavailable():
+            if coord.transport.is_transport_unavailable():
                 return False
             await coord.hass.services.async_call(
                 "esphome",
@@ -595,7 +587,7 @@ class CoordinatorTransport:
         width, height = self._coord.wallpaper_dimensions
         return self.url_signer.build_camera_snapshot_url(
             self._coord.device_slug,
-            (camera_entity_id or self._coord.prefs.camera_entity or "").strip(),
+            (camera_entity_id or self._coord.cfg.camera_entity or "").strip(),
             width,
             height,
             self._coord.display_shape,
@@ -608,8 +600,8 @@ class CoordinatorTransport:
         width, height = self._coord.wallpaper_dimensions
         return self.url_signer.build_camera_allowlist_snapshot_url(
             self._coord.device_slug,
-            self._coord.prefs.visible_camera_entities,
-            (camera_entity_id or self._coord.prefs.camera_entity or "").strip(),
+            self._coord.cfg.visible_camera_entities,
+            (camera_entity_id or self._coord.cfg.camera_entity or "").strip(),
             width,
             height,
             self._coord.display_shape,
@@ -620,7 +612,7 @@ class CoordinatorTransport:
         max_w, max_h = self._coord.video_max_dims
         return self.url_signer.build_camera_stream_url(
             self._coord.device_slug,
-            self._coord.prefs.visible_camera_entities,
+            self._coord.cfg.visible_camera_entities,
             max_w,
             max_h,
             self._coord.video_max_fps,
@@ -631,7 +623,7 @@ class CoordinatorTransport:
         grid_fps = min(self._coord.video_max_fps, self._coord.video_grid_fps)
         return self.url_signer.build_camera_grid_url(
             self._coord.device_slug,
-            self._coord.prefs.visible_camera_entities,
+            self._coord.cfg.visible_camera_entities,
             max_w,
             max_h,
             grid_fps,
@@ -717,7 +709,7 @@ class CoordinatorTransport:
             self.pin_key_id = ""
             self.pin_key_bytes = b""
             return False
-        boot_id = self._coord.last_boot_id
+        boot_id = self._coord.runtime.last_boot_id
         psk = resolve_esphome_noise_psk(
             self._coord.hass, self._coord.esphome_device_id
         )
@@ -894,7 +886,7 @@ class CoordinatorTransport:
         eff_cfg = {
             **self._coord.live_subentry_data(),
             CONF_BLE_BEACON_ENABLED: self._coord.presence.native_ble_tracking_enabled,
-            CONF_THEME_COLOR_HEX: prefs.device_custom_color,
+            CONF_THEME_COLOR_HEX: self._coord.cfg.device_custom_color,
         }
         cur_map = build_device_prefs_map(
             eff_cfg,
@@ -989,7 +981,7 @@ class CoordinatorTransport:
         ):
             return
         beacon_uuid = self._coord.presence.ble_beacon_uuid
-        uuid_key = (self._coord.last_boot_id, beacon_uuid)
+        uuid_key = (self._coord.runtime.last_boot_id, beacon_uuid)
         if self.last_pushed_beacon_uuid == uuid_key:
             return
         try:
@@ -1298,7 +1290,7 @@ class CoordinatorTransport:
             if prefetched_events is not None
             else await async_fetch_calendar_window(
                 self._coord.hass,
-                self._coord.prefs.calendar_entities,
+                self._coord.cfg.calendar_entities,
                 start_d,
                 end_d,
             )

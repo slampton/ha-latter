@@ -14,9 +14,8 @@ import {
 import {
   clearShortcutEntityOptionsCache,
   getMemoizedAvailableShortcutDomains,
-  getMemoizedShortcutEntityOptions as getDomainShortcutEntityOptions,
+  getMemoizedShortcutEntityOptions,
   shortcutBadgeClass,
-  type ShortcutComboboxOption,
 } from "../../domain/shortcuts.js";
 import { formatHaEntityState, type StudioTranslationKey } from "../../i18n/index.js";
 import { focusSafe, html, live, nothing, type TemplateResult } from "../../lib/lit.js";
@@ -47,26 +46,10 @@ import { handleRadioGroupArrowKey } from "../controls/aria-helpers.js";
 import { type ComboboxOptionItem, renderEntityCombobox, renderSwitchRow } from "../controls.js";
 import { renderLatterDialog } from "./latter-dialog.js";
 
-export { clearShortcutEntityOptionsCache };
+export { clearShortcutEntityOptionsCache, getMemoizedShortcutEntityOptions };
 export const SHORTCUT_ICON_SEARCH_DEBOUNCE_MS = 120;
 
-export interface ShortcutEntityCatalogEntry {
-  id: string;
-  name: string;
-  domain: string;
-  area_name?: string;
-  icon?: string;
-}
-
-const EMPTY_SHORTCUT_ENTITIES: ReadonlyArray<ShortcutEntityCatalogEntry> = [];
-
-export function getMemoizedShortcutEntityOptions(
-  allEntities: readonly ShortcutEntityCatalogEntry[],
-  domainFilter: string,
-  formatState: (entityId: string) => string,
-): ShortcutComboboxOption[] {
-  return getDomainShortcutEntityOptions(allEntities as unknown as readonly ShortcutEntityOption[], domainFilter, formatState);
-}
+const EMPTY_SHORTCUT_ENTITIES: ReadonlyArray<ShortcutEntityOption> = [];
 
 const shortcutCustomColorRafByStore = new WeakMap<StudioStore, { rafId: number | null; pendingHex: string | null }>();
 
@@ -208,7 +191,7 @@ export function renderShortcutModalBody(store: StudioStore, close?: () => void):
   const effectivePageTarget = Math.max(0, Math.min(pinnedTotalPages - 1, Math.trunc(scModal.pageTarget || 0)));
 
   const allShortcutEntities = store.state?.catalog?.shortcut_entities ?? EMPTY_SHORTCUT_ENTITIES;
-  const availableDomains = isEntityTab ? getMemoizedAvailableShortcutDomains(allShortcutEntities as unknown as readonly ShortcutEntityOption[]) : [];
+  const availableDomains = isEntityTab ? getMemoizedAvailableShortcutDomains(allShortcutEntities) : [];
   const comboboxOptions: ComboboxOptionItem[] = isEntityTab
     ? getMemoizedShortcutEntityOptions(allShortcutEntities, scModal.entityDomainFilter, (entityId) => formatHaEntityState(store.hass, entityId))
     : [];
@@ -642,5 +625,3 @@ export function renderShortcutDialog(store: StudioStore): TemplateResult {
     body: scModal.open ? renderShortcutModalBody(store, close) : nothing,
   });
 }
-
-export const renderShortcutModalDialog = renderShortcutDialog;

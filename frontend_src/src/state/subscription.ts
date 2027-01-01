@@ -344,7 +344,6 @@ export class SubscriptionController {
           : undefined;
     const bleAreaSignatures = incoming.ble_area_signatures ?? prev?.ble_area_signatures;
     const catalog = incoming.catalog ?? prev?.catalog;
-    const systemControls = incoming.system_controls ?? prev?.system_controls;
     return {
       ...(studioRev !== undefined ? { studio_rev: studioRev } : {}),
       ...(session !== undefined ? { session } : {}),
@@ -360,7 +359,6 @@ export class SubscriptionController {
         incoming.discovered_ble_devices !== undefined
           ? this.stabilizeDiscoveredBle(incoming.discovered_ble_devices, incoming.system_devices ?? prev?.system_devices ?? [])
           : (prev?.discovered_ble_devices ?? []),
-      ...(systemControls !== undefined ? { system_controls: systemControls } : {}),
       photo_collections: incoming.photo_collections ?? prev?.photo_collections ?? [],
       ...(photoLibraryCounts !== undefined ? { photo_library_counts: photoLibraryCounts } : {}),
       ...(devicePhotoPreviews !== undefined ? { device_photo_previews: devicePhotoPreviews } : {}),

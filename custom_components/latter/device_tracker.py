@@ -64,7 +64,7 @@ class LatterBleDeviceTracker(LatterEntity, TrackerEntity):
             and self.coordinator.transport.is_device_online()
         ):
             return ["zone.home"]
-        if self.coordinator.is_device_away():
+        if self.coordinator.presence.is_device_away():
             return []
         tracker = self.coordinator.presence.ble_tracker
         if tracker is not None and (tracker.packets_seen > 0 or tracker.current_area_id):
@@ -89,7 +89,7 @@ class LatterBleDeviceTracker(LatterEntity, TrackerEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return current Area, Floor, closest BLE proxy, distance, RSSI, match method, and assigned person."""
-        _, attrs = self.coordinator.get_current_area_and_distance()
+        _, attrs = self.coordinator.presence.get_current_area_and_distance()
         return {
             "area_id": attrs["area_id"],
             "area_name": attrs["area_name"],
@@ -116,7 +116,7 @@ class LatterBleDeviceTracker(LatterEntity, TrackerEntity):
     def _build_state_snapshot(self) -> tuple[Any, ...]:
         """Return a semantic snapshot of recorded tracker zones and attributes to skip volatile churn."""
         zones = self.in_zones
-        _, attrs = self.coordinator.get_current_area_and_distance()
+        _, attrs = self.coordinator.presence.get_current_area_and_distance()
         return (
             tuple(zones) if zones is not None else None,
             attrs["area_id"],

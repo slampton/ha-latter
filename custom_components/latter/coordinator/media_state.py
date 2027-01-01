@@ -369,9 +369,9 @@ class CoordinatorMedia:
             ).strip()
             direct = resolve_effective_remote_entities(
                 self._coord.hass,
-                all_inventory=self._coord.prefs.get_remote_entities_list(),
-                groups=self._coord.prefs.remote_groups,
-                mode=self._coord.prefs.device_remote_group,
+                all_inventory=self._coord.cfg.remotes_list,
+                groups=self._coord.cfg.remote_groups,
+                mode=self._coord.cfg.device_remote_group,
                 cur_area=cur_area,
             )
             self._remote_session_active = True
@@ -409,9 +409,9 @@ class CoordinatorMedia:
         """Re-evaluate Remote session pinning after Area, option, or inventory updates."""
         if self._coord.is_ble_tag:
             return False
-        all_inv = self._coord.prefs.get_remote_entities_list()
-        groups = self._coord.prefs.remote_groups
-        mode = self._coord.prefs.device_remote_group
+        all_inv = self._coord.cfg.remotes_list
+        groups = self._coord.cfg.remote_groups
+        mode = self._coord.cfg.device_remote_group
         cur_area = (
             self._coord.presence.active_area_id
             or str(self._coord.get_opt(CONF_DEFAULT_AREA) or "")
@@ -462,9 +462,9 @@ class CoordinatorMedia:
 
     def get_effective_remote_entities(self) -> list[str]:
         """Resolve the ordered list of Remote entity IDs visible on this Device."""
-        all_inv = self._coord.prefs.get_remote_entities_list()
-        groups = self._coord.prefs.remote_groups
-        mode = self._coord.prefs.device_remote_group
+        all_inv = self._coord.cfg.remotes_list
+        groups = self._coord.cfg.remote_groups
+        mode = self._coord.cfg.device_remote_group
         cur_area = (
             self._coord.presence.active_area_id
             or str(self._coord.get_opt(CONF_DEFAULT_AREA) or "")

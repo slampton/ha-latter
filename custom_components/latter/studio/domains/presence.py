@@ -386,7 +386,7 @@ def _refresh_coordinators_ambient_light(
         coord.domain_cache.last_ambient_light = ("", None, None)
         if rebind_listeners and not coord.is_ble_tag:
             bind_coordinator_area_listeners(coord)
-        coord.invalidate_domains("area_telemetry")
+        coord.domain_cache.invalidate("area_telemetry")
 
 
 async def _cmd_set_area_illuminance(
@@ -818,7 +818,7 @@ async def _cmd_capture_ble_area_signature(
         mark_studio_ble_dirty(hass)
         await async_broadcast_global_config(hass, changed_keys)
     get_ble_fabric(hass).notify_ble_areas_changed()
-    survey_coord.async_set_active_area(
+    survey_coord.presence.set_active_area(
         target_area_id, handoff_media=False, sync_device_registry=True
     )
 

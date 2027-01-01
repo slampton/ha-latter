@@ -261,8 +261,8 @@ def _is_intercom_available(
     coordinator: Any,
 ) -> bool:
     if coordinator is not None:
-        prefs = getattr(coordinator, "prefs", coordinator)
-        eff_speakers = getattr(prefs, "effective_broadcast_speakers", None)
+        cfg = getattr(coordinator, "cfg", coordinator)
+        eff_speakers = getattr(cfg, "effective_broadcast_speakers", None)
         if isinstance(eff_speakers, (list, tuple)) and eff_speakers:
             return True
     hass_obj = hass or (
@@ -370,29 +370,29 @@ def get_area_climates_summary(
 
 
 def _build_broadcast_phrases_summary(coordinator: Any) -> list[str]:
-    prefs = getattr(coordinator, "prefs", coordinator)
-    phrases = getattr(prefs, "broadcast_phrases", None)
+    cfg = getattr(coordinator, "cfg", coordinator)
+    phrases = getattr(cfg, "broadcast_phrases", None)
     if not isinstance(phrases, (list, tuple)):
         phrases = DEFAULT_BROADCAST_PHRASES
     return broadcast_phrase_records(phrases)
 
 
 def _build_doorbell_reply_phrases_summary(coordinator: Any) -> list[str]:
-    prefs = getattr(coordinator, "prefs", coordinator)
-    phrases = getattr(prefs, "doorbell_reply_phrases", None)
+    cfg = getattr(coordinator, "cfg", coordinator)
+    phrases = getattr(cfg, "doorbell_reply_phrases", None)
     if not isinstance(phrases, (list, tuple)):
         phrases = DEFAULT_DOORBELL_REPLY_PHRASES
     return doorbell_reply_phrase_records(phrases)
 
 
 def _build_cameras_summary(coordinator: Any) -> list[dict[str, Any]]:
-    prefs = coordinator.prefs
-    visible_cams = prefs.visible_camera_entities
-    carousel_cams = prefs.carousel_camera_entities
-    pinned_cam = prefs.pinned_camera_entity
+    cfg = coordinator.cfg
+    visible_cams = cfg.visible_camera_entities
+    carousel_cams = cfg.carousel_camera_entities
+    pinned_cam = cfg.pinned_camera_entity
     ring_map = coordinator.intercom.doorbell_ring_map
-    vol_overrides = prefs.volume_overrides
-    cam_configs = prefs.camera_configs
+    vol_overrides = cfg.volume_overrides
+    cam_configs = cfg.camera_configs
     rows: list[dict[str, Any]] = []
     for ent_id in visible_cams[:CAMERAS_MAX_RECORDS]:
         meta = resolve_camera_capabilities(
@@ -424,21 +424,21 @@ def build_home_hub_catalog_payload(coordinator: Any) -> tuple[str, dict[str, Any
         cached_payload: tuple[str, dict[str, Any]] = cached[1]
         return cached_payload
 
-    prefs = coordinator.prefs
+    cfg = coordinator.cfg
     alarms = get_home_alarms_summary(
         coordinator.hass, coordinator.get_opt(CONF_ALARM_ENTITIES)
     )
     hub_info = get_home_hub_summary(
         coordinator.hass,
-        thermostat_entities=prefs.thermostat_entities,
-        lock_entities=prefs.lock_entities,
-        garage_entities=prefs.garage_entities,
-        vacuum_entities=prefs.vacuum_entities,
+        thermostat_entities=cfg.thermostat_entities,
+        lock_entities=cfg.lock_entities,
+        garage_entities=cfg.garage_entities,
+        vacuum_entities=cfg.vacuum_entities,
     )
     avail_home_cats = get_available_home_categories(
         alarms,
         hub_info,
-        home_categories=prefs.home_categories_csv,
+        home_categories=cfg.home_categories_csv,
         coordinator=coordinator,
         hass=coordinator.hass,
     )
@@ -572,7 +572,7 @@ def build_cameras_catalog_payload(coordinator: Any) -> tuple[str, dict[str, Any]
 
     active_cam = (
         coordinator.intercom.active_carousel_camera
-        or coordinator.prefs.camera_entity
+        or coordinator.cfg.camera_entity
     )
     camera_snapshot_url = (
         coordinator.transport.build_camera_allowlist_snapshot_url(active_cam)
@@ -583,7 +583,7 @@ def build_cameras_catalog_payload(coordinator: Any) -> tuple[str, dict[str, Any]
     camera_grid_url = coordinator.transport.build_camera_grid_url()
     cameras_summary = _build_cameras_summary(coordinator)
     doorbell_reply_phrases = _build_doorbell_reply_phrases_summary(coordinator)
-    screensaver_cameras = coordinator.prefs.build_screensaver_cameras()
+    screensaver_cameras = dict(coordinator.cfg.screensaver_cameras)
     cam_rev, cam_frames = coordinator.transport.pack_cameras_catalog_frames(
         camera_snapshot_url,
         camera_stream_url,
@@ -684,7 +684,7 @@ def build_area_telemetry_payload(coordinator: Any) -> tuple[str, dict[str, Any]]
     eff_area_id = (
         area_entry.id
         if area_entry
-        else ("" if coordinator.is_device_away() else (pres.active_area_id or ""))
+        else ("" if coordinator.presence.is_device_away() else (pres.active_area_id or ""))
     )
 
     if eff_area_id:
@@ -699,7 +699,7 @@ def build_area_telemetry_payload(coordinator: Any) -> tuple[str, dict[str, Any]]
             area_id=eff_area_id,
             local_speaker=coordinator.local_speaker,
             entities=entities,
-            area_categories=coordinator.prefs.area_categories_csv,
+            area_categories=coordinator.cfg.area_categories_csv,
         )
     else:
         entities = []
@@ -809,8 +809,8 @@ def build_device_runtime_config_payload(coordinator: Any) -> tuple[str, dict[str
         cached_payload: tuple[str, dict[str, Any]] = cached[1]
         return cached_payload
 
-    prefs = coordinator.prefs
-    eff_pin_policy = prefs.security_pin_policy
+    cfg = coordinator.cfg
+    eff_pin_policy = coordinator.prefs.security_pin_policy
     _, hh_cat_attrs = coordinator.domain_cache.get_home_hub_catalog_payload()
     home_categories = str(hh_cat_attrs.get("home_categories") or "")
     local_tz_info, world_clocks_summary = build_time_zone_payloads(
@@ -821,7 +821,7 @@ def build_device_runtime_config_payload(coordinator: Any) -> tuple[str, dict[str
         "device_runtime_config",
         coordinator.site_id,
         *activity_payload(
-            prefs.activity_card_enabled, prefs.activity_sources_csv
+            cfg.activity_card_enabled, cfg.activity_sources_csv
         ),
         eff_pin_policy,
         home_categories,
@@ -830,8 +830,8 @@ def build_device_runtime_config_payload(coordinator: Any) -> tuple[str, dict[str
     )
     attrs: dict[str, Any] = {
         "site_id": coordinator.site_id,
-        "activity_card": prefs.activity_card_enabled,
-        "activity_sources": prefs.activity_sources_csv,
+        "activity_card": cfg.activity_card_enabled,
+        "activity_sources": cfg.activity_sources_csv,
         "security_pin_policy": eff_pin_policy,
         "home_categories": home_categories,
         "local_tz_info": local_tz_info,
@@ -942,7 +942,7 @@ _SHORTCUT_WATCHED_ATTRS: Final[tuple[str, ...]] = (
 
 def _build_shortcuts_listener(coordinator: Any) -> Callable[[], None] | None:
     tracked_shortcuts: list[str] = []
-    for sc_list in (coordinator.prefs.dock_items, coordinator.prefs.pinned_items):
+    for sc_list in (coordinator.cfg.dock_items, coordinator.cfg.pinned_items):
         for sc in sc_list:
             if sc.get("kind") == "entity":
                 ent = str(sc.get("target") or "").strip()
@@ -969,7 +969,7 @@ def _build_shortcuts_listener(coordinator: Any) -> Callable[[], None] | None:
             == resolve_entity_display_name(None, new_st.entity_id, new_st)
         ):
             return
-        coordinator.invalidate_domains("shortcuts")
+        coordinator.domain_cache.invalidate("shortcuts")
 
     unsub: Callable[[], None] = async_track_state_change_event(
         coordinator.hass, tracked_shortcuts, _on_shortcut_entity_event
@@ -981,7 +981,7 @@ def _build_shortcuts_listener(coordinator: Any) -> Callable[[], None] | None:
 def bind_coordinator_area_listeners(coordinator: Any) -> None:
     """Bind active Area, Home Hub, Remote Slot, and Shortcut entity listeners on `coordinator`."""
     pres = coordinator.presence
-    prefs = coordinator.prefs
+    cfg = coordinator.cfg
     pres.replace_area_listener_unsubs(
         area_entities=None, alarm=None, remotes=None, shortcuts=None
     )
@@ -1006,11 +1006,11 @@ def bind_coordinator_area_listeners(coordinator: Any) -> None:
 
     tracked_hub: list[str] = []
     for cand in (
-        *prefs.alarm_entities,
-        *prefs.thermostat_entities,
-        *prefs.lock_entities,
-        *prefs.garage_entities,
-        *prefs.vacuum_entities,
+        *cfg.alarm_entities,
+        *cfg.thermostat_entities,
+        *cfg.lock_entities,
+        *cfg.garage_entities,
+        *cfg.vacuum_entities,
     ):
         if cand and cand not in tracked_hub:
             tracked_hub.append(cand)
@@ -1035,9 +1035,9 @@ def bind_coordinator_area_listeners(coordinator: Any) -> None:
                 for k in _HUB_META_ATTRS
             )
         ):
-            coordinator.invalidate_domains("home_hub_live")
+            coordinator.domain_cache.invalidate("home_hub_live")
             return
-        coordinator.invalidate_domains("home_hub_catalog", "home_hub_live")
+        coordinator.domain_cache.invalidate("home_hub_catalog", "home_hub_live")
 
     alarm_unsub: Callable[[], None] | None = (
         async_track_state_change_event(
@@ -1050,7 +1050,7 @@ def bind_coordinator_area_listeners(coordinator: Any) -> None:
     )
 
     tracked_rem: list[str] = []
-    vol_overrides = prefs.volume_overrides or {}
+    vol_overrides = cfg.volume_overrides or {}
     for slot in coordinator.media.get_remote_slots():
         mp_ent = slot.get("media_player_entity") or ""
         rem_ent = slot.get("remote_entity") or ""

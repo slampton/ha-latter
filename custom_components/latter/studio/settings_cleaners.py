@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-import math
 import re
 from typing import Any, Final, Literal, TypedDict, cast
 import uuid
@@ -20,19 +19,10 @@ from ..const import (
     normalize_noise_reduction,
 )
 from ..presence.ble_math import (
-    BLE_ATTEN_MAX as BLE_ATTENUATION_MAX,
-    BLE_ATTEN_MIN as BLE_ATTENUATION_MIN,
-    BLE_AWAY_MAX_S as BLE_AWAY_TIMEOUT_MAX_S,
-    BLE_AWAY_MIN_S as BLE_AWAY_TIMEOUT_MIN_S,
-    BLE_RADIUS_MAX_M as BLE_MAX_RADIUS_MAX_M,
-    BLE_RADIUS_MIN_M as BLE_MAX_RADIUS_MIN_M,
-    BLE_REF_MAX_DBM as BLE_REF_POWER_MAX_DBM,
-    BLE_REF_MIN_DBM as BLE_REF_POWER_MIN_DBM,
-    BLE_VEL_MAX_MPS as BLE_MAX_VELOCITY_MAX_MPS,
-    BLE_VEL_MIN_MPS as BLE_MAX_VELOCITY_MIN_MPS,
     normalize_ble_area_signatures,
     normalize_ble_scanner_offsets,
 )
+from ..protocol_codec import parse_bool, parse_opt_float
 from ..protocol_specs import (
     DEVICE_PREF_SPEC_MAP,
     HEX_RGB_RE,
@@ -167,43 +157,18 @@ type SettingValue = (
     | None
 )
 
-PHOTO_POOL_MODES: Final[tuple[str, ...]] = ("off", "single", "collection", "custom")
 MAX_PHOTO_POOL_IDS: Final[int] = int(STUDIO_LIMITS["photo_pool_ids_max"])
 MAX_CAMERAS: Final[int] = int(STUDIO_LIMITS["system_cameras_max"])
-MAX_DEVICE_VISIBLE_CAMERAS: Final[int] = PROTOCOL_LIMITS["cameras_max_records"]
-MAX_REMOTES: Final[int] = int(STUDIO_LIMITS["system_remotes_max"])
 MAX_REMOTE_GROUPS: Final[int] = int(STUDIO_LIMITS["remote_groups_max"])
 MAX_REMOTE_GROUP_REMOTES: Final[int] = int(STUDIO_LIMITS["remote_group_remotes_max"])
 MAX_VOLUME_OVERRIDES: Final[int] = int(STUDIO_LIMITS["volume_overrides_max"])
-MAX_ALARM_PANELS: Final[int] = PROTOCOL_LIMITS["alarms_panels_max"]
-MAX_THERMOSTATS: Final[int] = PROTOCOL_LIMITS["thermostats_max_records"]
-MAX_LOCKS: Final[int] = PROTOCOL_LIMITS["locks_max_records"]
-MAX_GARAGES: Final[int] = PROTOCOL_LIMITS["garages_max_records"]
-MAX_VACUUMS: Final[int] = PROTOCOL_LIMITS["vacuums_max_records"]
-MAX_BROADCAST_SPEAKERS: Final[int] = int(STUDIO_LIMITS["broadcast_speakers_max"])
-MAX_BROADCAST_PHRASES: Final[int] = PROTOCOL_LIMITS["broadcast_phrases_max_records"]
 MAX_AREA_PINNED_ENTITIES: Final[int] = int(STUDIO_LIMITS["area_pinned_entities_max"])
-_AREA_PINNED_DOMAINS: Final[tuple[str, ...]] = (
-    "scene",
-    "light",
-    "cover",
-    "fan",
-    "switch",
-    "input_boolean",
-    "climate",
-    "media_player",
-)
-MAX_BROADCAST_PHRASE_LEN: Final[int] = PROTOCOL_LIMITS["broadcast_phrase_max_bytes"]
-MAX_DOORBELL_REPLY_PHRASES: Final[int] = PROTOCOL_LIMITS["doorbell_reply_phrases_max_records"]
-MAX_DOORBELL_REPLY_PHRASE_LEN: Final[int] = PROTOCOL_LIMITS["doorbell_reply_phrase_max_bytes"]
-MAX_CALENDARS: Final[int] = PROTOCOL_LIMITS["calendar_sources_max_records"]
 MAX_CUSTOM_COLORS: Final[int] = int(STUDIO_LIMITS["custom_colors_max"])
 MAX_REMOTE_GROUP_NAME_LEN: Final[int] = int(STUDIO_LIMITS["remote_group_name_max_len"])
 MAX_CUSTOM_COLOR_NAME_LEN: Final[int] = int(STUDIO_LIMITS["custom_color_name_max_len"])
 MAX_ANNOUNCE_TITLE_LEN: Final[int] = int(STUDIO_LIMITS["announce_title_max_len"])
 MAX_ANNOUNCE_MESSAGE_LEN: Final[int] = int(STUDIO_LIMITS["announce_message_max_len"])
 MAX_IGNORED_DISCOVERED: Final[int] = int(STUDIO_LIMITS["ignored_discovered_max"])
-BLE_CATEGORIES: Final[tuple[str, ...]] = ("auto", "phone", "ble_tag")
 FUSION_MODES: Final[tuple[str, ...]] = (
     "weighted",
     "any_or",
@@ -221,9 +186,21 @@ ANNOUNCE_PRIORITIES: Final[tuple[str, ...]] = ("normal", "warning", "critical")
 NOTIFY_SPECIAL_TARGETS: Final[tuple[str, ...]] = ("all", "occupied_areas")
 BROADCAST_TARGETS: Final[tuple[str, ...]] = ("all", "occupied_areas")
 
+_AREA_PINNED_DOMAINS: Final[tuple[str, ...]] = (
+    "scene",
+    "light",
+    "cover",
+    "fan",
+    "switch",
+    "input_boolean",
+    "climate",
+    "media_player",
+)
 _ENTITY_ID_RE: Final = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 _REMOTE_GROUP_ID_RE: Final = re.compile(r"^[A-Za-z0-9_-]{1,48}$")
 _REMOTE_GROUP_REF: Final = re.compile(r"^group:[A-Za-z0-9_-]{1,48}$")
+_GROUP_ID_RE: Final = re.compile(r"^[a-z0-9_-]{1,48}$")
+_CAM_LABEL_CLEAN_RE: Final = re.compile(r"[|\x1e\x1f\r\n]")
 _MAX_ENTITY_ID_LEN: Final[int] = int(STUDIO_LIMITS["entity_id_max_len"])
 _MAX_CAM_LABEL_LEN: Final[int] = PROTOCOL_LIMITS["camera_name_max_bytes"]
 _MAX_AREA_ID_LEN: Final[int] = int(STUDIO_LIMITS["area_id_max_len"])
@@ -234,7 +211,6 @@ _GROUP_DESC_MAX_LEN: Final[int] = int(STUDIO_LIMITS["device_group_desc_max_len"]
 _MAX_SCANNER_OFFSETS: Final[int] = int(STUDIO_LIMITS["backup_scanner_offsets_max"])
 _MAX_BACKUP_AREAS: Final[int] = int(STUDIO_LIMITS["backup_areas_max"])
 _MAX_BACKUP_DEVICE_GROUPS: Final[int] = int(STUDIO_LIMITS["backup_device_groups_max"])
-_GROUP_ID_RE: Final = re.compile(r"^[a-z0-9_-]{1,48}$")
 
 _SYSTEM_BACKUP_ALLOWED_KEYS: Final[tuple[str, ...]] = (
     *SYSTEM_SETTING_KEYS,
@@ -251,118 +227,48 @@ _SYSTEM_VIEW_SPECS: Final[tuple[SettingSpec, ...]] = tuple(
     if spec.scope == "system" and spec.exportable and not spec.backup_extra
 )
 
-__all__ = [
-    "ANNOUNCE_PRIORITIES",
-    "BACKUP_EXTRA_SYSTEM_KEYS",
-    "BLE_ATTENUATION_MAX",
-    "BLE_ATTENUATION_MIN",
-    "BLE_AWAY_TIMEOUT_MAX_S",
-    "BLE_AWAY_TIMEOUT_MIN_S",
-    "BLE_CATEGORIES",
-    "BLE_MAX_RADIUS_MAX_M",
-    "BLE_MAX_RADIUS_MIN_M",
-    "BLE_MAX_VELOCITY_MAX_MPS",
-    "BLE_MAX_VELOCITY_MIN_MPS",
-    "BLE_REF_POWER_MAX_DBM",
-    "BLE_REF_POWER_MIN_DBM",
-    "BROADCAST_TARGETS",
-    "DEVICE_BOOL_KEYS",
-    "DEVICE_SETTING_KEYS",
-    "DEVICE_TEXT_KEYS",
-    "FUSION_MODES",
-    "FUSION_THRESHOLD_MAX",
-    "FUSION_THRESHOLD_MIN",
-    "ILLUMINANCE_BRIGHT_LUX_MAX",
-    "ILLUMINANCE_BRIGHT_LUX_MIN",
-    "ILLUMINANCE_DARK_LUX_MAX",
-    "ILLUMINANCE_DARK_LUX_MIN",
-    "MAX_ALARM_PANELS",
-    "MAX_ANNOUNCE_MESSAGE_LEN",
-    "MAX_ANNOUNCE_TITLE_LEN",
-    "MAX_AREA_PINNED_ENTITIES",
-    "MAX_BROADCAST_PHRASES",
-    "MAX_BROADCAST_PHRASE_LEN",
-    "MAX_BROADCAST_SPEAKERS",
-    "MAX_CALENDARS",
-    "MAX_CAMERAS",
-    "MAX_CUSTOM_COLORS",
-    "MAX_CUSTOM_COLOR_NAME_LEN",
-    "MAX_DEVICE_VISIBLE_CAMERAS",
-    "MAX_DOORBELL_REPLY_PHRASES",
-    "MAX_DOORBELL_REPLY_PHRASE_LEN",
-    "MAX_GARAGES",
-    "MAX_IGNORED_DISCOVERED",
-    "MAX_LOCKS",
-    "MAX_PHOTO_POOL_IDS",
-    "MAX_REMOTES",
-    "MAX_REMOTE_GROUPS",
-    "MAX_REMOTE_GROUP_NAME_LEN",
-    "MAX_REMOTE_GROUP_REMOTES",
-    "MAX_THERMOSTATS",
-    "MAX_VACUUMS",
-    "MAX_VOLUME_OVERRIDES",
-    "NOTIFY_SPECIAL_TARGETS",
-    "PHOTO_POOL_MODES",
-    "SYSTEM_ENTITY_KEYS",
-    "SYSTEM_SETTING_KEYS",
-    "AnnouncementDispatchDict",
-    "AreaClimateConfigDict",
-    "AreaFusionConfigDict",
-    "AreaIlluminanceConfigDict",
-    "CameraConfigEntryDict",
-    "CleanScope",
-    "CustomColorDict",
-    "RemoteGroupDict",
-    "SettingValue",
-    "SettingsScopeError",
-    "SystemSettingsViewDict",
-    "VolumeOverrideDict",
-    "clean_announcement",
-    "clean_area_climate",
-    "clean_area_fusion",
-    "clean_area_illuminance",
-    "clean_device_settings",
-    "clean_entity_id",
-    "clean_settings",
-    "clean_system_backup_settings",
-    "clean_system_settings",
-    "sanitize_sensor_bounds",
-    "system_settings_view",
-]
-
 
 class SettingsScopeError(ValueError):
     """A save named keys outside its scope, or a value that isn't valid."""
-
-
-def _check_scope(incoming: Mapping[str, object], allowed: tuple[str, ...], scope: str) -> None:
-    unknown = sorted(str(k) for k in incoming if k not in allowed)
-    if unknown:
-        raise SettingsScopeError(f"{scope} settings don't include: {', '.join(unknown)}")
 
 
 def _text(val: object) -> str:
     return str(val or "").strip()
 
 
-def _coerce_bool(val: object) -> bool:
-    if isinstance(val, str):
-        return val.strip().lower() in ("1", "true", "on", "yes")
-    return bool(val)
-
-
 def _require_int(raw: object, key: str) -> int:
     if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
-        msg = (
-            f"Expected a whole number for {key}, not a boolean"
-            if isinstance(raw, bool)
-            else f"Not a whole number: {raw!r}"
-        )
-        raise SettingsScopeError(msg)
+        raise SettingsScopeError(f"Not a whole number for {key}: {raw!r}")
     try:
         return int(raw)
     except (TypeError, ValueError) as err:
         raise SettingsScopeError(f"Not a whole number: {err}") from None
+
+
+def _clean_bounded_num(
+    raw: object,
+    *,
+    lo: float,
+    hi: float,
+    ndigits: int | None,
+    default: int | float | None,
+    strict: bool,
+    label: str,
+    empty_ok: bool = True,
+    clamp: bool = True,
+    range_msg: str = "",
+) -> int | float | None:
+    if empty_ok and (raw is None or (isinstance(raw, str) and not raw.strip())):
+        return default
+    fval = parse_opt_float(raw)
+    if fval is None:
+        if strict:
+            raise SettingsScopeError(f"Invalid {label}: {raw!r}")
+        return default
+    if not clamp and (fval < lo or fval > hi):
+        raise SettingsScopeError(range_msg or f"{label} must be in {lo}..{hi}")
+    clamped = max(lo, min(hi, fval))
+    return round(clamped) if ndigits is None else round(clamped, ndigits)
 
 
 def clean_entity_id(
@@ -392,6 +298,34 @@ def clean_entity_id(
     return ent
 
 
+def _clean_bounded_list[T](
+    raw: object,
+    *,
+    key: str,
+    limit: int,
+    item_fn: Callable[[object], T | None],
+    strict: bool,
+    none_is_empty: bool = False,
+    dedup: bool = False,
+) -> list[T]:
+    if raw is None and none_is_empty:
+        return []
+    if not isinstance(raw, (list, tuple)):
+        if strict:
+            raise SettingsScopeError(f"{key} must be a list")
+        return []
+    out: list[T] = []
+    for item in raw:
+        cleaned = item_fn(item)
+        if cleaned is not None and (not dedup or cleaned not in out):
+            out.append(cleaned)
+    if len(out) > limit:
+        if strict:
+            raise SettingsScopeError(f"{key} supports at most {limit} entries")
+        return out[:limit]
+    return out
+
+
 def _clean_entity_id_list(
     val: object,
     allowed_domains: tuple[str, ...],
@@ -400,164 +334,39 @@ def _clean_entity_id_list(
     strict: bool,
     label: str,
 ) -> list[str]:
-    if not isinstance(val, (list, tuple)):
-        if strict:
-            raise SettingsScopeError(f"{label} must be a list of entity IDs")
-        return []
-    out: list[str] = []
-    for item in val:
-        if not _text(item):
-            continue
-        ent = clean_entity_id(item, allowed_domains, strict=strict, label=label)
-        if ent and ent not in out:
-            out.append(ent)
-    if len(out) > limit:
-        if strict:
-            raise SettingsScopeError(f"{label} supports at most {limit} entries")
-        return out[:limit]
-    return out
-
-
-def _ble_float(
-    val: object, default: float, lo: float, hi: float, ndigits: int, *, strict: bool = False
-) -> float:
-    if val is None or (isinstance(val, str) and not val.strip()):
-        return default
-    if isinstance(val, bool) or not isinstance(val, (int, float, str)):
-        if strict:
-            msg = (
-                "Expected a number, not a boolean"
-                if isinstance(val, bool)
-                else f"Not a number: {val!r}"
-            )
-            raise SettingsScopeError(msg)
-        return default
-    try:
-        fval = float(val)
-    except (TypeError, ValueError) as err:
-        if strict:
-            raise SettingsScopeError(f"Not a number: {err}") from None
-        return default
-    if not math.isfinite(fval):
-        if strict:
-            raise SettingsScopeError("Expected a finite number")
-        return default
-    return round(max(lo, min(hi, fval)), ndigits)
-
-
-def _ble_int(val: object, default: int, lo: int, hi: int, *, strict: bool = False) -> int:
-    if val is None or (isinstance(val, str) and not val.strip()):
-        return default
-    if isinstance(val, bool) or not isinstance(val, (int, float, str)):
-        if strict:
-            msg = (
-                "Expected a whole number, not a boolean"
-                if isinstance(val, bool)
-                else f"Not a whole number: {val!r}"
-            )
-            raise SettingsScopeError(msg)
-        return default
-    try:
-        fval = float(val)
-    except (TypeError, ValueError) as err:
-        if strict:
-            raise SettingsScopeError(f"Not a whole number: {err}") from None
-        return default
-    if not math.isfinite(fval):
-        if strict:
-            raise SettingsScopeError("Expected a finite whole number")
-        return default
-    return max(lo, min(hi, round(fval)))
-
-
-def _clean_nullable_float(
-    raw: object, key: str, lo: float, hi: float, ndigits: int
-) -> float | None:
-    if raw is None or (isinstance(raw, str) and not raw.strip()):
-        return None
-    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
-        raise SettingsScopeError(f"{key} must be a number in {lo}..{hi}")
-    try:
-        fval = float(raw)
-    except (TypeError, ValueError) as err:
-        raise SettingsScopeError(f"Invalid {key}: {err}") from None
-    if not math.isfinite(fval):
-        raise SettingsScopeError(f"{key} must be a finite number")
-    return round(max(lo, min(hi, fval)), ndigits)
-
-
-def _clean_nullable_int(raw: object, key: str, lo: int, hi: int) -> int | None:
-    if raw is None or (isinstance(raw, str) and not raw.strip()):
-        return None
-    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
-        raise SettingsScopeError(f"{key} must be an integer in {lo}..{hi}")
-    try:
-        fval = float(raw)
-    except (TypeError, ValueError) as err:
-        raise SettingsScopeError(f"Invalid {key}: {err}") from None
-    if not math.isfinite(fval):
-        raise SettingsScopeError(f"{key} must be a finite number")
-    return max(lo, min(hi, round(fval)))
-
-
-def _clean_phrase_list(
-    val: object,
-    *,
-    key: str,
-    max_len: int,
-    max_items: int,
-    strict: bool = False,
-) -> list[str]:
-    if val is None:
-        return []
-    if not isinstance(val, (list, tuple)):
-        if strict:
-            raise SettingsScopeError(f"{key} must be a list of strings")
-        return []
-    out: list[str] = []
-    for item in val:
-        phrase = _text(item)[:max_len]
-        if phrase and phrase not in out:
-            out.append(phrase)
-    if len(out) > max_items:
-        if strict:
-            raise SettingsScopeError(f"{key} supports at most {max_items} phrases")
-        return out[:max_items]
-    return out
-
-
-def _broadcast_phrases(val: object, *, strict: bool = False) -> list[str]:
-    return _clean_phrase_list(
+    return _clean_bounded_list(
         val,
-        key="broadcast_phrases",
-        max_len=MAX_BROADCAST_PHRASE_LEN,
-        max_items=MAX_BROADCAST_PHRASES,
+        key=label,
+        limit=limit,
+        item_fn=lambda it: (
+            clean_entity_id(it, allowed_domains, strict=strict, label=label) or None
+            if _text(it)
+            else None
+        ),
         strict=strict,
+        dedup=True,
     )
 
 
-def _doorbell_reply_phrases(val: object, *, strict: bool = False) -> list[str]:
-    return _clean_phrase_list(
+def _clean_phrase_list(spec: SettingSpec, val: object, *, strict: bool = False) -> list[str]:
+    max_len = int(spec.max_len or 0)
+    return _clean_bounded_list(
         val,
-        key="doorbell_reply_phrases",
-        max_len=MAX_DOORBELL_REPLY_PHRASE_LEN,
-        max_items=MAX_DOORBELL_REPLY_PHRASES,
+        key=spec.key,
+        limit=int(spec.max_items or 0),
+        item_fn=lambda it: (_text(it)[:max_len] or None),
         strict=strict,
+        none_is_empty=True,
+        dedup=True,
     )
 
 
 def _clean_single_camera_config(
     cam_id: str, raw_entry: Mapping[str, object], *, strict: bool
 ) -> CameraConfigEntryDict:
-    clean_label = (
-        _text(raw_entry.get("label"))
-        .replace("|", " ")
-        .replace("\x1e", " ")
-        .replace("\x1f", " ")
-        .replace("\r", " ")
-        .replace("\n", " ")
-        .strip()[:_MAX_CAM_LABEL_LEN]
-    )
+    clean_label = _CAM_LABEL_CLEAN_RE.sub(" ", _text(raw_entry.get("label"))).strip()[
+        :_MAX_CAM_LABEL_LEN
+    ]
     unlock_ent = clean_entity_id(
         raw_entry.get("unlock_entity"),
         ("lock", "cover"),
@@ -565,25 +374,20 @@ def _clean_single_camera_config(
         label=f"camera_configs[{cam_id}].unlock_entity",
         allow_empty=True,
     )
-    entry: CameraConfigEntryDict = {}
+    entry: dict[str, Any] = {}
     if clean_label:
         entry["label"] = clean_label
     for flag_key in ("show_listen", "show_talk", "show_reply"):
         raw_flag = raw_entry.get(flag_key)
         if isinstance(raw_flag, bool):
-            if flag_key == "show_listen":
-                entry["show_listen"] = raw_flag
-            elif flag_key == "show_talk":
-                entry["show_talk"] = raw_flag
-            else:
-                entry["show_reply"] = raw_flag
+            entry[flag_key] = raw_flag
         elif raw_flag is not None and strict:
             raise SettingsScopeError(
                 f"camera_configs[{cam_id}].{flag_key} must be a boolean or null"
             )
     if unlock_ent:
         entry["unlock_entity"] = unlock_ent
-    return entry
+    return cast("CameraConfigEntryDict", entry)
 
 
 def _camera_configs(val: object, *, strict: bool = False) -> dict[str, CameraConfigEntryDict]:
@@ -611,175 +415,121 @@ def _camera_configs(val: object, *, strict: bool = False) -> dict[str, CameraCon
     return out
 
 
-def _remotes_list(val: object, *, strict: bool = False) -> list[str]:
-    return _clean_entity_id_list(
-        val,
-        ("media_player", "remote"),
-        MAX_REMOTES,
-        strict=strict,
-        label="remotes_list",
+def _volume_overrides(val: object, *, strict: bool = False) -> list[VolumeOverrideDict]:
+    def _one(item: object) -> VolumeOverrideDict | None:
+        if not isinstance(item, Mapping):
+            return None
+        spk = clean_entity_id(
+            item.get("speaker"),
+            ("media_player",),
+            strict=strict,
+            label="volume_overrides.speaker",
+            allow_empty=True,
+        )
+        tgt = clean_entity_id(
+            item.get("target"),
+            ("media_player", "remote", "number", "input_number"),
+            strict=strict,
+            label="volume_overrides.target",
+            allow_empty=True,
+        )
+        return {"speaker": spk, "target": tgt} if (spk and tgt) else None
+
+    return _clean_bounded_list(
+        val, key="volume_overrides", limit=MAX_VOLUME_OVERRIDES, item_fn=_one, strict=strict
     )
 
 
-def _volume_overrides(val: object, *, strict: bool = False) -> list[VolumeOverrideDict]:
-    if not isinstance(val, (list, tuple)):
-        if strict:
-            raise SettingsScopeError("volume_overrides must be a list")
-        return []
-    out: list[VolumeOverrideDict] = []
-    for item in val:
-        if isinstance(item, Mapping):
-            spk = clean_entity_id(
-                item.get("speaker"),
-                ("media_player",),
-                strict=strict,
-                label="volume_overrides.speaker",
-                allow_empty=True,
-            )
-            tgt = clean_entity_id(
-                item.get("target"),
-                ("media_player", "remote", "number", "input_number"),
-                strict=strict,
-                label="volume_overrides.target",
-                allow_empty=True,
-            )
-            if spk and tgt:
-                out.append({"speaker": spk, "target": tgt})
-    if len(out) > MAX_VOLUME_OVERRIDES:
-        if strict:
-            raise SettingsScopeError(
-                f"volume_overrides supports at most {MAX_VOLUME_OVERRIDES} overrides"
-            )
-        return out[:MAX_VOLUME_OVERRIDES]
-    return out
-
-
-def _clean_single_remote_group(
-    item: object, seen_ids: set[str], *, strict: bool
-) -> RemoteGroupDict | None:
-    if not isinstance(item, Mapping):
-        if strict:
-            raise SettingsScopeError("Each remote group must be an object")
-        return None
-    gid = _text(item.get("id"))
-    if not gid:
-        return None
-    if not _REMOTE_GROUP_ID_RE.fullmatch(gid):
-        if strict:
-            raise SettingsScopeError(
-                f"Invalid remote group id '{gid}' (use 1-48 letters, digits, '_' or '-')"
-            )
-        return None
-    if gid in seen_ids:
-        if strict:
-            raise SettingsScopeError(f"Duplicate remote group id '{gid}'")
-        return None
-    seen_ids.add(gid)
-    return {
-        "id": gid,
-        "name": _text(item.get("name"))[:MAX_REMOTE_GROUP_NAME_LEN] or gid,
-        "area_id": _text(item.get("area_id"))[:_MAX_AREA_ID_LEN],
-        "remotes": _clean_entity_id_list(
-            item.get("remotes") if "remotes" in item else [],
-            ("media_player", "remote"),
-            MAX_REMOTE_GROUP_REMOTES,
-            strict=strict,
-            label=f"remote_groups[{gid}].remotes",
-        ),
-    }
-
-
 def _remote_groups(val: object, *, strict: bool = False) -> list[RemoteGroupDict]:
-    if not isinstance(val, (list, tuple)):
-        if strict:
-            raise SettingsScopeError("remote_groups must be a list")
-        return []
-    if strict and len(val) > MAX_REMOTE_GROUPS:
-        raise SettingsScopeError(f"remote_groups supports at most {MAX_REMOTE_GROUPS} groups")
-    out: list[RemoteGroupDict] = []
     seen_ids: set[str] = set()
-    for item in val:
-        if entry := _clean_single_remote_group(item, seen_ids, strict=strict):
-            out.append(entry)
-            if len(out) >= MAX_REMOTE_GROUPS:
-                break
-    return out
+
+    def _one(item: object) -> RemoteGroupDict | None:
+        if not isinstance(item, Mapping):
+            if strict:
+                raise SettingsScopeError("Each remote group must be an object")
+            return None
+        gid = _text(item.get("id"))
+        if not gid:
+            return None
+        if not _REMOTE_GROUP_ID_RE.fullmatch(gid) or gid in seen_ids:
+            if strict:
+                raise SettingsScopeError(f"Invalid or duplicate remote group id '{gid}'")
+            return None
+        seen_ids.add(gid)
+        return {
+            "id": gid,
+            "name": _text(item.get("name"))[:MAX_REMOTE_GROUP_NAME_LEN] or gid,
+            "area_id": _text(item.get("area_id"))[:_MAX_AREA_ID_LEN],
+            "remotes": _clean_entity_id_list(
+                item.get("remotes") if "remotes" in item else [],
+                ("media_player", "remote"),
+                MAX_REMOTE_GROUP_REMOTES,
+                strict=strict,
+                label=f"remote_groups[{gid}].remotes",
+            ),
+        }
+
+    return _clean_bounded_list(
+        val, key="remote_groups", limit=MAX_REMOTE_GROUPS, item_fn=_one, strict=strict
+    )
 
 
 def _custom_colors(val: object, *, strict: bool = False) -> list[CustomColorDict]:
-    if not isinstance(val, (list, tuple)):
-        if strict:
-            raise SettingsScopeError("custom_colors must be a list")
-        return []
-    out: list[CustomColorDict] = []
-    for item in val:
+    seen_hex: set[str] = set()
+
+    def _one(item: object) -> CustomColorDict | None:
         if not isinstance(item, Mapping):
             if strict:
                 raise SettingsScopeError("custom_colors entries must be objects")
-            continue
+            return None
         hex_val = _text(item.get("hex")).upper()
         if not HEX_RGB_RE.fullmatch(hex_val):
             if strict:
                 raise SettingsScopeError(f"Invalid custom_colors hex value: {hex_val!r}")
-            continue
-        if all(p["hex"] != hex_val for p in out):
-            out.append(
-                {
-                    "name": _text(item.get("name"))[:MAX_CUSTOM_COLOR_NAME_LEN] or hex_val,
-                    "hex": hex_val,
-                }
-            )
-    if len(out) > MAX_CUSTOM_COLORS:
-        if strict:
-            raise SettingsScopeError(
-                f"custom_colors supports at most {MAX_CUSTOM_COLORS} swatches"
-            )
-        return out[:MAX_CUSTOM_COLORS]
-    return out
+            return None
+        if hex_val in seen_hex:
+            return None
+        seen_hex.add(hex_val)
+        return {
+            "name": _text(item.get("name"))[:MAX_CUSTOM_COLOR_NAME_LEN] or hex_val,
+            "hex": hex_val,
+        }
+
+    return _clean_bounded_list(
+        val, key="custom_colors", limit=MAX_CUSTOM_COLORS, item_fn=_one, strict=strict
+    )
 
 
 def _ignored_device_ids(val: object, *, strict: bool = False) -> list[str]:
-    if not isinstance(val, (list, tuple)):
-        if strict:
-            raise SettingsScopeError("ignored_discovered_devices must be a list")
-        return []
-    out: list[str] = []
-    for item in val:
+    def _one(item: object) -> str | None:
         if not isinstance(item, str):
             if strict:
                 raise SettingsScopeError("ignored_discovered_devices entries must be strings")
-            continue
+            return None
         dev_id = item.strip()[:_MAX_ENTITY_ID_LEN]
-        if not dev_id:
-            if strict:
-                raise SettingsScopeError("ignored_discovered_devices entries cannot be empty")
-            continue
-        if dev_id not in out:
-            out.append(dev_id)
-    if len(out) > MAX_IGNORED_DISCOVERED:
-        if strict:
-            raise SettingsScopeError(
-                f"ignored_discovered_devices supports at most {MAX_IGNORED_DISCOVERED} entries"
-            )
-        return out[:MAX_IGNORED_DISCOVERED]
-    return out
+        if not dev_id and strict:
+            raise SettingsScopeError("ignored_discovered_devices entries cannot be empty")
+        return dev_id or None
+
+    return _clean_bounded_list(
+        val,
+        key="ignored_discovered_devices",
+        limit=MAX_IGNORED_DISCOVERED,
+        item_fn=_one,
+        strict=strict,
+        dedup=True,
+    )
 
 
 def _clean_photo_id_list(raw: object, limit: int, key: str, *, strict: bool = True) -> list[str]:
-    if not isinstance(raw, (list, tuple)):
-        if strict:
-            raise SettingsScopeError(f"{key} must be a list of photo IDs")
-        return []
-    out: list[str] = []
-    for item in raw:
-        pid = _text(item)[:_MAX_ENTITY_ID_LEN]
-        if pid and pid not in out:
-            out.append(pid)
-    if len(out) > limit:
-        if strict:
-            raise SettingsScopeError(f"{key} supports at most {limit} photos")
-        return out[:limit]
-    return out
+    return _clean_bounded_list(
+        raw,
+        key=key,
+        limit=limit,
+        item_fn=lambda it: (_text(it)[:_MAX_ENTITY_ID_LEN] or None),
+        strict=strict,
+        dedup=True,
+    )
 
 
 def _clean_uuid_value(raw: object, key: str) -> str:
@@ -796,11 +546,12 @@ def _clean_enum_value(spec: SettingSpec, raw: object) -> str:
     trimmed = _text(raw)[: spec.max_len] if spec.max_len else _text(raw)
     val = (trimmed or str(spec.default or "")).lower()
     if val not in spec.options:
-        if spec.key == "security_pin_policy":
-            raise SettingsScopeError(f"Unknown security PIN policy: {val or '(empty)'}")
-        if spec.key == "ble_category":
-            raise SettingsScopeError(f"Unknown BLE category: {val}")
-        raise SettingsScopeError(f"Unknown {spec.key}: {val or '(empty)'}")
+        label = (
+            "security PIN policy"
+            if spec.key == "security_pin_policy"
+            else ("BLE category" if spec.key == "ble_category" else spec.key)
+        )
+        raise SettingsScopeError(f"Unknown {label}: {val or '(empty)'}")
     return val
 
 
@@ -858,7 +609,7 @@ def _clean_text_pref_spec(key: str, raw_v: object) -> str:
 
 def _clean_single_pref_spec(spec: DevicePrefSpec, raw_v: object) -> bool | int | str:
     if spec.domain == "switch":
-        return _coerce_bool(raw_v)
+        return parse_bool(raw_v)
     if spec.domain == "select":
         opt_v = _text(raw_v)
         if opt_v not in spec.options:
@@ -881,46 +632,33 @@ def _clean_single_pref_spec(spec: DevicePrefSpec, raw_v: object) -> bool | int |
 # ---------------------------------------------------------------------------
 
 
-def _seed_area_fusion_current(current: Mapping[str, object]) -> AreaFusionConfigDict:
-    out: AreaFusionConfigDict = {}
-    if isinstance(raw_mode := current.get("mode"), str):
-        out["mode"] = raw_mode
-    raw_pct = current.get("threshold_pct")
-    if isinstance(raw_pct, int) and not isinstance(raw_pct, bool):
-        out["threshold_pct"] = int(raw_pct)
-    if isinstance(raw_sensors := current.get("sensors"), list):
-        out["sensors"] = [str(s) for s in raw_sensors if isinstance(s, str)]
-    return out
-
-
 def clean_area_fusion(
     current: Mapping[str, object], update: Mapping[str, object], allowed_sensors: set[str]
 ) -> AreaFusionConfigDict:
     """Return one Area's fusion settings after a Studio change (`area_fusion_config[<area_id>]`)."""
-    out = _seed_area_fusion_current(current)
+    out: AreaFusionConfigDict = {}
+    if isinstance(raw_mode := current.get("mode"), str):
+        out["mode"] = raw_mode
+    if isinstance(raw_pct := current.get("threshold_pct"), int) and not isinstance(raw_pct, bool):
+        out["threshold_pct"] = int(raw_pct)
+    if isinstance(raw_sensors := current.get("sensors"), list):
+        out["sensors"] = [str(s) for s in raw_sensors if isinstance(s, str)]
     if "mode" in update:
         mode = _text(update["mode"]).lower()
         if mode not in FUSION_MODES:
             raise SettingsScopeError(f"Unknown fusion mode: {mode or '(empty)'}")
         out["mode"] = mode
     if "threshold_pct" in update:
-        raw_pct = update["threshold_pct"]
-        if isinstance(raw_pct, bool) or not isinstance(raw_pct, (int, float, str)):
-            raise SettingsScopeError("The occupancy threshold must be a whole percent")
         try:
-            pct = int(raw_pct)
-        except (TypeError, ValueError):
+            pct = _require_int(update["threshold_pct"], "threshold_pct")
+        except SettingsScopeError:
             raise SettingsScopeError("The occupancy threshold must be a whole percent") from None
         out["threshold_pct"] = max(FUSION_THRESHOLD_MIN, min(FUSION_THRESHOLD_MAX, pct))
     if "sensors" in update:
-        raw_sensors = update["sensors"]
-        if not isinstance(raw_sensors, (list, tuple)):
+        raw_s = update["sensors"]
+        if not isinstance(raw_s, (list, tuple)):
             raise SettingsScopeError("sensors must be a list of entity IDs")
-        sensors: list[str] = []
-        for item in raw_sensors:
-            ent = _text(item)
-            if ent and ent not in sensors:
-                sensors.append(ent)
+        sensors = list(dict.fromkeys(ent for item in raw_s if (ent := _text(item))))
         if unknown := [s for s in sensors if s not in allowed_sensors]:
             raise SettingsScopeError(f"Not a sensor of this Area: {', '.join(unknown)}")
         out["sensors"] = sensors
@@ -928,30 +666,8 @@ def clean_area_fusion(
 
 
 def _seed_existing_lux(raw: object, lo: float, hi: float) -> float | None:
-    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
-        return None
-    try:
-        val = float(raw)
-    except (TypeError, ValueError):
-        return None
-    return max(lo, min(hi, val)) if math.isfinite(val) else None
-
-
-def _parse_updated_lux(
-    raw: object, *, label: str, bounds: tuple[float, float], range_msg: str, ndigits: int
-) -> float:
-    lo, hi = bounds
-    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
-        raise SettingsScopeError(f"{label} must be a number")
-    try:
-        val = float(raw)
-    except (TypeError, ValueError):
-        raise SettingsScopeError(f"{label} must be a number") from None
-    if not math.isfinite(val):
-        raise SettingsScopeError(f"{label} must be a finite number")
-    if val < lo or val > hi:
-        raise SettingsScopeError(range_msg)
-    return round(val, ndigits)
+    parsed = parse_opt_float(raw)
+    return max(lo, min(hi, parsed)) if parsed is not None else None
 
 
 def sanitize_sensor_bounds(raw: object) -> dict[str, dict[str, float]]:
@@ -969,12 +685,11 @@ def sanitize_sensor_bounds(raw: object) -> dict[str, dict[str, float]]:
         b_val = _seed_existing_lux(
             raw_pair.get("bright_lux"), ILLUMINANCE_BRIGHT_LUX_MIN, ILLUMINANCE_BRIGHT_LUX_MAX
         )
-        if d_val is None or b_val is None:
-            continue
-        bounds[eid] = {
-            "dark_lux": round(d_val, 2),
-            "bright_lux": round(max(d_val + 1.0, b_val), 1),
-        }
+        if d_val is not None and b_val is not None:
+            bounds[eid] = {
+                "dark_lux": round(d_val, 2),
+                "bright_lux": round(max(d_val + 1.0, b_val), 1),
+            }
     return bounds
 
 
@@ -982,9 +697,8 @@ def _seed_area_illuminance_current(
     current: Mapping[str, object],
 ) -> tuple[AreaIlluminanceConfigDict, str, dict[str, dict[str, float]]]:
     out: AreaIlluminanceConfigDict = {}
-    prev_ent = ""
+    prev_ent = _text(current["entity_id"]) if isinstance(current.get("entity_id"), str) else ""
     if isinstance(current.get("entity_id"), str):
-        prev_ent = _text(current["entity_id"])
         out["entity_id"] = prev_ent
     if (
         cur_d := _seed_existing_lux(
@@ -998,17 +712,13 @@ def _seed_area_illuminance_current(
         )
     ) is not None:
         out["bright_lux"] = cur_b
-    if isinstance(current.get("calibrated_entity_id"), str):
-        cal_eid = clean_entity_id(
-            current["calibrated_entity_id"],
-            ("sensor",),
-            strict=False,
-            label="calibrated_entity_id",
+    if isinstance(current.get("calibrated_entity_id"), str) and (
+        cal_eid := clean_entity_id(
+            current["calibrated_entity_id"], ("sensor",), strict=False, label="calibrated_entity_id"
         )
-        if cal_eid:
-            out["calibrated_entity_id"] = cal_eid
-    sensor_bounds = sanitize_sensor_bounds(current.get("sensor_bounds"))
-    if sensor_bounds:
+    ):
+        out["calibrated_entity_id"] = cal_eid
+    if sensor_bounds := sanitize_sensor_bounds(current.get("sensor_bounds")):
         out["sensor_bounds"] = sensor_bounds
     return out, prev_ent, sensor_bounds
 
@@ -1045,37 +755,6 @@ def _apply_illuminance_entity_change(
             out["calibrated_entity_id"] = ""
 
 
-def _record_illuminance_manual_bounds(
-    out: AreaIlluminanceConfigDict,
-    sensor_bounds: dict[str, dict[str, float]],
-    dark_eff: float,
-    bright_eff: float,
-) -> None:
-    eff_ent = str(out.get("entity_id") or "")
-    eff_sensor = clean_entity_id(eff_ent, ("sensor",), strict=False, label="entity_id")
-    target_bound_eid = (
-        eff_sensor
-        if eff_sensor
-        else (
-            clean_entity_id(
-                out.get("calibrated_entity_id"),
-                ("sensor",),
-                strict=False,
-                label="calibrated_entity_id",
-            )
-            if eff_ent in ("", "auto")
-            else ""
-        )
-    )
-    if target_bound_eid:
-        sensor_bounds[target_bound_eid] = {
-            "dark_lux": round(dark_eff, 2),
-            "bright_lux": round(bright_eff, 1),
-        }
-        out["sensor_bounds"] = sensor_bounds
-        out["calibrated_entity_id"] = target_bound_eid
-
-
 def clean_area_illuminance(
     current: Mapping[str, object], update: Mapping[str, object], allowed_sensors: set[str]
 ) -> AreaIlluminanceConfigDict:
@@ -1093,20 +772,36 @@ def clean_area_illuminance(
             has_manual_bounds=has_manual_bounds,
         )
     if "dark_lux" in update:
-        out["dark_lux"] = _parse_updated_lux(
-            update["dark_lux"],
-            label="Dark lux",
-            bounds=(ILLUMINANCE_DARK_LUX_MIN, ILLUMINANCE_DARK_LUX_MAX),
-            range_msg="Dark lux must be between 0 and 500 lx",
-            ndigits=2,
+        out["dark_lux"] = float(
+            _clean_bounded_num(
+                update["dark_lux"],
+                lo=ILLUMINANCE_DARK_LUX_MIN,
+                hi=ILLUMINANCE_DARK_LUX_MAX,
+                ndigits=2,
+                default=None,
+                strict=True,
+                label="Dark lux",
+                empty_ok=False,
+                clamp=False,
+                range_msg="Dark lux must be between 0 and 500 lx",
+            )
+            or 0.0
         )
     if "bright_lux" in update:
-        out["bright_lux"] = _parse_updated_lux(
-            update["bright_lux"],
-            label="Bright lux",
-            bounds=(ILLUMINANCE_BRIGHT_LUX_MIN, ILLUMINANCE_BRIGHT_LUX_MAX),
-            range_msg="Bright lux must be between 1 and 100000 lx",
-            ndigits=1,
+        out["bright_lux"] = float(
+            _clean_bounded_num(
+                update["bright_lux"],
+                lo=ILLUMINANCE_BRIGHT_LUX_MIN,
+                hi=ILLUMINANCE_BRIGHT_LUX_MAX,
+                ndigits=1,
+                default=None,
+                strict=True,
+                label="Bright lux",
+                empty_ok=False,
+                clamp=False,
+                range_msg="Bright lux must be between 1 and 100000 lx",
+            )
+            or 0.0
         )
 
     dark_eff = float(out.get("dark_lux", DEFAULT_AREA_DARK_LUX))
@@ -1117,7 +812,25 @@ def clean_area_illuminance(
         bright_eff = round(min(ILLUMINANCE_BRIGHT_LUX_MAX, dark_eff + 1.0), 1)
         out["bright_lux"] = bright_eff
     if has_manual_bounds:
-        _record_illuminance_manual_bounds(out, sensor_bounds, dark_eff, bright_eff)
+        eff_ent = str(out.get("entity_id") or "")
+        eff_sensor = clean_entity_id(eff_ent, ("sensor",), strict=False, label="entity_id")
+        target_bound_eid = eff_sensor or (
+            clean_entity_id(
+                out.get("calibrated_entity_id"),
+                ("sensor",),
+                strict=False,
+                label="calibrated_entity_id",
+            )
+            if eff_ent in ("", "auto")
+            else ""
+        )
+        if target_bound_eid:
+            sensor_bounds[target_bound_eid] = {
+                "dark_lux": round(dark_eff, 2),
+                "bright_lux": round(bright_eff, 1),
+            }
+            out["sensor_bounds"] = sensor_bounds
+            out["calibrated_entity_id"] = target_bound_eid
     return out
 
 
@@ -1148,33 +861,44 @@ def clean_area_climate(
     return out
 
 
-def _clean_area_pinned_entities(
-    raw: object, *, strict: bool = False
-) -> dict[str, list[str]]:
+def _clean_area_map[T](
+    raw: object,
+    *,
+    key: str,
+    entry_fn: Callable[[str, object], T | None],
+    strict: bool,
+) -> dict[str, T]:
     if not isinstance(raw, Mapping):
         if strict:
-            raise SettingsScopeError("area_pinned_entities must be a mapping")
+            raise SettingsScopeError(f"{key} must be a mapping")
         return {}
     if strict and len(raw) > _MAX_BACKUP_AREAS:
-        raise SettingsScopeError(
-            f"area_pinned_entities supports at most {_MAX_BACKUP_AREAS} Areas"
-        )
-    out: dict[str, list[str]] = {}
+        raise SettingsScopeError(f"{key} supports at most {_MAX_BACKUP_AREAS} Areas")
+    out: dict[str, T] = {}
     items = raw.items() if strict else list(raw.items())[:_MAX_BACKUP_AREAS]
-    for raw_area, raw_ents in items:
+    for raw_area, raw_val in items:
         area_id = _text(raw_area)[:_MAX_AREA_ID_LEN]
-        if not area_id:
-            continue
-        cleaned = _clean_entity_id_list(
-            raw_ents,
-            _AREA_PINNED_DOMAINS,
-            MAX_AREA_PINNED_ENTITIES,
-            strict=strict,
-            label=f"area_pinned_entities[{area_id}]",
-        )
-        if cleaned:
+        if area_id and (cleaned := entry_fn(area_id, raw_val)) is not None:
             out[area_id] = cleaned
     return out
+
+
+def _clean_area_pinned_entities(raw: object, *, strict: bool = False) -> dict[str, list[str]]:
+    return _clean_area_map(
+        raw,
+        key="area_pinned_entities",
+        entry_fn=lambda area_id, raw_ents: (
+            _clean_entity_id_list(
+                raw_ents,
+                _AREA_PINNED_DOMAINS,
+                MAX_AREA_PINNED_ENTITIES,
+                strict=strict,
+                label=f"area_pinned_entities[{area_id}]",
+            )
+            or None
+        ),
+        strict=strict,
+    )
 
 
 def _clean_ble_scanner_offsets(raw: object, *, strict: bool = True) -> dict[str, float]:
@@ -1189,140 +913,89 @@ def _clean_ble_scanner_offsets(raw: object, *, strict: bool = True) -> dict[str,
         raise SettingsScopeError(str(err)) from None
 
 
-def _clean_ble_area_signatures(
-    raw: object, *, strict: bool = True
-) -> dict[str, dict[str, Any]]:
+def _clean_ble_area_signatures(raw: object, *, strict: bool = True) -> dict[str, dict[str, Any]]:
     if not isinstance(raw, Mapping):
         if strict:
             raise SettingsScopeError("ble_area_signatures must be a mapping")
         return {}
     return normalize_ble_area_signatures(
-        raw,
-        max_areas=_MAX_BACKUP_AREAS,
-        max_area_id_len=_MAX_AREA_ID_LEN,
+        raw, max_areas=_MAX_BACKUP_AREAS, max_area_id_len=_MAX_AREA_ID_LEN
     )
 
 
 def _clean_backup_area_fusion_config(
     raw: object, *, strict: bool = True
 ) -> dict[str, AreaFusionConfigDict]:
-    if not isinstance(raw, Mapping):
-        if strict:
-            raise SettingsScopeError("area_fusion_config must be a mapping")
-        return {}
-    if len(raw) > _MAX_BACKUP_AREAS:
-        raise SettingsScopeError(
-            f"area_fusion_config supports at most {_MAX_BACKUP_AREAS} Areas"
-        )
-    out: dict[str, AreaFusionConfigDict] = {}
-    for raw_area, raw_cfg in raw.items():
-        area_id = _text(raw_area)[:_MAX_AREA_ID_LEN]
-        if not area_id or not isinstance(raw_cfg, Mapping):
-            continue
+    def _one(_area_id: str, raw_cfg: object) -> AreaFusionConfigDict | None:
+        if not isinstance(raw_cfg, Mapping):
+            return None
         raw_sensors = raw_cfg.get("sensors")
-        sensor_list = (
-            [_text(s)[:_MAX_ENTITY_ID_LEN] for s in raw_sensors if _text(s)]
+        allowed = (
+            {_text(s)[:_MAX_ENTITY_ID_LEN] for s in raw_sensors if _text(s)}
             if isinstance(raw_sensors, list)
-            else []
+            else set()
         )
-        out[area_id] = clean_area_fusion(
+        return clean_area_fusion(
             {},
             {k: raw_cfg[k] for k in ("mode", "threshold_pct", "sensors") if k in raw_cfg},
-            set(sensor_list),
+            allowed,
         )
-    return out
+
+    return _clean_area_map(raw, key="area_fusion_config", entry_fn=_one, strict=strict)
 
 
 def _clean_backup_area_illuminance_config(
     raw: object, *, strict: bool = True
 ) -> dict[str, AreaIlluminanceConfigDict]:
-    if not isinstance(raw, Mapping):
-        if strict:
-            raise SettingsScopeError("area_illuminance_config must be a mapping")
-        return {}
-    if len(raw) > _MAX_BACKUP_AREAS:
-        raise SettingsScopeError(
-            f"area_illuminance_config supports at most {_MAX_BACKUP_AREAS} Areas"
-        )
-    out: dict[str, AreaIlluminanceConfigDict] = {}
-    for raw_area, raw_cfg in raw.items():
-        area_id = _text(raw_area)[:_MAX_AREA_ID_LEN]
-        if not area_id or not isinstance(raw_cfg, Mapping):
-            continue
+    def _one(_area_id: str, raw_cfg: object) -> AreaIlluminanceConfigDict | None:
+        if not isinstance(raw_cfg, Mapping):
+            return None
         ent = _text(raw_cfg.get("entity_id"))[:_MAX_ENTITY_ID_LEN]
         allowed = {ent} if ent and ent not in ("auto", "average", "disabled") else set()
-        seed: dict[str, object] = {}
-        if "calibrated_entity_id" in raw_cfg:
-            seed["calibrated_entity_id"] = raw_cfg["calibrated_entity_id"]
-        if "sensor_bounds" in raw_cfg:
-            seed["sensor_bounds"] = raw_cfg["sensor_bounds"]
-        out[area_id] = clean_area_illuminance(
+        seed = {k: raw_cfg[k] for k in ("calibrated_entity_id", "sensor_bounds") if k in raw_cfg}
+        return clean_area_illuminance(
             seed,
             {k: raw_cfg[k] for k in ("entity_id", "dark_lux", "bright_lux") if k in raw_cfg},
             allowed,
         )
-    return out
+
+    return _clean_area_map(raw, key="area_illuminance_config", entry_fn=_one, strict=strict)
 
 
 def _clean_backup_area_climate_config(
     raw: object, *, strict: bool = True
 ) -> dict[str, AreaClimateConfigDict]:
-    if not isinstance(raw, Mapping):
-        if strict:
-            raise SettingsScopeError("area_climate_config must be a mapping")
-        return {}
-    if len(raw) > _MAX_BACKUP_AREAS:
-        raise SettingsScopeError(
-            f"area_climate_config supports at most {_MAX_BACKUP_AREAS} Areas"
-        )
-    out: dict[str, AreaClimateConfigDict] = {}
-    for raw_area, raw_cfg in raw.items():
-        area_id = _text(raw_area)[:_MAX_AREA_ID_LEN]
-        if not area_id or not isinstance(raw_cfg, Mapping):
-            continue
-        t_ent = _text(raw_cfg.get("temperature_entity"))[:_MAX_ENTITY_ID_LEN]
-        h_ent = _text(raw_cfg.get("humidity_entity"))[:_MAX_ENTITY_ID_LEN]
-        allowed_t = (
-            {t_ent}
-            if t_ent
-            and t_ent not in ("auto", "disabled")
-            and clean_entity_id(t_ent, ("sensor",), strict=False, label="temperature_entity")
+    def _allowed_sensor(raw_ent: object) -> set[str]:
+        ent = _text(raw_ent)[:_MAX_ENTITY_ID_LEN]
+        return (
+            {ent}
+            if ent
+            and ent not in ("auto", "disabled")
+            and clean_entity_id(ent, ("sensor",), strict=False, label="climate_sensor")
             else set()
         )
-        allowed_h = (
-            {h_ent}
-            if h_ent
-            and h_ent not in ("auto", "disabled")
-            and clean_entity_id(h_ent, ("sensor",), strict=False, label="humidity_entity")
-            else set()
-        )
-        out[area_id] = clean_area_climate(
+
+    def _one(_area_id: str, raw_cfg: object) -> AreaClimateConfigDict | None:
+        if not isinstance(raw_cfg, Mapping):
+            return None
+        return clean_area_climate(
             {},
-            {
-                k: raw_cfg[k]
-                for k in ("temperature_entity", "humidity_entity")
-                if k in raw_cfg
-            },
-            allowed_t,
-            allowed_h,
+            {k: raw_cfg[k] for k in ("temperature_entity", "humidity_entity") if k in raw_cfg},
+            _allowed_sensor(raw_cfg.get("temperature_entity")),
+            _allowed_sensor(raw_cfg.get("humidity_entity")),
         )
-    return out
+
+    return _clean_area_map(raw, key="area_climate_config", entry_fn=_one, strict=strict)
 
 
-def _clean_backup_device_groups(
-    raw: object, *, strict: bool = True
-) -> list[dict[str, Any]]:
+def _clean_backup_device_groups(raw: object, *, strict: bool = True) -> list[dict[str, Any]]:
     if not isinstance(raw, list):
         if strict:
             raise SettingsScopeError("device_groups must be a list")
         return []
-    if len(raw) > _MAX_BACKUP_DEVICE_GROUPS:
-        raise SettingsScopeError(
-            f"device_groups supports at most {_MAX_BACKUP_DEVICE_GROUPS} groups"
-        )
-    out: list[dict[str, Any]] = []
     seen: set[str] = set()
-    for item in raw:
+
+    def _one(item: object) -> dict[str, Any]:
         if not isinstance(item, Mapping):
             raise SettingsScopeError("Each device_groups entry must be an object")
         gid = _text(item.get("id")).lower()[:_GROUP_ID_MAX_LEN]
@@ -1331,25 +1004,28 @@ def _clean_backup_device_groups(
             raise SettingsScopeError(f"Invalid device group entry '{gid or gname}'")
         seen.add(gid)
         raw_cfg = item.get("device_config")
-        cleaned_cfg: dict[str, Any] = {}
-        if isinstance(raw_cfg, Mapping):
-            allowed_sub = {
-                k: v for k, v in raw_cfg.items() if k in DEVICE_SETTING_KEYS and v is not None
-            }
-            if allowed_sub:
-                cleaned_cfg = dict(clean_device_settings(allowed_sub))
-        out.append(
-            {
-                "id": gid,
-                "name": gname,
-                "description": _text(item.get("description"))[:_GROUP_DESC_MAX_LEN],
-                "builtin": bool(item.get("builtin", False)),
-                "include_display": bool(item.get("include_display", False)),
-                "include_interface": bool(item.get("include_interface", False)),
-                "device_config": cleaned_cfg,
-            }
+        allowed_sub = (
+            {k: v for k, v in raw_cfg.items() if k in DEVICE_SETTING_KEYS and v is not None}
+            if isinstance(raw_cfg, Mapping)
+            else {}
         )
-    return out
+        return {
+            "id": gid,
+            "name": gname,
+            "description": _text(item.get("description"))[:_GROUP_DESC_MAX_LEN],
+            "builtin": bool(item.get("builtin", False)),
+            "include_display": bool(item.get("include_display", False)),
+            "include_interface": bool(item.get("include_interface", False)),
+            "device_config": dict(clean_device_settings(allowed_sub)) if allowed_sub else {},
+        }
+
+    return _clean_bounded_list(
+        raw,
+        key="device_groups",
+        limit=_MAX_BACKUP_DEVICE_GROUPS,
+        item_fn=_one,
+        strict=strict,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1359,10 +1035,7 @@ def _clean_backup_device_groups(
 type _ComplexCleanerFn = Callable[..., SettingValue]
 
 _COMPLEX_CLEANERS: Final[dict[str, _ComplexCleanerFn]] = {
-    "broadcast_phrases": _broadcast_phrases,
-    "doorbell_reply_phrases": _doorbell_reply_phrases,
     "camera_configs": _camera_configs,
-    "remotes_list": _remotes_list,
     "remote_groups": _remote_groups,
     "volume_overrides": _volume_overrides,
     "custom_colors": _custom_colors,
@@ -1379,37 +1052,26 @@ _COMPLEX_CLEANERS: Final[dict[str, _ComplexCleanerFn]] = {
 
 def _clean_numeric_by_spec(spec: SettingSpec, raw: object, *, strict: bool) -> SettingValue:
     kind = spec.cleaner
-    if kind == "float_range":
-        return _ble_float(
-            raw,
-            float(spec.default),
-            float(spec.min_val or 0.0),
-            float(spec.max_val or 0.0),
-            int(spec.ndigits or 2),
-            strict=strict,
-        )
-    if kind == "int_range":
-        lo = int(spec.min_val or 0)
-        hi = int(spec.max_val or 0)
-        if spec.scope == "device":
-            return max(lo, min(hi, _require_int(raw, spec.key)))
-        return _ble_int(raw, int(spec.default), lo, hi, strict=strict)
-    if kind == "nullable_float":
-        return _clean_nullable_float(
-            raw,
-            spec.key,
-            float(spec.min_val or 0.0),
-            float(spec.max_val or 0.0),
-            int(spec.ndigits or 2),
-        )
-    if kind == "nullable_int":
-        return _clean_nullable_int(
-            raw,
-            spec.key,
-            int(spec.min_val or 0),
-            int(spec.max_val or 0),
-        )
-    return max(0, _require_int(raw, spec.key))
+    if kind == "nonneg_int":
+        if not strict:
+            parsed = parse_opt_float(raw)
+            return max(0, int(parsed)) if parsed is not None else int(spec.default or 0)
+        return max(0, _require_int(raw, spec.key))
+    lo = float(spec.min_val or 0.0)
+    hi = float(spec.max_val or 0.0)
+    if kind == "int_range" and spec.scope == "device" and strict:
+        return max(int(lo), min(int(hi), _require_int(raw, spec.key)))
+    is_float = kind in ("float_range", "nullable_float")
+    is_nullable = kind in ("nullable_float", "nullable_int")
+    return _clean_bounded_num(
+        raw,
+        lo=lo,
+        hi=hi,
+        ndigits=int(spec.ndigits or 2) if is_float else None,
+        default=None if is_nullable else (float(spec.default) if is_float else int(spec.default)),
+        strict=strict,
+        label=spec.key,
+    )
 
 
 def _clean_scalar_by_spec(spec: SettingSpec, raw: object, *, strict: bool) -> SettingValue:
@@ -1422,8 +1084,10 @@ def _clean_scalar_by_spec(spec: SettingSpec, raw: object, *, strict: bool) -> Se
         return _clean_entity_id_list(
             raw, spec.entity_domains, int(spec.max_items or 0), strict=strict, label=spec.key
         )
+    if kind == "phrase_list":
+        return _clean_phrase_list(spec, raw, strict=strict)
     if kind == "bool":
-        return _coerce_bool(raw)
+        return parse_bool(raw)
     if kind == "text":
         return _text(raw)[: spec.max_len] if spec.max_len else _text(raw)
     if kind == "enum":
@@ -1450,6 +1114,11 @@ def _clean_field_by_spec(spec: SettingSpec, raw: object, *, strict: bool) -> Set
     if kind in ("float_range", "int_range", "nullable_float", "nullable_int", "nonneg_int"):
         return _clean_numeric_by_spec(spec, raw, strict=strict)
     return _clean_scalar_by_spec(spec, raw, strict=strict)
+
+
+def clean_setting_value(key: str, raw: object, *, strict: bool = False) -> Any:
+    """Clean one System or Device setting value by its declarative `SettingSpec`."""
+    return _clean_field_by_spec(SETTING_SPEC_MAP[key], raw, strict=strict)
 
 
 def _apply_system_post_rules(out: dict[str, SettingValue]) -> None:
@@ -1509,7 +1178,9 @@ def clean_settings(
 ) -> dict[str, SettingValue]:
     """Declarative table-driven cleaner engine for System, System backup, and Device saves."""
     allowed, scope_label = _SCOPE_METADATA[scope]
-    _check_scope(incoming, allowed, scope_label)
+    unknown = sorted(str(k) for k in incoming if k not in allowed)
+    if unknown:
+        raise SettingsScopeError(f"{scope_label} settings don't include: {', '.join(unknown)}")
     out: dict[str, SettingValue] = {}
     for key in allowed:
         if key not in incoming:

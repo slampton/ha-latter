@@ -130,7 +130,7 @@ def _select_doorbell_camera(
 ) -> str:
     """Resolve and validate the target camera entity against `coord`'s visible camera allow-list."""
     ic = coord.intercom
-    cams = list(coord.prefs.visible_camera_entities or ())
+    cams = list(coord.cfg.visible_camera_entities or ())
     explicit_cam = (camera_entity or "").strip()
     if explicit_cam and explicit_cam not in set(cams):
         raise ServiceValidationError(
@@ -150,7 +150,7 @@ def _select_doorbell_camera(
         ic.active_carousel_camera if ic.active_carousel_camera in cam_set else ""
     )
     default_cam = (
-        coord.prefs.camera_entity if coord.prefs.camera_entity in cam_set else ""
+        coord.cfg.camera_entity if coord.cfg.camera_entity in cam_set else ""
     )
     cam_ent = explicit_cam or active_cam or default_cam or (cams[0] if cams else "")
     if cam_ent:
@@ -211,15 +211,12 @@ class CallHub:
         targets = set(subentry_ids)
         for c in self._site_display_coordinators():
             if c.subentry_id in targets:
-                c.invalidate_domains("intercom_call", immediate=immediate)
-
-    def _invalidate_site_peers(self) -> None:
-        for c in self._site_display_coordinators():
-            c.invalidate_domains("intercom_peers")
+                c.domain_cache.invalidate("intercom_call", immediate=immediate)
 
     def invalidate_site_peers(self) -> None:
         """Invalidate `intercom_peers` on all Site display coordinators."""
-        self._invalidate_site_peers()
+        for c in self._site_display_coordinators():
+            c.domain_cache.invalidate("intercom_peers")
 
     def _force_push_device_call_idle(self, coord: Any) -> None:
         """Force an immediate `intercom_call` push to clear optimistic firmware state."""
@@ -231,7 +228,7 @@ class CallHub:
             last_pushed = getattr(transport, "last_pushed_proto", None)
             if isinstance(last_pushed, dict):
                 last_pushed.pop("intercom_call", None)
-        coord.invalidate_domains("intercom_call", immediate=True)
+        coord.domain_cache.invalidate("intercom_call", immediate=True)
 
     def _new_call_id(self) -> str:
         return f"c_{secrets.token_hex(6)}"
@@ -643,7 +640,7 @@ class CallHub:
         self._invalidate_devices_call(
             (caller_coord.subentry_id, target.subentry_id)
         )
-        self._invalidate_site_peers()
+        self.invalidate_site_peers()
         return {"status": "ringing", "call_id": call_id, "target": target.device_slug}
 
     async def async_start_area_call(
@@ -721,7 +718,7 @@ class CallHub:
             self._schedule_ring_timeout(sess)
 
         self._invalidate_devices_call(notify_ids)
-        self._invalidate_site_peers()
+        self.invalidate_site_peers()
         return {
             "status": "ringing",
             "call_id": call_id,
@@ -816,7 +813,7 @@ class CallHub:
             cam_label = resolve_camera_label(
                 self._hass,
                 cam_ent,
-                caller_coord.prefs.camera_configs,
+                caller_coord.cfg.camera_configs,
                 max_bytes=INTERCOM_PEER_NAME_MAX,
             )
             tx_url = caller_coord.transport.build_intercom_doorbell_tx_url(call_id)
@@ -857,7 +854,7 @@ class CallHub:
                 two_way=not listen_only,
                 tx_stream_url=tx_url,
                 media_budget=site.media_budget,
-                volume_overrides=dict(caller_coord.prefs.volume_overrides or {}),
+                volume_overrides=dict(caller_coord.cfg.volume_overrides or {}),
                 talking=(desired_duplex == "full"),
                 on_downlink_pcm=_on_downlink_pcm,
                 on_closed=_on_bridge_closed,
@@ -883,7 +880,7 @@ class CallHub:
             }
 
         self._invalidate_devices_call((caller_coord.subentry_id,))
-        self._invalidate_site_peers()
+        self.invalidate_site_peers()
         return {
             "status": "active",
             "call_id": call_id,
@@ -933,7 +930,7 @@ class CallHub:
             notify_ids.extend(sess.participants.keys())
 
         self._invalidate_devices_call(notify_ids)
-        self._invalidate_site_peers()
+        self.invalidate_site_peers()
         self._hass.bus.async_fire(
             EVENT_LATTER,
             {
@@ -966,7 +963,7 @@ class CallHub:
         if end_call_id:
             await self._async_end_session(end_call_id, reason="declined")
         else:
-            self._invalidate_site_peers()
+            self.invalidate_site_peers()
         return {"status": "declined", "call_id": eff_id}
 
     async def async_hangup_call(
@@ -1033,7 +1030,7 @@ class CallHub:
         """Play a 1-tap canned TTS quick reply phrase on the doorbell's door speaker."""
         cam_ent = _select_doorbell_camera(coord, camera_entity, camera_index)
         target_info = resolve_doorbell_targets(
-            self._hass, cam_ent, coord.prefs.volume_overrides
+            self._hass, cam_ent, coord.cfg.volume_overrides
         )
         door_spk = str(target_info.get("door_speaker") or "").strip()
         if not door_spk:
@@ -1079,7 +1076,7 @@ class CallHub:
                 await ws.close()
         if notify_ids:
             self._invalidate_devices_call(notify_ids)
-        self._invalidate_site_peers()
+        self.invalidate_site_peers()
         _LOGGER.debug("Intercom call %s ended (%s)", call_id, reason)
 
     async def async_handle_device_disconnect(self, subentry_id: str) -> None:
@@ -1106,7 +1103,7 @@ class CallHub:
             else:
                 end_call_id = call_id
         if pruned_ringer:
-            self._invalidate_site_peers()
+            self.invalidate_site_peers()
             return
         if end_call_id:
             await self._async_end_session(end_call_id, reason="device_disconnect")

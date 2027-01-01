@@ -55,20 +55,8 @@ from ..identity import get_bound_esphome_device
 from ..intercom.call_hub import peek_call_hub
 from ..presence.ble_discovery import classify_ble_target_category
 from ..presence.ble_math import (
-    BLE_ATTEN_MAX,
-    BLE_ATTEN_MIN,
-    BLE_AWAY_MAX_S,
-    BLE_AWAY_MIN_S,
-    BLE_RADIUS_MAX_M,
-    BLE_RADIUS_MIN_M,
-    BLE_REF_MAX_DBM,
-    BLE_REF_MIN_DBM,
-    BLE_VEL_MAX_MPS,
-    BLE_VEL_MIN_MPS,
-    DWELL_MAX_S,
-    DWELL_MIN_S,
     TX_POWER_1M_DBM,
-    extract_signature_spots,
+    normalize_ble_area_signatures,
     normalize_ble_scanner_offsets,
 )
 from ..presence.ble_registry import (
@@ -76,8 +64,8 @@ from ..presence.ble_registry import (
     resolve_floor_info,
 )
 from ..presence.ble_tracker import LatterNativeBleTracker
-from ..protocol_codec import parse_opt_float, parse_opt_int, parse_opt_round_int
 from ..protocol_specs import STUDIO_LIMITS
+from ..studio.settings_cleaners import clean_setting_value
 from .area_follow import LatterAreaFollowController
 
 if TYPE_CHECKING:
@@ -87,45 +75,6 @@ _LOGGER = logging.getLogger(__name__)
 _PERSISTED_MATCHED_BLE_MAX: Final[int] = int(
     STUDIO_LIMITS["persisted_matched_ble_addresses_max"]
 )
-
-
-def normalize_ble_area_signatures(raw: Any) -> dict[str, dict[str, Any]]:
-    """Filter valid BLE Area calibration signatures containing at least one spot."""
-    if not isinstance(raw, dict):
-        return {}
-    return {
-        str(area_id): sig
-        for area_id, sig in raw.items()
-        if area_id and isinstance(sig, dict) and extract_signature_spots(sig)
-    }
-
-
-def parse_opt_bounded_int(raw: Any, lo: int, hi: int) -> int | None:
-    """Parse an optional bounded integer from subentry option data."""
-    val = parse_opt_round_int(raw)
-    return max(lo, min(hi, val)) if val is not None else None
-
-
-def parse_opt_bounded_float(
-    raw: Any, lo: float, hi: float, digits: int
-) -> float | None:
-    """Parse an optional bounded finite float from subentry option data."""
-    val = parse_opt_float(raw)
-    return round(max(lo, min(hi, val)), digits) if val is not None else None
-
-
-def parse_bounded_float(
-    raw: Any, default: float, lo: float, hi: float, digits: int
-) -> float:
-    """Parse a bounded float with fallback to `default`."""
-    val = parse_opt_float(raw)
-    return round(max(lo, min(hi, val)), digits) if val is not None else default
-
-
-def parse_bounded_int(raw: Any, default: int, lo: int, hi: int) -> int:
-    """Parse a bounded integer with fallback to `default`."""
-    val = parse_opt_int(raw)
-    return max(lo, min(hi, val)) if val is not None else default
 
 
 def resolve_effective_area_state(
@@ -309,85 +258,80 @@ class CoordinatorPresence:
 
     @property
     def ble_ref_power(self) -> int | None:
-        return parse_opt_bounded_int(
+        val: int | None = clean_setting_value(
+            CONF_BLE_REF_POWER,
             self._coord.live_subentry_data().get(CONF_BLE_REF_POWER),
-            BLE_REF_MIN_DBM,
-            BLE_REF_MAX_DBM,
         )
+        return val
 
     @property
     def ble_device_attenuation(self) -> float | None:
-        return parse_opt_bounded_float(
+        val: float | None = clean_setting_value(
+            CONF_BLE_DEVICE_ATTENUATION,
             self._coord.live_subentry_data().get(CONF_BLE_DEVICE_ATTENUATION),
-            BLE_ATTEN_MIN,
-            BLE_ATTEN_MAX,
-            2,
         )
+        return val
 
     @property
     def ble_device_max_radius_m(self) -> float | None:
-        return parse_opt_bounded_float(
+        val: float | None = clean_setting_value(
+            CONF_BLE_DEVICE_MAX_RADIUS_M,
             self._coord.live_subentry_data().get(CONF_BLE_DEVICE_MAX_RADIUS_M),
-            BLE_RADIUS_MIN_M,
-            BLE_RADIUS_MAX_M,
-            1,
         )
+        return val
 
     @property
     def ble_device_away_timeout_s(self) -> int | None:
-        return parse_opt_bounded_int(
+        val: int | None = clean_setting_value(
+            CONF_BLE_DEVICE_AWAY_TIMEOUT_S,
             self._coord.live_subentry_data().get(CONF_BLE_DEVICE_AWAY_TIMEOUT_S),
-            BLE_AWAY_MIN_S,
-            BLE_AWAY_MAX_S,
         )
+        return val
 
     @property
     def ble_attenuation(self) -> float:
         if (override := self.ble_device_attenuation) is not None:
             return override
-        return parse_bounded_float(
-            self._coord.get_opt(CONF_BLE_ATTENUATION, DEFAULT_BLE_ATTENUATION),
-            DEFAULT_BLE_ATTENUATION,
-            BLE_ATTEN_MIN,
-            BLE_ATTEN_MAX,
-            2,
+        return float(
+            clean_setting_value(
+                CONF_BLE_ATTENUATION,
+                self._coord.get_opt(CONF_BLE_ATTENUATION, DEFAULT_BLE_ATTENUATION),
+            )
         )
 
     @property
     def ble_max_radius_m(self) -> float:
         if (override := self.ble_device_max_radius_m) is not None:
             return override
-        return parse_bounded_float(
-            self._coord.get_opt(CONF_BLE_MAX_RADIUS_M, DEFAULT_BLE_MAX_RADIUS_M),
-            DEFAULT_BLE_MAX_RADIUS_M,
-            BLE_RADIUS_MIN_M,
-            BLE_RADIUS_MAX_M,
-            1,
+        return float(
+            clean_setting_value(
+                CONF_BLE_MAX_RADIUS_M,
+                self._coord.get_opt(CONF_BLE_MAX_RADIUS_M, DEFAULT_BLE_MAX_RADIUS_M),
+            )
         )
 
     @property
     def ble_max_velocity_mps(self) -> float:
-        return parse_bounded_float(
-            self._coord.get_opt(
-                CONF_BLE_MAX_VELOCITY_MPS, DEFAULT_BLE_MAX_VELOCITY_MPS
-            ),
-            DEFAULT_BLE_MAX_VELOCITY_MPS,
-            BLE_VEL_MIN_MPS,
-            BLE_VEL_MAX_MPS,
-            1,
+        return float(
+            clean_setting_value(
+                CONF_BLE_MAX_VELOCITY_MPS,
+                self._coord.get_opt(
+                    CONF_BLE_MAX_VELOCITY_MPS, DEFAULT_BLE_MAX_VELOCITY_MPS
+                ),
+            )
         )
 
     @property
     def ble_away_timeout_s(self) -> int:
         if (override := self.ble_device_away_timeout_s) is not None:
             return override
-        return parse_bounded_int(
-            self._coord.get_opt(
-                CONF_BLE_AWAY_TIMEOUT_S, DEFAULT_BLE_AWAY_TIMEOUT_S
-            ),
-            DEFAULT_BLE_AWAY_TIMEOUT_S,
-            BLE_AWAY_MIN_S,
-            BLE_AWAY_MAX_S,
+        return int(
+            clean_setting_value(
+                CONF_BLE_AWAY_TIMEOUT_S,
+                self._coord.get_opt(
+                    CONF_BLE_AWAY_TIMEOUT_S, DEFAULT_BLE_AWAY_TIMEOUT_S
+                ),
+            )
         )
 
     @property
@@ -408,13 +352,13 @@ class CoordinatorPresence:
 
     @property
     def area_follow_dwell_s(self) -> int:
-        return parse_bounded_int(
-            self._coord.get_opt(
-                CONF_AREA_FOLLOW_DWELL_S, DEFAULT_AREA_FOLLOW_DWELL_S
-            ),
-            DEFAULT_AREA_FOLLOW_DWELL_S,
-            DWELL_MIN_S,
-            DWELL_MAX_S,
+        return int(
+            clean_setting_value(
+                CONF_AREA_FOLLOW_DWELL_S,
+                self._coord.get_opt(
+                    CONF_AREA_FOLLOW_DWELL_S, DEFAULT_AREA_FOLLOW_DWELL_S
+                ),
+            )
         )
 
     @property

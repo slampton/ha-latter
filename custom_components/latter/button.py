@@ -56,7 +56,7 @@ class LatterFindMyDeviceButton(_BaseLatterButton):
 
     async def async_press(self) -> None:
         """Play the Find My Device locator chime over ESPHome."""
-        await self.coordinator.async_send_device_command(
+        await self.coordinator.transport.async_send_device_command(
             "find_my", raise_if_offline=True
         )
 

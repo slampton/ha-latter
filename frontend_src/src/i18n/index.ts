@@ -50,9 +50,6 @@ export const VIEW_TITLE_KEYS: Readonly<Record<StudioViewId, StudioTranslationKey
   system: "view.device_system",
 };
 
-export type CalendarLookaheadOption = "7" | "14" | "30" | "60";
-export const CALENDAR_LOOKAHEAD_VALUES: ReadonlyArray<CalendarLookaheadOption> = ["7", "14", "30", "60"];
-export const SECURITY_PIN_POLICY_VALUES: ReadonlyArray<SecurityPinPolicy> = ["auto", "allow", "require_pin", "block"];
 export const WALLPAPER_ROTATION_VALUES: ReadonlyArray<number> = [0, 5, 15, 30, 60, 360, 1440];
 export const SCREENSAVER_ROTATION_VALUES: ReadonlyArray<number> = [0, 1, 5, 15, 30, 60, 360, 1440];
 
@@ -63,12 +60,6 @@ export function localizedRotationLabel(
 ): string {
   const key = `dev_display.rot_${minutes}` as StudioTranslationKey;
   return key in activeStrings ? translate(key) : (fallback ?? translate("dev_display.rot_custom_minutes", { minutes }));
-}
-
-export function localizedCalendarLookaheadOptions(
-  translate: (key: StudioTranslationKey, vars?: Readonly<Record<string, string | number>>) => string,
-): ReadonlyArray<{ value: CalendarLookaheadOption; label: string }> {
-  return CALENDAR_LOOKAHEAD_VALUES.map((days) => ({ value: days, label: translate("dev_display.cal_days", { days }) }));
 }
 
 export function localizedSecurityPinPolicyOptions(

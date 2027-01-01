@@ -96,27 +96,6 @@ class _EntrySensorTracking:
 
 
 @callback
-def _create_initial_area_occupant_sensors(
-    hass: HomeAssistant, tracking: _EntrySensorTracking
-) -> list[SensorEntity]:
-    manager = LatterAreaEntityManager(
-        hass=hass,
-        entry=None,
-        created_areas=tracking.created_area_occupants,
-        async_add_entities=None,
-        entity_factory=LatterAreaOccupantsSensor,
-        remove_task_prefix="latter_remove_area_occupants",
-        active_areas_resolver=lambda h: (
-            get_ble_proxy_area_ids(h)
-            | get_ble_signature_area_ids(h)
-            | get_sensor_presence_area_ids(h)
-        ),
-        entry_area_ids=tracking.entry_area_ids,
-    )
-    return list(manager.create_initial_entities())
-
-
-@callback
 def _prune_orphaned_person_sensors(
     hass: HomeAssistant,
     entry: ConfigEntry[LatterSystemHub],
@@ -413,7 +392,7 @@ class LatterCurrentAreaSensor(_BaseLatterSensor):
         super().__init__(coordinator, "current_area")
 
     def _build_state_snapshot(self) -> tuple[Any, ...]:
-        state, attrs = self.coordinator.get_current_area_and_distance()
+        state, attrs = self.coordinator.presence.get_current_area_and_distance()
         return (
             state,
             attrs.get("area_id"),
@@ -427,13 +406,13 @@ class LatterCurrentAreaSensor(_BaseLatterSensor):
     @property
     def native_value(self) -> str:
         """Return active Area name or `'Away'`."""
-        state, _ = self.coordinator.get_current_area_and_distance()
+        state, _ = self.coordinator.presence.get_current_area_and_distance()
         return state
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return BLE distance in meters, closest proxy, and person assignment."""
-        _, attrs = self.coordinator.get_current_area_and_distance()
+        _, attrs = self.coordinator.presence.get_current_area_and_distance()
         return dict(attrs)
 
 
@@ -447,7 +426,7 @@ class LatterCurrentFloorSensor(_BaseLatterSensor):
         super().__init__(coordinator, "current_floor")
 
     def _build_state_snapshot(self) -> tuple[Any, ...]:
-        _, attrs = self.coordinator.get_current_area_and_distance()
+        _, attrs = self.coordinator.presence.get_current_area_and_distance()
         return (
             str(attrs["floor_name"]),
             attrs.get("floor_id"),
@@ -458,13 +437,13 @@ class LatterCurrentFloorSensor(_BaseLatterSensor):
     @property
     def native_value(self) -> str:
         """Return active Floor name, `'Unassigned'`, or `'Away'`."""
-        _, attrs = self.coordinator.get_current_area_and_distance()
+        _, attrs = self.coordinator.presence.get_current_area_and_distance()
         return str(attrs["floor_name"])
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return Floor, Area, home status, and person assignment attributes."""
-        _, attrs = self.coordinator.get_current_area_and_distance()
+        _, attrs = self.coordinator.presence.get_current_area_and_distance()
         return {
             "floor_id": attrs["floor_id"],
             "area_id": attrs["area_id"],
@@ -508,14 +487,14 @@ class LatterBleDistanceSensor(_BaseLatterSensor):
     @property
     def native_value(self) -> float | None:
         """Return estimated distance in meters to the closest Area proxy."""
-        _, attrs = self.coordinator.get_current_area_and_distance()
+        _, attrs = self.coordinator.presence.get_current_area_and_distance()
         dist_m = attrs.get("distance_m")
         return round(float(dist_m), 2) if dist_m is not None else None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return distance in meters, RSSI, and closest proxy."""
-        _, attrs = self.coordinator.get_current_area_and_distance()
+        _, attrs = self.coordinator.presence.get_current_area_and_distance()
         return dict(attrs)
 
 

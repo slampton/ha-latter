@@ -204,7 +204,7 @@ def rebind_collection_pool_coordinators(hass: HomeAssistant) -> None:
         ):
             coord.visuals.bind_wallpaper_cycle_timer()
             coord.visuals.bind_screensaver_cycle_timer()
-            coord.invalidate_domains("device_media_urls", persist=True)
+            coord.domain_cache.invalidate("device_media_urls", persist=True)
 
 
 def _resolve_collection_pool(

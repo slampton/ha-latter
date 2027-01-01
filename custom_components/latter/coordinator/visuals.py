@@ -338,7 +338,7 @@ class CoordinatorVisuals:
             except ValueError:
                 idx = 0
             self.current_wallpaper = tick_pool[idx]
-            self._coord.invalidate_domains("device_media_urls", persist=True)
+            self._coord.domain_cache.invalidate("device_media_urls", persist=True)
 
         self._unsub_wallpaper_timer = async_track_time_interval(
             self._coord.hass, _on_wallpaper_tick, timedelta(minutes=mins)
@@ -395,7 +395,7 @@ class CoordinatorVisuals:
                 except ValueError:
                     idx = 0
                 self.current_screensaver_photo = tick_pool[idx]
-            self._coord.invalidate_domains("device_media_urls", persist=True)
+            self._coord.domain_cache.invalidate("device_media_urls", persist=True)
 
         self._unsub_screensaver_timer = async_track_time_interval(
             self._coord.hass, _on_screensaver_tick, timedelta(minutes=mins)

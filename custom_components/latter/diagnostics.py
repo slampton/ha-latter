@@ -142,7 +142,9 @@ def sanitize_diagnostics_payload(obj: Any, *, parent_key: str = "") -> Any:
 
 def _build_coordinator_diagnostics(coordinator: LatterCoordinator) -> dict[str, Any]:
     """Build diagnostic snapshot for a single `LatterCoordinator`."""
-    cur_area_state, cur_area_attrs = coordinator.get_current_area_and_distance()
+    cur_area_state, cur_area_attrs = (
+        coordinator.presence.get_current_area_and_distance()
+    )
     cache = coordinator.domain_cache
     if coordinator.is_ble_tag:
         sensors_diag: dict[str, Any] = {
@@ -196,16 +198,16 @@ def _build_coordinator_diagnostics(coordinator: LatterCoordinator) -> dict[str, 
             "firmware_outdated": coordinator.firmware_outdated,
             "list_slot_capacity": coordinator.list_slot_capacity,
             "card_slot_capacity": coordinator.card_slot_capacity,
-            "area_categories": coordinator.prefs.area_categories_csv,
-            "home_categories": coordinator.prefs.home_categories_csv,
+            "area_categories": coordinator.cfg.area_categories_csv,
+            "home_categories": coordinator.cfg.home_categories_csv,
             "local_speaker": coordinator.local_speaker,
             "active_speaker": coordinator.media.active_speaker,
             "last_speaker": coordinator.media.last_speaker,
             "active_area_id": coordinator.presence.active_area_id,
             "active_remote_slot": coordinator.media.active_remote_slot,
-            "volume_overrides": coordinator.prefs.volume_overrides,
+            "volume_overrides": coordinator.cfg.volume_overrides,
             "last_area_follow_write": coordinator.presence.last_area_follow_write,
-            "has_security_pin": coordinator.prefs.has_security_pin,
+            "has_security_pin": coordinator.cfg.has_security_pin,
         },
         "device_health": coordinator.prefs.last_device_health,
         "device_telemetry": coordinator.prefs.device_telemetry,

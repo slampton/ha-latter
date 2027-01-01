@@ -174,18 +174,6 @@ export const SYSTEM_VIEW_SLUGS: Readonly<Record<SystemViewId, string>> = {
 export const START_SCREEN_OPTIONS: ReadonlyArray<string> =
   DEVICE_PREF_SPECS_MAP.start_screen?.options ?? [];
 
-export const HOME_CLOCK_TAP_OPTIONS: ReadonlyArray<string> =
-  DEVICE_PREF_SPECS_MAP.home_clock_tap_action?.options ?? [];
-
-export const HOME_DATE_TAP_OPTIONS: ReadonlyArray<string> =
-  DEVICE_PREF_SPECS_MAP.home_date_tap_action?.options ?? [];
-
-export const HOME_WEATHER_TAP_OPTIONS: ReadonlyArray<string> =
-  DEVICE_PREF_SPECS_MAP.home_weather_tap_action?.options ?? [];
-
-export const CALENDAR_WEEK_START_OPTIONS: ReadonlyArray<string> =
-  DEVICE_PREF_SPECS_MAP.calendar_week_start?.options ?? [];
-
 export const MAX_WORLD_CLOCKS = PROTOCOL_LIMITS.world_clocks_max;
 export const DEFAULT_ALARMS_SUMMARY = "07:00|0|1;08:30|0|2";
 export const MAX_ALARM_SLOTS = PROTOCOL_LIMITS.alarms_max;
@@ -221,9 +209,6 @@ export const WAKE_WORD_BY_SENS_KEY: Readonly<Record<string, WakeWordModelMeta>> 
 
 export const WAKE_WORD_BY_CUTOFF_KEY: Readonly<Record<string, WakeWordModelMeta>> =
   Object.fromEntries(WAKE_WORD_MODELS.map((m) => [m.cutoffKey, m]));
-
-export const RETURN_TO_HOME_TIMEOUT_OPTIONS: ReadonlyArray<string> =
-  DEVICE_PREF_SPECS_MAP.return_to_home_timeout?.options ?? [];
 
 export const DEFAULT_DEVICE_GROUP_IDS = new Set([
   "pocket_carry",
