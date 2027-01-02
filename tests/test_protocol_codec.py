@@ -128,7 +128,7 @@ class TestProtocolV1Contract(unittest.TestCase):
             "remote_live": 10,
             "weather_forecast": 15,
             "calendar_agenda": 4,
-            "device_prefs": 94,
+            "device_prefs": 95,
             "device_prefs_patch": 4,
             "shortcuts": 6,
             "icon_pack": 1,

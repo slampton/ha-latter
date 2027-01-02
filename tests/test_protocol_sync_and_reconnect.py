@@ -411,14 +411,14 @@ async def test_glass_style_capability_pruning_and_studio_command_public_seam(
         supports_hw_jpeg=coord.supports_hw_jpeg,
         do_not_disturb=coord.prefs.do_not_disturb,
     )
-    assert len(packed_fields) == 94
-    assert packed_fields[31] == "dark"
-    assert packed_fields[38:42] == (True, True, True, True)
-    assert packed_fields[44] == "current_weather"
+    assert len(packed_fields) == 95
+    assert packed_fields[32] == "dark"
+    assert packed_fields[39:43] == (True, True, True, True)
+    assert packed_fields[45] == "current_weather"
     _seq, prefs_payload = coord.domain_cache.get_device_prefs_payload()
     wire_d = json.loads(str(prefs_payload["payload"]))["d"]
     assert (len(wire_d), wire_d["glass_style"], wire_d["home_weather_tap_action"]) == (
-        94,
+        95,
         "dark",
         "current_weather",
     )
@@ -695,7 +695,7 @@ async def test_protocol_v1_device_prefs_cumulative_ack_zero_seq_dirty_and_save_c
     assert coord.get_device_pref("night_brightness") == 42
     assert coord.prefs.prefs_seq >= 1
     _, env = _prefs_fields(coord)
-    assert len(env["d"]) == 94
+    assert len(env["d"]) == 95
     assert (env["d"]["acked_boot_id"], env["d"]["acked_client_seq"]) == (12345, 4)
 
     coord.prefs.record_pref_client_ack("12345", 2)
@@ -1216,9 +1216,9 @@ async def test_incremental_device_prefs_patch_and_granular_domain_invalidation(
         assert int(json.loads(str(bulk_calls[0].data["payload"]))["r"]) > rev_patch
 
         packer = DomainPayloadPacker(epoch=77)
-        r1, _ = packer.pack("device_prefs", *(["0"] * 94))
+        r1, _ = packer.pack("device_prefs", *(["0"] * 95))
         r2, patch_wire = packer.pack_device_prefs_patch(2, 0, 0, {"day_brightness": 91})
-        r3, _ = packer.pack("device_prefs", *(["0"] * 94))
+        r3, _ = packer.pack("device_prefs", *(["0"] * 95))
         assert (r1, r2, r3) == (1, 2, 3)
         assert json.loads(patch_wire)["d"]["changes"] == {"day_brightness": 91}
 
