@@ -553,7 +553,6 @@ export function createDefaultMockHubState(): MockHubState {
           day_brightness: 90,
           night_brightness: 35,
           bedtime_brightness: 15,
-          screensaver_mode: "never",
         },
       },
     ],

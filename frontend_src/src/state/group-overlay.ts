@@ -5,6 +5,7 @@
  */
 
 import {
+  DEVICE_PREF_SPECS_CATALOG,
   GROUP_DISPLAY_NON_PREF_KEYS,
   GROUP_DRIFT_EXEMPT_KEYS,
   GROUP_INTERFACE_NON_PREF_KEYS,
@@ -165,9 +166,11 @@ export function overlayPendingDeviceSummariesOnSystemDevices(
       if (curGrpId !== "custom") {
         const grp = groups.find((g) => g.id === curGrpId);
         if (grp?.device_config) {
+          const enforcedKeys = activeGroupKeySet(grp, DEVICE_PREF_SPECS_CATALOG);
           for (const [ek, ev] of Object.entries(rawPatch)) {
             if (GROUP_DRIFT_EXEMPT_KEYS.has(ek)) continue;
             if (
+              enforcedKeys.has(ek) &&
               grp.device_config[ek] !== undefined &&
               !sameGroupControlVal(grp.device_config[ek], ev)
             ) {

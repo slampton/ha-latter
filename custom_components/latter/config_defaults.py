@@ -92,6 +92,7 @@ def compute_hardware_defaults(
         default_roaming = not is_stationary
         return {
             CONF_DEVICE_GROUP: default_grp,
+            "screensaver_mode": "never" if is_stationary else "docked_only",
             CONF_BLE_BEACON_ENABLED: default_roaming,
             CONF_BLE_AUTO_SWITCH: default_roaming,
             CONF_SYNC_DEVICE_AREA: default_roaming and not is_stationary,
@@ -108,6 +109,7 @@ def compute_hardware_defaults(
 
     return {
         CONF_DEVICE_GROUP: "handhelds",
+        "screensaver_mode": "docked_only",
         CONF_BLE_BEACON_ENABLED: True,
         CONF_BLE_AUTO_SWITCH: True,
         CONF_SYNC_DEVICE_AREA: True,

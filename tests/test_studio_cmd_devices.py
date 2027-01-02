@@ -1119,12 +1119,17 @@ async def test_device_groups_batch_settings_pinned_copy_and_backup_ws(
             "group_id": "guest_suites",
             "config": {
                 "docked_screen_timeout": "2_min",
-                "screensaver_mode": "always",
+                "wake_word_mode": "always_on",
             },
         },
     )
     assert coord.get_device_pref("docked_screen_timeout") == "2_min"
+    assert coord.get_device_pref("wake_word_mode") == "always_on"
+    # screensaver_mode is Display-scoped (group_tier="display"), so toggling it per-Device
+    # never detaches from a Power & Wake group (include_display=False).
+    await ws.dev_cmd("save_device_config", {"config": {"screensaver_mode": "always"}})
     assert coord.get_device_pref("screensaver_mode") == "always"
+    assert coord.device_group == "guest_suites"
     dev_prefs = next(d for d in baseline_state["system_devices"] if d["subentry_id"] == coord.subentry_id)[
         "prefs"
     ]
@@ -1221,21 +1226,29 @@ async def test_device_groups_batch_settings_pinned_copy_and_backup_ws(
     await ws.dev_cmd("import_device_backup", {"bundle": dev_bundle})
     assert coord.cfg.pinned_items[0]["accent"] == "gold"
 
-    # 4) Built-in group reset_to_default releases system_config_lock before awaiting coordinators
+    # 4) Built-in group reset_to_default releases system_config_lock before awaiting coordinators;
+    #    assigning to wall_panels (include_display=False) preserves screensaver_mode, and toggling
+    #    screensaver_mode per-Device never detaches from wall_panels to custom.
     await ws.dev_cmd("save_device_config", {"config": {"device_group": "wall_panels"}})
-    assert coord.get_device_pref("screensaver_mode") == "never"
+    assert coord.get_device_pref("wake_word_mode") == "always_on"
+    assert coord.get_device_pref("screensaver_mode") == "always"
     assert coord.get_device_pref("glass_style") == "auto"
+    await ws.dev_cmd("save_device_config", {"config": {"screensaver_mode": "never"}})
+    assert coord.get_device_pref("screensaver_mode") == "never"
+    assert coord.device_group == "wall_panels"
     await ws.sys_cmd(
         "update_group_baseline",
         {
             "group_id": "wall_panels",
             "include_display": True,
             "config": {
+                "wake_word_mode": "docked_only",
                 "screensaver_mode": "always",
                 "glass_style": "dark",
             },
         },
     )
+    assert coord.get_device_pref("wake_word_mode") == "docked_only"
     assert coord.get_device_pref("screensaver_mode") == "always"
     assert coord.get_device_pref("glass_style") == "dark"
 
@@ -1258,7 +1271,9 @@ async def test_device_groups_batch_settings_pinned_copy_and_backup_ws(
             },
         )
     assert lock_states == [False]
-    assert coord.get_device_pref("screensaver_mode") == "never"
+    assert coord.get_device_pref("wake_word_mode") == "always_on"
+    assert coord.get_device_pref("screensaver_mode") == "always"
+    assert coord.device_group == "wall_panels"
 
     # 5) Second stationary display: concurrent batch apply, source copy, target filters, wallpaper mode inference, per_device_patches, & copy_pinned_from_device
     sub_a_id = coord.subentry_id

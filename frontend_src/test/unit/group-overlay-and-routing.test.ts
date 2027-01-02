@@ -9,6 +9,7 @@ import {
   isCatalogItemSupported,
   mergePersistedWithBlankSlots,
   overlayPendingBlankListSlots,
+  overlayPendingDeviceSummariesOnSystemDevices,
   overlayPendingEntityStates,
 } from "../../src/state/group-overlay.js";
 import { deviceHasView } from "../../src/state/routing.js";
@@ -105,6 +106,48 @@ describe("group-overlay, URL routing & pending entity state controllers", () => 
 
     applyDevicePatchToPayload(payload, { home_screen_enabled: false });
     assert.equal(payload.config.start_screen, "time_app");
+
+    // screensaver_mode is Display-scoped (group_tier="display"): even if a stored built-in group
+    // carries a legacy screensaver_mode key while include_display=false, assigning the group never
+    // overwrites the Device's screensaver_mode and toggling screensaver_mode never detaches to Custom.
+    const wallGrp = payload.device_groups.find((g) => g.id === "wall_panels")!;
+    wallGrp.include_display = false;
+    wallGrp.device_config = { ...wallGrp.device_config, screensaver_mode: "docked_only" };
+    payload.device_prefs = [
+      ...(payload.device_prefs || []),
+      makePref("screensaver_mode", "never", {
+        group_tier: "display",
+        options: ["docked_only", "always", "never"],
+      }),
+    ];
+    payload.config.screensaver_mode = "never";
+
+    applyDevicePatchToPayload(payload, { device_group: "wall_panels" });
+    assert.equal(payload.config.device_group, "wall_panels");
+    assert.equal(payload.config.screensaver_mode, "never");
+
+    applyDevicePatchToPayload(payload, { screensaver_mode: "always" });
+    assert.equal(payload.config.screensaver_mode, "always");
+    assert.equal(payload.config.device_group, "wall_panels");
+
+    applyDevicePatchToPayload(payload, { screensaver_mode: "never" });
+    assert.equal(payload.config.screensaver_mode, "never");
+    assert.equal(payload.config.device_group, "wall_panels");
+
+    // Background sibling device patching screensaver_mode also stays in its Power & Wake group
+    const pocketEntry = payload.system_devices.find((d) => d.subentry_id === "sub_pocket")!;
+    pocketEntry.device_group = "pocket_carry";
+    const pocketGrp = payload.device_groups.find((g) => g.id === "pocket_carry")!;
+    pocketGrp.include_display = false;
+    pocketGrp.device_config = { ...pocketGrp.device_config, screensaver_mode: "docked_only" };
+    overlayPendingDeviceSummariesOnSystemDevices(
+      payload,
+      new Map([["sub_pocket", { screensaver_mode: "never" }]]),
+    );
+    assert.equal(
+      payload.system_devices.find((d) => d.subentry_id === "sub_pocket")?.device_group,
+      "pocket_carry",
+    );
   });
 
   it("overlays pending entity states, blank draft slots, and capability gates accurately", () => {

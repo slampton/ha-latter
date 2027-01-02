@@ -21,7 +21,7 @@ flowchart TB
     end
 
     subgraph L2["Layer 2 · Local Server Brain (ha-latter inside Home Assistant)"]
-        BUS["Studio Endpoints (4 WS + 1 Multipart Upload · STUDIO_REV = 96)<br/>QueryBus · CommandBus · Persisted studio_role_bindings 4-Tier RBAC · Site Privacy Shield · Audit Log"]
+        BUS["Studio Endpoints (4 WS + 1 Multipart Upload · STUDIO_REV = 97)<br/>QueryBus · CommandBus · Persisted studio_role_bindings 4-Tier RBAC · Site Privacy Shield · Audit Log"]
         DOM["SiteRuntime & Functional Domain Engines<br/>Shared-UUID BLE Presence ('Voice Follows Me') · Music Assistant · Host-Adaptive MediaBudgetManager · FFmpeg Tiers · O(1) / 4-Frame CallHub"]
         COORD["Per-Device LatterCoordinator & LatterSystemHub<br/>Frozen Config Snapshots · boot_id Delta Sync · OTA-Safe Quarantine · Battery Sleep Deferral · 8 HA Platforms"]
         BUS --> DOM --> COORD
@@ -103,7 +103,7 @@ On the microcontroller, Latter uses **slim declarative ESPHome YAML** strictly f
 | Shared Artifact | Authoritative File | Generated Consumers & Runtime Role |
 | :--- | :--- | :--- |
 | **Protocol v1 Wire & Pref Schema** | [`esphome-latter-core/protocol/latter_v1.json`](https://github.com/slampton/esphome-latter-core/blob/main/protocol/latter_v1.json) | `gen_protocol.py` generates firmware `latter_protocol.h`, `PersistedDevicePrefs` + NVS TLV codec (`latter_prefs_codec.h`), and `ha-latter`'s byte-identical [`protocol_v1.json`](../custom_components/latter/protocol_v1.json) (`protocol_rev = 4`, 92 Device preferences, 17 inbound push domains, 22 outbound RPCs, capability bitmask, and payload byte caps). |
-| **Studio UI & Policy Contract** | [`custom_components/latter/studio_contract.json`](../custom_components/latter/studio_contract.json) | Pairs 1:1 with `protocol_v1.json` (`STUDIO_REV = 96`) to define Studio control widgets, sections, group archetypes, `studio_role_bindings`, `lan_media_base_url`, and declarative RBAC `command_policies`; [`gen_studio_schema.py`](../tools/gen_studio_schema.py) generates TypeScript definitions ([`frontend_src/src/protocol-schema.ts`](../frontend_src/src/protocol-schema.ts)). |
+| **Studio UI & Policy Contract** | [`custom_components/latter/studio_contract.json`](../custom_components/latter/studio_contract.json) | Pairs 1:1 with `protocol_v1.json` (`STUDIO_REV = 97`) to define Studio control widgets, sections, group archetypes, `studio_role_bindings`, `lan_media_base_url`, and declarative RBAC `command_policies`; [`gen_studio_schema.py`](../tools/gen_studio_schema.py) generates TypeScript definitions ([`frontend_src/src/protocol-schema.ts`](../frontend_src/src/protocol-schema.ts)). |
 | **Two-Tier Vector Icons & Transliteration** | `@mdi/js` (`7,447` icons) + `clean_proto_text()` | Firmware bakes a curated **305-icon Core Pack** (**`29.7 KB`** total `.rodata` in `ui_mdi.cpp`—`27.2 KB` compressed Bezier blob + lookup tables). `ha-latter` ships all **7,447** icons in `data/mdi_catalog.bin` (pre-pushing custom entity icons into the Device's 64-slot `24 KiB` PSRAM `icon_pack` LRU cache) and transliterates non-Latin text into baked Latin-1/Extended-A glyphs. |
 | **Board Hardware Facts** | `esphome-latter-core/boards/facts/*.json` | Generates `boards/*.yaml` `latter_core:` blocks, `latter_board_config.h` auto-font parity asserts, `examples/bringup/*.yaml` hardware probes, and hardware pin-map tables. |
 

@@ -49,7 +49,6 @@ const BEHAVIOR_KEYS = [
   "battery_screen_timeout",
   "docked_screen_timeout",
   "battery_hibernate_timeout",
-  "screensaver_mode",
   "wake_word_mode",
   "ble_beacon_mode",
 ] as const;
@@ -189,6 +188,7 @@ export function renderGroupBaselineDrawer(
               value: String(o.value),
               label: o.label,
             }));
+          const groupSsNever = String(cfg.screensaver_mode ?? "docked_only") === "never";
           const groupSsStyle = String(cfg.screensaver_style ?? "clock_face");
 
           const homeScreenEnabled = cfg.home_screen_enabled !== false;
@@ -329,17 +329,18 @@ export function renderGroupBaselineDrawer(
                     ${renderUnifiedGroupPhotoPoolRow(store, group, "group_wallpaper")}
                     ${renderUnifiedGroupLabeledSelect(store, group, "wallpaper_cycle_minutes", cfg.wallpaper_cycle_minutes, rotOpts(WALLPAPER_ROTATION_VALUES), "0", true)}
                     ${bound("wallpaper_scrim")}
-                    ${bound("screensaver_timeout")}
-                    ${bound("screensaver_style")}
-                    ${bound("screensaver_clock_face", cfg.screensaver_clock_face, undefined, groupSsStyle === "clock_face")}
-                    ${renderUnifiedGroupScreensaverBrightness(store, group)}
-                    ${groupSsStyle === "photo_frame"
+                    ${bound("screensaver_mode")}
+                    ${bound("screensaver_timeout", cfg.screensaver_timeout, undefined, !groupSsNever)}
+                    ${bound("screensaver_style", cfg.screensaver_style, undefined, !groupSsNever)}
+                    ${bound("screensaver_clock_face", cfg.screensaver_clock_face, undefined, !groupSsNever && groupSsStyle === "clock_face")}
+                    ${!groupSsNever ? renderUnifiedGroupScreensaverBrightness(store, group) : nothing}
+                    ${!groupSsNever && groupSsStyle === "photo_frame"
                       ? html`${renderUnifiedGroupPhotoPoolRow(store, group, "group_screensaver")}
                           ${renderUnifiedGroupLabeledSelect(store, group, "screensaver_cycle_minutes", cfg.screensaver_cycle_minutes, rotOpts(SCREENSAVER_ROTATION_VALUES), "5", true)}
                           ${bound("screensaver_shuffle", Boolean(cfg.screensaver_shuffle))}
                           ${bound("screensaver_photo_clock")}`
                       : nothing}
-                    ${groupSsStyle === "camera_view" ? renderUnifiedGroupCameraScreensaverRows(store, group, caps) : nothing}
+                    ${!groupSsNever && groupSsStyle === "camera_view" ? renderUnifiedGroupCameraScreensaverRows(store, group, caps) : nothing}
                     ${bound("accent_color")}
                     ${String(cfg.accent_color || "steel_blue") === "custom" ? renderUnifiedGroupCustomColorRow(store, group) : nothing}
                     ${bound("glass_style")}

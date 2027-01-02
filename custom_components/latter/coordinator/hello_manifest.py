@@ -323,6 +323,13 @@ def _apply_pending_hardware_autodetect(
     next_data.pop(CONF_AUTO_GROUP_PENDING, None)
     next_data.pop(CONF_AUTO_BLE_PENDING, None)
 
+    if (
+        "screensaver_mode" in hw_defs
+        and "screensaver_mode" not in incoming_prefs
+        and next_data.get("screensaver_mode") in (None, "docked_only")
+    ):
+        next_data["screensaver_mode"] = hw_defs["screensaver_mode"]
+
     if auto_group_pending:
         grp_id = str(hw_defs.get(CONF_DEVICE_GROUP) or DEFAULT_DEVICE_GROUP)
         matched_grp = next(

@@ -1,6 +1,6 @@
 {
   "studio_contract": {
-    "studio_rev": 96,
+    "studio_rev": 97,
     "admin_ui_only_commands": [
       "set_security_pin",
       "rotate_signing_key",
@@ -1226,7 +1226,7 @@
     "screensaver_mode": {
       "label": "Screensaver mode",
       "section": "display",
-      "group_tier": "behavior",
+      "group_tier": "display",
       "unit": ""
     },
     "screensaver_timeout": {

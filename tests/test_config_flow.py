@@ -526,6 +526,7 @@ def test_compute_hardware_defaults_stationary_and_portable_matrix(
     assert defs[CONF_BLE_AUTO_SWITCH] is want_ble
     assert defs[CONF_SYNC_DEVICE_AREA] is want_vfm
     assert defs[CONF_DEFAULT_AREA] == want_area
+    assert defs["screensaver_mode"] == ("never" if manifest.get("stationary") else "docked_only")
 
 
 async def test_onboarding_smart_area_and_roaming_overrides(hass: Any, make_esphome_device: Any) -> None:
@@ -704,6 +705,9 @@ async def test_fresh_auto_adoption_resolves_desk_wrist_pocket_on_hello(
             client_seq=0,
         )
         assert sub_coord.device_group == want_group
+        assert sub_coord.get_device_pref("screensaver_mode") == (
+            "never" if hw_kw.get("stationary") else "docked_only"
+        )
         assert sub_coord.presence.native_ble_tracking_enabled is want_ble
         assert str(sub_coord.get_opt(CONF_DEFAULT_AREA) or "") == want_area
         if not want_ble:
@@ -747,6 +751,7 @@ async def test_fresh_auto_adoption_resolves_desk_wrist_pocket_on_hello(
         client_seq=0,
     )
     assert manual_coord.device_group == "wall_panels"
+    assert manual_coord.get_device_pref("screensaver_mode") == "never"
     assert manual_coord.presence.native_ble_tracking_enabled is False
     assert str(manual_coord.get_opt(CONF_DEFAULT_AREA) or "") == "office"
     assert CONF_AUTO_BLE_PENDING not in manual_coord.device_data

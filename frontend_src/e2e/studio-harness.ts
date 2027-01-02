@@ -83,6 +83,12 @@ function applyDeviceConfigMutation(
     if (grpObj?.device_config) {
       for (const [gk, gv] of Object.entries(grpObj.device_config)) {
         if (!(gk in patch) && gv !== undefined) {
+          if (PREF_GROUP_TIER_BY_KEY.has(gk)) {
+            const gTier = PREF_GROUP_TIER_BY_KEY.get(gk);
+            if (gTier === null) continue;
+            if (gTier === "display" && !grpObj.include_display) continue;
+            if (gTier === "interface" && !grpObj.include_interface) continue;
+          }
           rec.config[gk] = gv;
         }
       }
