@@ -230,9 +230,10 @@ async def test_studio_device_action_sleep_safe_device_groups_and_drift_exempt_ke
 
     await ws.sys_cmd(
         "update_group_baseline",
-        {"group_id": "handhelds", "config": {"docked_idle_timeout": "2_min"}},
+        {"group_id": "handhelds", "config": {"docked_screen_timeout": "2_min"}},
     )
-    assert coord.get_device_pref("docked_idle_timeout") == "2_min"
+    assert coord.get_device_pref("docked_screen_timeout") == "2_min"
+    assert coord.get_device_pref("screensaver_timeout") == "1_min"
     assert resolve_effective_device_group(hass, coord) == "handhelds"
 
     # GROUP_DRIFT_EXEMPT_KEYS & per-device brightness/volume/bedtime edits preserve group membership
@@ -1337,13 +1338,14 @@ class TestDevicePrefsProtocol(unittest.TestCase):
             "show_speaker_shortcut",
             "show_library_shortcut",
             "docked_screensaver",
+            "docked_idle_timeout",
             "hold_crown_power_off",
         ):
             self.assertNotIn(retired_key, protocol_specs.DEVICE_PREF_KEYS)
             self.assertNotIn(retired_key, studio_scope.DEVICE_SETTING_KEYS)
             with self.assertRaises(studio_scope.SettingsScopeError):
                 studio_scope.clean_device_settings({retired_key: "1"})
-        self.assertEqual(len(protocol_specs.DEVICE_PREF_SPECS), 91)
+        self.assertEqual(len(protocol_specs.DEVICE_PREF_SPECS), 92)
         self.assertEqual(
             protocol_specs.DEVICE_PREF_SPEC_MAP["home_clock_tap_action"].options,
             ("time_app", "clock_face", "none"),

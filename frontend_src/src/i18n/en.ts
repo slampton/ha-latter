@@ -1349,6 +1349,11 @@ export const EN_STRINGS = {
   "dev_display.screensaver_preview_label": "Preview screensaver",
   "dev_display.screensaver_exit_desc":
     "Wakes the display and exits the active screensaver immediately.",
+  "dev_display.screensaver_mode_enabled": "Enabled",
+  "dev_display.screensaver_timeout_desc":
+    "Idle time before the screensaver starts.",
+  "dev_display.screensaver_timeout_battery_preempt_desc":
+    "Idle time before the screensaver starts. On battery, Battery screen timeout ({batteryTimeout}) turns the screen off first.",
   "dev_display.preview_btn": "Preview",
   "dev_display.exit_screensaver_btn": "Exit screensaver",
   "dev_display.screensaver_photo_clock_desc":
@@ -1528,17 +1533,18 @@ export const EN_STRINGS = {
   "dev_audio.area_handoff_desc":
     "Transfers active Music Assistant playback when this Device moves to or selects another Area.",
 
-  // Device -> Power (D-027 / D-068 / D-091)
+  // Device -> Power (D-027 / D-068 / D-091 / D-113)
   "dev_power.card_sleep_wake": "Sleep & wake",
-  "dev_power.idle_screen_timeout_label": "Idle screen timeout",
+  "dev_power.screen_off_timeout_label": "Screen off timeout",
   "dev_power.tap_to_wake_desc": "Wakes the screen when you tap the display.",
   "dev_power.pickup_to_wake_desc":
     "Wakes the screen automatically when you pick up this Device.",
   "dev_power.battery_screen_timeout_desc":
     "Turns off the screen on battery while staying connected to Wi-Fi.",
-  "dev_power.docked_idle_timeout_desc":
-    "Idle time before the screensaver starts while plugged in.",
-  "dev_power.idle_screen_timeout_desc": "Idle time before the screensaver starts.",
+  "dev_power.docked_screen_timeout_desc":
+    "Idle time while plugged in before turning the screen off.",
+  "dev_power.screen_off_timeout_desc":
+    "Idle time before turning the screen off.",
   "dev_power.battery_hibernate_timeout_desc":
     "Deep-sleeps on battery to save power; press the button to wake.",
   "dev_power.card_power_battery": "Power & battery",

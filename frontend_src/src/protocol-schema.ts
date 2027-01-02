@@ -1,8 +1,8 @@
 // AUTO-GENERATED FROM protocol_v1.json + studio_contract.json BY tools/gen_studio_schema.py — DO NOT EDIT MANUALLY.
 
-export const STUDIO_REV = 95;
-export const PROTOCOL_REV = 3;
-export const MIN_PROTOCOL_REV = 3;
+export const STUDIO_REV = 96;
+export const PROTOCOL_REV = 4;
+export const MIN_PROTOCOL_REV = 4;
 
 export const PROTOCOL_CAP_BITS = {
   "icon_cache": 0,
@@ -525,9 +525,10 @@ export const DEVICE_PREF_SPECS_CATALOG: ReadonlyArray<DevicePrefSpecItem> = [
   {key: "tap_to_wake", label: "Tap to wake", domain: "select", default: "docked_only", section: "power", group_tier: "behavior", options: ["single_tap", "double_tap", "docked_only", "disabled"], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "pickup_to_wake", label: "Pickup to wake", domain: "select", default: "docked_only", section: "power", group_tier: "behavior", options: ["always_on", "docked_only", "disabled"], min: null, max: null, step: null, unit: "", capability: "imu" },
   {key: "battery_screen_timeout", label: "Battery screen timeout", domain: "select", default: "30s", section: "power", group_tier: "behavior", options: ["10s", "15s", "30s", "1_min", "2_min", "never"], min: null, max: null, step: null, unit: "", capability: "battery" },
-  {key: "docked_idle_timeout", label: "Docked idle timeout", domain: "select", default: "1_min", section: "power", group_tier: "behavior", options: ["10s", "15s", "30s", "1_min", "2_min", "5_min", "never"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "docked_screen_timeout", label: "Docked screen timeout", domain: "select", default: "never", section: "power", group_tier: "behavior", options: ["30s", "1_min", "2_min", "5_min", "10_min", "15_min", "30_min", "never"], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "battery_hibernate_timeout", label: "Battery hibernate timeout", domain: "select", default: "15_min", section: "power", group_tier: "behavior", options: ["5_min", "10_min", "15_min", "30_min", "disabled"], min: null, max: null, step: null, unit: "", capability: "battery" },
   {key: "screensaver_mode", label: "Screensaver mode", domain: "select", default: "docked_only", section: "display", group_tier: "behavior", options: ["docked_only", "always", "never"], min: null, max: null, step: null, unit: "", capability: "always" },
+  {key: "screensaver_timeout", label: "Screensaver timeout", domain: "select", default: "1_min", section: "display", group_tier: "display", options: ["10s", "15s", "30s", "1_min", "2_min", "5_min", "10_min", "15_min"], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "screensaver_style", label: "Screensaver style", domain: "select", default: "clock_face", section: "display", group_tier: "display", options: ["clock_face", "photo_frame", "camera_view", "aurora", "starfield", "digital_rain", "fireworks", "bioluminescent_reef", "orbital_orrery", "prism_silk", "rain_on_glass"], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "auto_brightness_mode", label: "Auto brightness mode", domain: "select", default: "sun_synchronized", section: "display", group_tier: null, options: ["disabled", "sun_synchronized", "time_schedule", "ambient_light"], min: null, max: null, step: null, unit: "", capability: "always" },
   {key: "manual_brightness", label: "Manual brightness", domain: "number", default: 70, section: "display", group_tier: null, options: [], min: 1, max: 100, step: 1, unit: "%", capability: "always" },

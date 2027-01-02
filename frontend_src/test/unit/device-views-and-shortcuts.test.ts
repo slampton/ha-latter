@@ -829,4 +829,101 @@ describe("Device views, shortcuts & entity adapters", () => {
     onRes.jumpHandler();
     assert.deepEqual(onRes.opened, [["power", "card-bedtime-mode"]]);
   });
+
+  it("decouples screensaver_timeout from docked_screen_timeout and hides Docked only on non-battery displays", () => {
+    const ssTimeoutSpec = DEVICE_PREF_SPECS_CATALOG.find((s) => s.key === "screensaver_timeout");
+    const dockedScreenSpec = DEVICE_PREF_SPECS_CATALOG.find((s) => s.key === "docked_screen_timeout");
+    assert.equal(ssTimeoutSpec?.default, "1_min");
+    assert.equal(ssTimeoutSpec?.options.includes("never"), false);
+    assert.equal(dockedScreenSpec?.default, "never");
+    assert.equal(dockedScreenSpec?.options.includes("never"), true);
+
+    // 1. Non-battery stationary display: hides 'docked_only', labels 'always' as 'Enabled', shows 'Screen off timeout'
+    const { store: statStore } = createHeadlessStore({
+      subentry_id: "sub_desk",
+      capabilities: { has_battery: false, is_roaming_device: false },
+      config: {
+        screensaver_mode: "docked_only",
+        screensaver_timeout: "1_min",
+        docked_screen_timeout: "never",
+      },
+      device_prefs: [
+        makePref("screensaver_mode", "docked_only", {
+          label: "Screensaver mode",
+          options: ["docked_only", "always", "never"],
+        }),
+        makePref("screensaver_timeout", "1_min", {
+          label: "Screensaver timeout",
+          options: ["10s", "15s", "30s", "1_min", "2_min", "5_min", "10_min", "15_min"],
+        }),
+        makePref("docked_screen_timeout", "never", {
+          label: "Docked screen timeout",
+          section: "power",
+          options: ["30s", "1_min", "2_min", "5_min", "10_min", "15_min", "30_min", "never"],
+        }),
+      ],
+    });
+    const statDispHtml = flattenWithDirectives(renderDeviceDisplayView(statStore));
+    assert.equal(statDispHtml.includes("Docked only"), false);
+    assert.equal(statDispHtml.includes(">Enabled<"), true);
+    assert.equal(statDispHtml.includes("cfg-screensaver_timeout"), true);
+    assert.equal(statDispHtml.includes("Idle time before the screensaver starts."), true);
+
+    const statPowerHtml = flattenWithDirectives(renderDevicePowerView(statStore));
+    assert.equal(statPowerHtml.includes("Screen off timeout"), true);
+    assert.equal(statPowerHtml.includes("Idle time before turning the screen off."), true);
+    statStore.hostDisconnected();
+
+    // 2. Stationary display with screensaver_mode = 'never' hides screensaver_timeout
+    const { store: statNeverStore } = createHeadlessStore({
+      subentry_id: "sub_desk",
+      capabilities: { has_battery: false, is_roaming_device: false },
+      config: { screensaver_mode: "never" },
+      device_prefs: [
+        makePref("screensaver_mode", "never", {
+          options: ["docked_only", "always", "never"],
+        }),
+        makePref("screensaver_timeout", "1_min", {
+          options: ["10s", "15s", "30s", "1_min", "2_min", "5_min", "10_min", "15_min"],
+        }),
+      ],
+    });
+    const statNeverHtml = flattenWithDirectives(renderDeviceDisplayView(statNeverStore));
+    assert.equal(statNeverHtml.includes("cfg-screensaver_timeout"), false);
+    statNeverStore.hostDisconnected();
+
+    // 3. Battery display with screensaver_mode = 'always' and battery_screen_timeout <= screensaver_timeout shows preempt hint
+    const { store: battStore } = createHeadlessStore({
+      subentry_id: "sub_pocket",
+      capabilities: { has_battery: true, is_roaming_device: true },
+      config: {
+        screensaver_mode: "always",
+        screensaver_timeout: "1_min",
+        battery_screen_timeout: "30s",
+        docked_screen_timeout: "never",
+      },
+      device_prefs: [
+        makePref("screensaver_mode", "always", {
+          options: ["docked_only", "always", "never"],
+        }),
+        makePref("screensaver_timeout", "1_min", {
+          options: ["10s", "15s", "30s", "1_min", "2_min", "5_min", "10_min", "15_min"],
+        }),
+        makePref("battery_screen_timeout", "30s", {
+          section: "power",
+          options: ["10s", "15s", "30s", "1_min", "2_min", "never"],
+        }),
+        makePref("docked_screen_timeout", "never", {
+          section: "power",
+          options: ["30s", "1_min", "2_min", "5_min", "10_min", "15_min", "30_min", "never"],
+        }),
+      ],
+    });
+    const battDispHtml = flattenWithDirectives(renderDeviceDisplayView(battStore));
+    assert.equal(battDispHtml.includes("Docked only"), true);
+    assert.equal(battDispHtml.includes("Battery screen timeout (30 seconds) turns the screen off first."), true);
+    const battPowerHtml = flattenWithDirectives(renderDevicePowerView(battStore));
+    assert.equal(battPowerHtml.includes("Docked screen timeout"), true);
+    battStore.hostDisconnected();
+  });
 });

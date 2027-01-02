@@ -23,7 +23,7 @@ from .setting_specs import GLOBAL_CONFIG_KEYS as GLOBAL_CONFIG_KEYS
 
 DOMAIN: Final = "latter"
 INTEGRATION_VERSION: Final = "0.9.0"
-STUDIO_REV: Final[int] = 95
+STUDIO_REV: Final[int] = 96
 if int(STUDIO_CONTRACT["studio_rev"]) != STUDIO_REV:
     raise RuntimeError("const.py STUDIO_REV is out of sync with studio_contract.json")
 

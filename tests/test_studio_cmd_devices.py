@@ -1118,12 +1118,12 @@ async def test_device_groups_batch_settings_pinned_copy_and_backup_ws(
         {
             "group_id": "guest_suites",
             "config": {
-                "docked_idle_timeout": "2_min",
+                "docked_screen_timeout": "2_min",
                 "screensaver_mode": "always",
             },
         },
     )
-    assert coord.get_device_pref("docked_idle_timeout") == "2_min"
+    assert coord.get_device_pref("docked_screen_timeout") == "2_min"
     assert coord.get_device_pref("screensaver_mode") == "always"
     dev_prefs = next(d for d in baseline_state["system_devices"] if d["subentry_id"] == coord.subentry_id)[
         "prefs"

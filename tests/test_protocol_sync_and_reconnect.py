@@ -133,7 +133,7 @@ def test_studio_contract_split_and_pref_ui_merge() -> None:
 
     proto_keys = {spec["key"] for spec in proto["device_pref_specs"]}
     assert proto_keys == set(contract["device_pref_ui"])
-    assert len(DEVICE_PREF_SPECS) == 91
+    assert len(DEVICE_PREF_SPECS) == 92
     for raw_spec in proto["device_pref_specs"]:
         for ui_only in ("label", "section", "group_tier", "unit"):
             assert ui_only not in raw_spec

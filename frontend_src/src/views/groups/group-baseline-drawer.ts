@@ -47,7 +47,7 @@ const BEHAVIOR_KEYS = [
   "tap_to_wake",
   "pickup_to_wake",
   "battery_screen_timeout",
-  "docked_idle_timeout",
+  "docked_screen_timeout",
   "battery_hibernate_timeout",
   "screensaver_mode",
   "wake_word_mode",
@@ -140,15 +140,40 @@ export function renderGroupBaselineDrawer(
             store.activeSubentryId ||
             latterDevices[0]?.subentry_id ||
             "";
+          const isStationaryGroup = caps.has_battery === false;
           const bound = (
             key: string,
             val: unknown = cfg[key],
             excludeOptions?: readonly string[],
             extraGate = true,
-          ) =>
-            renderBoundSettingRow(store, key, {
-              binding: { kind: "group", group, caps, currentVal: val, excludeOptions, extraGate },
+          ) => {
+            const effVal =
+              isStationaryGroup && key === "screensaver_mode" && val === "docked_only" ? "always" : val;
+            const effExclude =
+              isStationaryGroup && key === "screensaver_mode" ? ["docked_only"] : excludeOptions;
+            const optionLabel =
+              isStationaryGroup && key === "screensaver_mode"
+                ? (opt: string) =>
+                    opt === "always"
+                      ? store.t("dev_display.screensaver_mode_enabled")
+                      : store.tPrefOption("screensaver_mode", opt)
+                : undefined;
+            return renderBoundSettingRow(store, key, {
+              label:
+                isStationaryGroup && key === "docked_screen_timeout"
+                  ? store.t("dev_power.screen_off_timeout_label")
+                  : undefined,
+              binding: {
+                kind: "group",
+                group,
+                caps,
+                currentVal: effVal,
+                excludeOptions: effExclude,
+                optionLabel,
+                extraGate,
+              },
             });
+          };
 
           const missingSingleIds = group.include_display
             ? [String(cfg.wallpaper_source || "").trim(), String(cfg.screensaver_photo_source || "").trim()].filter(
@@ -304,6 +329,7 @@ export function renderGroupBaselineDrawer(
                     ${renderUnifiedGroupPhotoPoolRow(store, group, "group_wallpaper")}
                     ${renderUnifiedGroupLabeledSelect(store, group, "wallpaper_cycle_minutes", cfg.wallpaper_cycle_minutes, rotOpts(WALLPAPER_ROTATION_VALUES), "0", true)}
                     ${bound("wallpaper_scrim")}
+                    ${bound("screensaver_timeout")}
                     ${bound("screensaver_style")}
                     ${bound("screensaver_clock_face", cfg.screensaver_clock_face, undefined, groupSsStyle === "clock_face")}
                     ${renderUnifiedGroupScreensaverBrightness(store, group)}

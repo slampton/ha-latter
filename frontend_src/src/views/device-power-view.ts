@@ -32,7 +32,7 @@ export function renderDevicePowerView(store: StudioStore): TemplateResult {
     "tap_to_wake",
     "pickup_to_wake",
     "battery_screen_timeout",
-    "docked_idle_timeout",
+    "docked_screen_timeout",
     "battery_hibernate_timeout",
   ]);
   const dndPrefs = store.entity.getPrefs(["do_not_disturb", "notify_wake_policy", "dnd_allow_critical"]);
@@ -55,19 +55,19 @@ export function renderDevicePowerView(store: StudioStore): TemplateResult {
   const batterySensorItems = batteryItems.filter((it) => !INTERACTIVE_BATTERY_DOMAINS.has(it.domain));
   const allEmpty = !sleepPrefs.length && !dndPrefs.length && !bedtimePrefs.length && !batteryItems.length;
   const sleepGroup =
-    store.entity.isDevicePrefManagedByGroup("docked_idle_timeout") ||
+    store.entity.isDevicePrefManagedByGroup("docked_screen_timeout") ||
     store.entity.isDevicePrefManagedByGroup("tap_to_wake");
 
   const renderPowerPref = (p: DevicePrefItem) => {
     const descKey = POWER_PREF_DESC_KEYS[p.key];
     const description =
-      p.key === "docked_idle_timeout"
-        ? store.t(isStationary ? "dev_power.idle_screen_timeout_desc" : "dev_power.docked_idle_timeout_desc")
+      p.key === "docked_screen_timeout"
+        ? store.t(isStationary ? "dev_power.screen_off_timeout_desc" : "dev_power.docked_screen_timeout_desc")
         : descKey
           ? store.t(descKey)
           : undefined;
     return renderBoundSettingRow(store, p.key, {
-      label: p.key === "docked_idle_timeout" && isStationary ? store.t("dev_power.idle_screen_timeout_label") : undefined,
+      label: p.key === "docked_screen_timeout" && isStationary ? store.t("dev_power.screen_off_timeout_label") : undefined,
       description,
       binding: { kind: "device", pref: p },
     });

@@ -106,6 +106,7 @@ export type SettingRowBinding =
       caps: DeviceCapabilities;
       currentVal?: unknown;
       excludeOptions?: readonly string[] | undefined;
+      optionLabel?: ((opt: string) => string) | undefined;
       extraGate?: boolean | undefined;
     }
   | {
@@ -244,6 +245,7 @@ export function renderBoundSettingRow(
     const specDef = String(spec.default ?? options[0]);
     const fallbackVal = options.includes(specDef) ? specDef : String(options[0]);
     const cur = typeof binding.currentVal === "string" && options.includes(binding.currentVal) ? binding.currentVal : fallbackVal;
+    const fmtOpt = binding.optionLabel ?? ((opt: string) => store.tPrefOption(key, opt));
     return renderSettingsRow({
       id: opts.rowId,
       label,
@@ -254,7 +256,7 @@ export function renderBoundSettingRow(
         .value=${live(cur)}
         @change=${(ev: Event) => void store.groups.updateGroupBaseline(binding.group.id, { [key]: (ev.currentTarget as HTMLSelectElement).value })}
       >
-        ${options.map((opt) => html`<option value=${opt} .selected=${live(opt === cur)}>${store.tPrefOption(key, opt)}</option>`)}
+        ${options.map((opt) => html`<option value=${opt} .selected=${live(opt === cur)}>${fmtOpt(opt)}</option>`)}
       </select>`,
     });
   }

@@ -109,6 +109,19 @@ function renderPoolPreviewBox(opts: {
   </div>`;
 }
 
+function durationTokenSeconds(raw: unknown): number {
+  const s = String(raw || "").trim();
+  if (s.endsWith("s")) {
+    const n = Number.parseInt(s.slice(0, -1), 10);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  }
+  if (s.endsWith("_min")) {
+    const n = Number.parseInt(s.slice(0, -4), 10);
+    return Number.isFinite(n) && n > 0 ? n * 60 : 0;
+  }
+  return 0;
+}
+
 export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
   const data = store.state;
   const cfg = data?.config || {};
@@ -125,14 +138,31 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
   const canOperate = store.can("devices.operate");
   const canViewCamera = store.can("privacy.shielded");
 
+  const isStationary = caps.has_battery === false;
   const ssModePref = store.entity.getPref("screensaver_mode");
+  const ssTimeoutPref = store.entity.getPref("screensaver_timeout");
   const ssStylePref = store.entity.getPref("screensaver_style");
   const ssClockFacePref = store.entity.getPref("screensaver_clock_face");
   const ssBrightPref = store.entity.getPref("screensaver_brightness");
   const ssPhotoClockPref = store.entity.getPref("screensaver_photo_clock");
   const ssCamLayoutPref = store.entity.getPref("screensaver_camera_layout");
 
-  const ssNever = String(ssModePref?.value ?? cfg.screensaver_mode ?? "docked_only") === "never";
+  const ssModeVal = String(ssModePref?.value ?? cfg.screensaver_mode ?? "docked_only");
+  const ssModeBoundPref =
+    isStationary && ssModePref && ssModePref.value === "docked_only"
+      ? { ...ssModePref, value: "always" }
+      : ssModePref;
+  const ssNever = ssModeVal === "never";
+  const battScreenTimeoutVal = String(
+    store.entity.getPref("battery_screen_timeout")?.value ?? cfg.battery_screen_timeout ?? "30s",
+  );
+  const ssTimeoutVal = String(ssTimeoutPref?.value ?? cfg.screensaver_timeout ?? "1_min");
+  const battTimeoutSec = durationTokenSeconds(battScreenTimeoutVal);
+  const ssTimeoutSec = durationTokenSeconds(ssTimeoutVal);
+  const ssBatteryPreemptLabel =
+    !isStationary && ssModeVal === "always" && battTimeoutSec > 0 && ssTimeoutSec > 0 && battTimeoutSec <= ssTimeoutSec
+      ? store.tPrefOption("battery_screen_timeout", battScreenTimeoutVal)
+      : "";
   const ssStyleVal = String(ssStylePref?.value ?? cfg.screensaver_style ?? "clock_face");
   const ssIsClockFace = !ssNever && ssStyleVal === "clock_face";
   const ssIsPhotoFrame = !ssNever && ssStyleVal === "photo_frame";
@@ -172,7 +202,7 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
   );
   const ssPreviewThumbs = collectPoolThumbs(liveData.active_screensaver_photo_thumb_url, ssPreview);
   const ssActive = Boolean(liveData.screensaver_active);
-  const hasScreensaverCard = Boolean(ssModePref || ssStylePref || ssBrightPref);
+  const hasScreensaverCard = Boolean(ssModePref || ssTimeoutPref || ssStylePref || ssBrightPref);
 
   const voiceVisualPref = store.entity.getPref("va_visual_profile");
   const bedtimeActive = Boolean(store.entity.getPref("bedtime_active")?.value ?? cfg.bedtime_active);
@@ -323,7 +353,31 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
               footerActions: html`<button type="button" id="btn-screensaver-sleep-wake" class="btn btn-text" @click=${() => store.openDeviceSection("power", "card-sleep-wake")}>${store.t("dev_display.configure_sleep_wake")}</button>`,
               contentClass: "stack",
               body: html`<div class="settings-list">
-                  ${ssModePref ? renderBoundSettingRow(store, "screensaver_mode", { binding: { kind: "device", pref: ssModePref } }) : nothing}
+                  ${ssModeBoundPref
+                    ? renderBoundSettingRow(store, "screensaver_mode", {
+                        binding: {
+                          kind: "device",
+                          pref: ssModeBoundPref,
+                          excludeOptions: isStationary ? ["docked_only"] : undefined,
+                          optionLabel: isStationary
+                            ? (opt) =>
+                                opt === "always"
+                                  ? store.t("dev_display.screensaver_mode_enabled")
+                                  : store.tPrefOption("screensaver_mode", opt)
+                            : undefined,
+                        },
+                      })
+                    : nothing}
+                  ${!ssNever && ssTimeoutPref
+                    ? renderBoundSettingRow(store, "screensaver_timeout", {
+                        description: ssBatteryPreemptLabel
+                          ? store.t("dev_display.screensaver_timeout_battery_preempt_desc", {
+                              batteryTimeout: ssBatteryPreemptLabel,
+                            })
+                          : store.t("dev_display.screensaver_timeout_desc"),
+                        binding: { kind: "device", pref: ssTimeoutPref },
+                      })
+                    : nothing}
                   ${!ssNever && ssStylePref ? renderBoundSettingRow(store, "screensaver_style", { binding: { kind: "device", pref: ssStylePref } }) : nothing}
                   ${ssIsClockFace && ssClockFacePref ? renderBoundSettingRow(store, "screensaver_clock_face", { binding: { kind: "device", pref: ssClockFacePref } }) : nothing}
                   ${ssIsClockFace

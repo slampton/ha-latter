@@ -1,6 +1,6 @@
 {
   "studio_contract": {
-    "studio_rev": 95,
+    "studio_rev": 96,
     "admin_ui_only_commands": [
       "set_security_pin",
       "rotate_signing_key",
@@ -1211,8 +1211,8 @@
       "group_tier": "behavior",
       "unit": ""
     },
-    "docked_idle_timeout": {
-      "label": "Docked idle timeout",
+    "docked_screen_timeout": {
+      "label": "Docked screen timeout",
       "section": "power",
       "group_tier": "behavior",
       "unit": ""
@@ -1227,6 +1227,12 @@
       "label": "Screensaver mode",
       "section": "display",
       "group_tier": "behavior",
+      "unit": ""
+    },
+    "screensaver_timeout": {
+      "label": "Screensaver timeout",
+      "section": "display",
+      "group_tier": "display",
       "unit": ""
     },
     "screensaver_style": {
