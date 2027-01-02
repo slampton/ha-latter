@@ -49,6 +49,7 @@ from ..const import (
     CONF_GAMES_ITEMS,
     CONF_GARAGE_ENTITIES,
     CONF_HOME_CATEGORIES,
+    CONF_LAN_MEDIA_BASE_URL,
     CONF_LOCK_ENTITIES,
     CONF_PINNED_ITEMS,
     CONF_PINNED_PAGE_TITLES,
@@ -135,6 +136,7 @@ from .hello_manifest import (
     compute_changed_pref_keys,
     resolve_next_display_power,
 )
+from .protocol_transport import repack_cached_weather_domain
 from .timer_sync import async_execute_timer_action
 
 if TYPE_CHECKING:
@@ -1079,6 +1081,10 @@ class CoordinatorPrefs:
         """Process firmware `device_hello`, reset boot-scoped timers on reboot, and converge prefs."""
         async with self.config_lock:
             self._coord.transport.entered_hibernate = False
+            was_quarantined = bool(
+                self._coord.firmware_outdated
+                or self._coord.transport.is_ota_quarantined
+            )
             prev_caps = capability_fingerprint(self._coord)
             is_new_boot, parsed = self._coord.runtime.apply_device_hello(
                 boot_id, manifest_raw
@@ -1093,6 +1099,10 @@ class CoordinatorPrefs:
                     prev_caps,
                     capability_fingerprint(self._coord),
                 )
+            now_quarantined = self._coord.transport.check_ota_quarantine(
+                "latter_push_v1"
+            )
+            quarantine_cleared = was_quarantined and not now_quarantined
             if is_new_boot:
                 self._coord.media.local_needs_cold_resume = True
                 self._coord.media.set_remote_session_active(False, notify=False)
@@ -1137,7 +1147,20 @@ class CoordinatorPrefs:
                 and (time.monotonic() - prev_sync_mono) < RECONNECT_SYNC_DEDUP_S
             )
             await self._coord.transport.async_handle_reconnect()
-            if is_new_boot:
+            if now_quarantined:
+                self._coord.cancel_notify_debouncer()
+                self._coord.async_update_listeners()
+            elif quarantine_cleared:
+                self._coord.cancel_notify_debouncer()
+                self._coord.transport.packer.force_republish_all_domains()
+                self._coord.transport.clear_last_pushed_proto()
+                self._coord.transport.clear_last_pushed_beacon_uuid()
+                self._coord.transport.clear_last_pushed_area_slots_sig()
+                self._coord.domain_cache.clear_all(clear_media_anchor=True)
+                repack_cached_weather_domain(self._coord)
+                self._coord.async_update_listeners()
+                await self._coord.transport.async_push_dirty_proto_domains()
+            elif is_new_boot:
                 self._coord.cancel_notify_debouncer()
                 self._coord.transport.clear_last_pushed_proto()
                 self._coord.transport.clear_last_pushed_beacon_uuid()
@@ -1378,6 +1401,9 @@ class CoordinatorPrefs:
         ):
             return
         self.rebuild_config_snapshot()
+        if changed_keys is None or CONF_LAN_MEDIA_BASE_URL in changed_keys:
+            self._coord.transport.url_signer.invalidate_lan_base_url()
+            self._coord.media.last_art_proxy_url = ""
         if changed_keys is None or CONF_CAMERA_ENTITIES in changed_keys:
             revoke_fn = getattr(self, "_async_revoke_removed_camera_access", None)
             if callable(revoke_fn):

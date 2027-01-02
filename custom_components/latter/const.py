@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
+import hashlib
 import re
 from typing import Final, Literal
 import uuid
@@ -21,7 +23,7 @@ from .setting_specs import GLOBAL_CONFIG_KEYS as GLOBAL_CONFIG_KEYS
 
 DOMAIN: Final = "latter"
 INTEGRATION_VERSION: Final = "0.9.0"
-STUDIO_REV: Final[int] = 94
+STUDIO_REV: Final[int] = 95
 if int(STUDIO_CONTRACT["studio_rev"]) != STUDIO_REV:
     raise RuntimeError("const.py STUDIO_REV is out of sync with studio_contract.json")
 
@@ -163,6 +165,8 @@ CONF_SECURITY_PIN_POLICY: Final = "security_pin_policy"
 CONF_SECURITY_PIN_HASH: Final = "security_pin_hash"
 CONF_SECURITY_PIN: Final = "security_pin"
 CONF_SYSTEM_BLE_UUID: Final = "system_ble_uuid"
+CONF_LAN_MEDIA_BASE_URL: Final = "lan_media_base_url"
+CONF_STUDIO_ROLE_BINDINGS: Final = "studio_role_bindings"
 CONF_IGNORED_DISCOVERED_DEVICES: Final = "ignored_discovered_devices"
 CONF_SYSTEM_CONFIG_REV: Final = "system_config_rev"
 # Internal transient onboarding markers resolved on the first `device_hello`
@@ -327,21 +331,57 @@ TARGET_OCCUPIED_AREAS: Final = "occupied_areas"
 TargetKind = Literal["none", "all", "occupied_areas", "person", "device"]
 
 
-def derive_device_beacon_uuid(system_uuid: str, device_seed: str) -> str:
-    """Derive a deterministic per-Device UUIDv5 from the System BLE UUID and a Device seed."""
+_BEACON_MAJOR_PRIMARY: Final[int] = 1
+_BEACON_MAJOR_MIN_SECONDARY: Final[int] = 2
+_BEACON_MAJOR_SPAN_SECONDARY: Final[int] = 65533  # 2..65534 inclusive
+_BEACON_MINOR_MIN_DERIVED: Final[int] = 100
+_BEACON_MINOR_MAX_U16: Final[int] = 65534
+_BEACON_MINOR_SPAN_DERIVED: Final[int] = 65435  # 100..65534 inclusive
+
+
+def derive_device_beacon_uuid(system_uuid: str, device_seed: str = "") -> str:
+    """Return the shared Site-wide 128-bit BLE iBeacon UUID for all Latter Devices in a Site."""
+    _ = device_seed
     clean_sys = str(system_uuid or "").strip()
-    clean_seed = str(device_seed or "").strip().lower()
     if not clean_sys:
         return DEFAULT_BLE_BEACON_UUID
-    if clean_sys.upper() == DEFAULT_BLE_BEACON_UUID or not clean_seed:
-        return clean_sys.upper()
     try:
-        namespace = uuid.UUID(clean_sys)
+        return str(uuid.UUID(clean_sys)).upper()
     except ValueError:
-        return clean_sys.upper()
-    if str(namespace).upper() == DEFAULT_BLE_BEACON_UUID:
         return DEFAULT_BLE_BEACON_UUID
-    return str(uuid.uuid5(namespace, f"latter-device:{clean_seed}")).upper()
+
+
+def derive_site_beacon_major(site_id: str) -> int:
+    """Derive a deterministic u16 iBeacon Major for `site_id` (`1` for `primary`, `2..65534` otherwise)."""
+    clean_site = str(site_id or "").strip().lower() or DEFAULT_SITE_ID
+    if clean_site == DEFAULT_SITE_ID:
+        return _BEACON_MAJOR_PRIMARY
+    digest = hashlib.sha256(f"latter-site-major:{clean_site}".encode()).digest()[:4]
+    return _BEACON_MAJOR_MIN_SECONDARY + (
+        int.from_bytes(digest, "big") % _BEACON_MAJOR_SPAN_SECONDARY
+    )
+
+
+def derive_device_beacon_minor(
+    device_seed: str,
+    reserved_minors: Collection[int] = (),
+) -> int:
+    """Derive a deterministic collision-free u16 iBeacon Minor (`100..65534`) avoiding board defaults `1..99`."""
+    clean_seed = str(device_seed or "").strip().lower() or "default"
+    reserved = {
+        int(val)
+        for val in reserved_minors
+        if _BEACON_MINOR_MIN_DERIVED <= int(val) <= _BEACON_MINOR_MAX_U16
+    }
+    digest = hashlib.sha256(f"latter-device-minor:{clean_seed}".encode()).digest()[:4]
+    base_offset = int.from_bytes(digest, "big") % _BEACON_MINOR_SPAN_DERIVED
+    for step in range(_BEACON_MINOR_SPAN_DERIVED):
+        candidate = _BEACON_MINOR_MIN_DERIVED + (
+            (base_offset + step) % _BEACON_MINOR_SPAN_DERIVED
+        )
+        if candidate not in reserved:
+            return candidate
+    raise RuntimeError("Exhausted BLE beacon minor space (100..65534)")
 
 
 def normalize_device_slug(raw_slug: str) -> str:

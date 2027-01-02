@@ -139,9 +139,14 @@ async def _async_deliver_notify_to_coord(
         not coord.transport.is_hibernating
         and not coord.transport.is_transport_unavailable()
     )
+    quarantined = bool(
+        is_reachable
+        and hasattr(coord.transport, "check_ota_quarantine")
+        and coord.transport.check_ota_quarantine("latter_show_notification")
+    )
     esp_notify_svc = (
         esphome_service(hass, coord.esphome_device_id, "latter_show_notification")
-        if is_reachable
+        if (is_reachable and not quarantined)
         else None
     )
     if esp_notify_svc:

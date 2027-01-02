@@ -141,12 +141,16 @@ class LatterNativeBleTracker:
         initial_matched_addresses: Iterable[str] | None = None,
         on_address_matched: Callable[[str], None] | None = None,
         subentry_id: str = "",
+        expected_major: int | None = None,
+        expected_minor: int | None = None,
     ) -> None:
         """Initialize the native BLE spatial positioning tracker."""
         self.hass = hass
         self.subentry_id = str(subentry_id or "").strip()
         self.beacon_uuid = str(beacon_uuid or "").strip()
         self._target_uuid_hex = normalize_uuid_hex(beacon_uuid)
+        self.expected_major: int | None = coerce_uint16(expected_major)
+        self.expected_minor: int | None = coerce_uint16(expected_minor)
         self._explicit_major: int | None = None
         self._explicit_minor: int | None = None
         self._target_eddystone_namespace_hex = ""
@@ -284,6 +288,18 @@ class LatterNativeBleTracker:
     def target_uuid_hex(self) -> str:
         """Normalized lowercase 32-hex iBeacon/Eddystone target UUID."""
         return self._target_uuid_hex
+
+    @property
+    def manifest_uuid_hex(self) -> str:
+        """Normalized lowercase 32-hex pre-sync hardware manifest iBeacon UUID (if reported)."""
+        raw_u = str(self._manifest_beacon.get("uuid") or "").strip()
+        norm_u = normalize_uuid_hex(raw_u) if raw_u else ""
+        return norm_u if len(norm_u) == _UUID_HEX_LEN else ""
+
+    @property
+    def presync_uuid_hexes(self) -> tuple[str, ...]:
+        """Return candidate 32-hex iBeacon UUIDs advertised before `latter_set_beacon_uuid` sync completes."""
+        return tuple(dict.fromkeys(u for u, _maj, _min in self._presync_manifest_tuples()))
 
     @property
     def target_eddystone_namespace_hex(self) -> str:
@@ -502,12 +518,19 @@ class LatterNativeBleTracker:
                 break
         norm_u = normalize_uuid_hex(str(beacon.get("uuid") or "").strip())
         default_u = normalize_uuid_hex(DEFAULT_BLE_BEACON_UUID)
+        hub_assigned_beacon = (
+            self.expected_major is not None or self.expected_minor is not None
+        )
         if (
             len(norm_u) == _UUID_HEX_LEN
             and not self._target_address
             and (
                 not self._target_uuid_hex
-                or (self._target_uuid_hex == default_u and norm_u != default_u)
+                or (
+                    not hub_assigned_beacon
+                    and self._target_uuid_hex == default_u
+                    and norm_u != default_u
+                )
             )
         ):
             self._target_uuid_hex = norm_u
@@ -518,22 +541,58 @@ class LatterNativeBleTracker:
         ):
             fabric = get_active_ble_fabric(self.hass)
             if fabric is not None and fabric.has_tracker(self):
-                if self._target_uuid_hex != prev_uuid:
+                if (
+                    self._target_uuid_hex != prev_uuid
+                    or self._manifest_beacon != prev_beacon
+                ):
                     fabric.sync_tracker_addresses()
                 fabric.seed_tracker_from_scanners_once(self)
 
     def _resolve_beacon_major_minor(self) -> tuple[int | None, int | None]:
-        """Return expected iBeacon `(major, minor)` IDs from explicit target config or hardware manifest."""
+        """Return expected iBeacon `(major, minor)` IDs from explicit target, hub assignment, or manifest."""
         if self._explicit_major is not None or self._explicit_minor is not None:
             return self._explicit_major, self._explicit_minor
+        if self.expected_major is not None or self.expected_minor is not None:
+            return self.expected_major, self.expected_minor
         beacon_cfg = self._manifest_beacon
         major_val = coerce_uint16(beacon_cfg.get("major")) if isinstance(beacon_cfg, dict) else None
         minor_val = coerce_uint16(beacon_cfg.get("minor")) if isinstance(beacon_cfg, dict) else None
         return major_val, minor_val
 
+    def _presync_manifest_tuples(self) -> tuple[tuple[str, int, int], ...]:
+        if not isinstance(self._manifest_beacon, dict) or not self._manifest_beacon:
+            return ()
+        m_major = coerce_uint16(self._manifest_beacon.get("major"))
+        m_minor = coerce_uint16(self._manifest_beacon.get("minor"))
+        if m_major is None or m_minor is None:
+            return ()
+        if self.manifest_uuid_hex:
+            return ((self.manifest_uuid_hex, m_major, m_minor),)
+        uuids: list[str] = []
+        if len(self._target_uuid_hex) == _UUID_HEX_LEN:
+            uuids.append(self._target_uuid_hex)
+        default_u = normalize_uuid_hex(DEFAULT_BLE_BEACON_UUID)
+        if default_u not in uuids:
+            uuids.append(default_u)
+        return tuple((u, m_major, m_minor) for u in uuids)
+
+    def _is_presync_manifest_unambiguous(
+        self, candidate: tuple[str, int, int]
+    ) -> bool:
+        fabric = get_active_ble_fabric(self.hass)
+        if fabric is None:
+            return True
+        for other in getattr(fabric, "_trackers", ()):
+            if other is self:
+                continue
+            other_fn = getattr(other, "_presync_manifest_tuples", None)
+            if callable(other_fn) and candidate in other_fn():
+                return False
+        return True
+
     def _matches_ibeacon_payload(self, apple_bytes: bytes) -> bool:
         expected_major, expected_minor = self._resolve_beacon_major_minor()
-        return matches_ibeacon_payload(
+        if matches_ibeacon_payload(
             apple_bytes,
             target_uuid_hex=self._target_uuid_hex,
             explicit_major=self._explicit_major,
@@ -541,7 +600,31 @@ class LatterNativeBleTracker:
             expected_major=expected_major,
             expected_minor=expected_minor,
             has_esphome_device_id=bool(self._esphome_device_id),
-        )
+        ):
+            return True
+        if (
+            self._explicit_major is None
+            and self._explicit_minor is None
+            and (self.expected_major is not None or self.expected_minor is not None)
+        ):
+            target_triple = (self._target_uuid_hex, expected_major, expected_minor)
+            for presync in self._presync_manifest_tuples():
+                if presync == target_triple or not self._is_presync_manifest_unambiguous(
+                    presync
+                ):
+                    continue
+                m_uuid, m_major, m_minor = presync
+                if matches_ibeacon_payload(
+                    apple_bytes,
+                    target_uuid_hex=m_uuid,
+                    explicit_major=None,
+                    explicit_minor=None,
+                    expected_major=m_major,
+                    expected_minor=m_minor,
+                    has_esphome_device_id=bool(self._esphome_device_id),
+                ):
+                    return True
+        return False
 
     def _matches_eddystone_service_data(
         self, service_data: Mapping[str, bytes]

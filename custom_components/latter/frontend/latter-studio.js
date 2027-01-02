@@ -1,6 +1,6 @@
 // AUTO-GENERATED FILE — DO NOT EDIT DIRECTLY.
-import{c as Y}from"./latter-studio-chunk-chunk-EN6HV6Q6.js";import{Ab as Q,Ca as K,Eb as L,Ha as q,O as n,Q as l,R as H,U as f,V as x,W as U,fb as E,hb as j,ma as N,na as F,ob as z,pb as O,qb as G,rb as W,vb as C,ya as k}from"./latter-studio-chunk-chunk-ZFMNRPD4.js";var T="idle",D=null;function ae(e){return!!(e.resetModal.open||e.addBleModal.open||e.colorWheelModal.open||e.saveGroupModal.open||e.appConfigModal.open||e.cameraConfigModal.open||e.shortcutModal.open||e.photoUploadModal.open||e.photoEditModal.open||e.mediaImportModal.open||e.photoPickerModal.open)}function oe(e){e.modalError="",e.resetModal={...e.resetModal,open:!1,busy:!1},e.addBleModal={...e.addBleModal,open:!1,busy:!1},e.saveGroupModal={...e.saveGroupModal,open:!1,busy:!1},e.colorWheelModal={...e.colorWheelModal,open:!1,busy:!1},e.appConfigModal={open:!1,app:null},e.cameraConfigModal={...e.cameraConfigModal,open:!1},e.shortcutModal={...e.shortcutModal,open:!1},e.photoUploadModal=z(),e.photoEditModal=O(),e.mediaImportModal=G(),e.photoPickerModal=W()}function X(e){return T==="ready"&&D?D.renderAllStudioDialogs(e):ae(e)?(T==="idle"&&(T="loading",import("./latter-studio-chunk-dialogs-bundle-3JRZGU6O.js").then(t=>{D=t,T="ready",e.host.requestUpdate()}).catch(()=>{D=null,T="idle",oe(e),e.showToast(e.t("shell.chunk_load_failed"),!0,void 0,{targetModal:!1}),e.host.requestUpdate()})),l):l}function M(e){return e.status_code||"offline"}function Z(e){return e==="update"?1:e==="offline"||e==="away"||e==="scanning"?2:3}function J(e,t,i){switch(i){case"online":return e.t("status.online");case"update":return e.t("status.update");case"away":return e.t("status.away");case"scanning":return e.t("status.scanning");case"offline":return t.status_label&&t.status_label.toLowerCase()==="sleeping"?e.t("status.sleeping"):e.t("status.offline");default:return t.status_label||e.t("common.unknown")}}function ee(e){let t=e.state?.system_devices||[],i=e.state?.device_groups||[],a=e.deviceCategoryFilter||"all",d=t.some(s=>s.kind==="ble_tag"&&s.ble_category==="phone"),p=t.some(s=>s.kind==="ble_tag"&&s.ble_category!=="phone"),o=t.some(s=>!!s.assigned_person),v=t.some(s=>M(s)==="update"),h=t.some(s=>s.kind!=="ble_tag"&&(!s.device_group||s.device_group==="custom")),y={id:"all",label:e.t("devices.all")},c=[y,{id:"online",label:e.t("devices.online")},{id:"roaming",label:e.t("devices.roaming")},{id:"stationary",label:e.t("devices.stationary")}];a==="native"&&c.push({id:"native",label:e.t("devices.latter_displays")}),a==="ble_tracked"&&c.push({id:"ble_tracked",label:e.t("devices.ble_tracked")}),(d||a==="phone")&&c.push({id:"phone",label:e.t("devices.phones")}),(p||a==="ble_tag")&&c.push({id:"ble_tag",label:e.t("devices.ble_tags")}),(o||a==="assigned_person")&&c.push({id:"assigned_person",label:e.t("devices.assigned_person")}),(v||a==="updates")&&c.push({id:"updates",label:e.t("devices.updates_available")});for(let s of i){if(!s||!s.id||s.id==="custom")continue;let m=`group:${s.id}`;(t.some(b=>b.kind!=="ble_tag"&&b.device_group===s.id)||a===m)&&c.push({id:m,label:e.t("devices.group_prefix",{name:q(s.name)})})}(h||a==="group:custom")&&c.push({id:"group:custom",label:e.t("devices.group_prefix",{name:e.t("common.custom")})});let u=c.find(s=>s.id===a)??y,r=u.id,$=u.label,I=(e.deviceSearchQuery||"").trim().toLowerCase(),A=t.filter(s=>{let m=s.kind==="ble_tag",g=m||!!s.is_roaming,b=!0;if(r==="online"?b=!!s.is_online:r==="native"?b=!!s.is_latter_native:r==="ble_tracked"?b=!!s.ble_tracked:r==="assigned_person"?b=!!s.assigned_person:r==="roaming"?b=g:r==="stationary"?b=!g:r==="phone"?b=m&&s.ble_category==="phone":r==="ble_tag"?b=m&&s.ble_category!=="phone":r==="updates"?b=M(s)==="update":r==="group:custom"?b=!m&&(!s.device_group||s.device_group==="custom"):r.startsWith("group:")&&(b=!m&&s.device_group===r.slice(6)),!b)return!1;if(!I)return!0;let R=M(s);return[s.title,s.model_label,s.area_label,s.device_group_name,s.assigned_person,J(e,s,R)].filter(Boolean).join(" ").toLowerCase().includes(I)}).toSorted((s,m)=>{let g=0;return e.deviceSortField==="status"?(g=Z(M(s))-Z(M(m)),g===0&&(g=k(s.title||"",m.title||"",e.hass))):e.deviceSortField==="model"?g=k(s.model_label||"",m.model_label||"",e.hass):e.deviceSortField==="area"?g=k(s.area_label||"",m.area_label||"",e.hass):e.deviceSortField==="group"?g=k(s.device_group_name||"",m.device_group_name||"",e.hass):g=k(s.title||"",m.title||"",e.hass),e.deviceSortAsc?g:-g});return n`<section id="view-select_device_prompt">
-    ${L({title:$,headerActions:t.length?n`<search class="devices-search">
+import{c as Y}from"./latter-studio-chunk-chunk-2MOI3YZF.js";import{Ab as Q,Ca as K,Eb as L,Ha as q,O as n,Q as l,R as H,U as w,V as x,W as U,fb as M,hb as j,ma as N,na as F,ob as z,pb as O,qb as G,rb as W,vb as C,ya as E}from"./latter-studio-chunk-chunk-K6CIROGN.js";var T="idle",R=null;function ae(e){return!!(e.resetModal.open||e.addBleModal.open||e.colorWheelModal.open||e.saveGroupModal.open||e.appConfigModal.open||e.cameraConfigModal.open||e.shortcutModal.open||e.photoUploadModal.open||e.photoEditModal.open||e.mediaImportModal.open||e.photoPickerModal.open)}function oe(e){e.modalError="",e.resetModal={...e.resetModal,open:!1,busy:!1},e.addBleModal={...e.addBleModal,open:!1,busy:!1},e.saveGroupModal={...e.saveGroupModal,open:!1,busy:!1},e.colorWheelModal={...e.colorWheelModal,open:!1,busy:!1},e.appConfigModal={open:!1,app:null},e.cameraConfigModal={...e.cameraConfigModal,open:!1},e.shortcutModal={...e.shortcutModal,open:!1},e.photoUploadModal=z(),e.photoEditModal=O(),e.mediaImportModal=G(),e.photoPickerModal=W()}function X(e){return T==="ready"&&R?R.renderAllStudioDialogs(e):ae(e)?(T==="idle"&&(T="loading",import("./latter-studio-chunk-dialogs-bundle-UNYXN3EL.js").then(t=>{R=t,T="ready",e.host.requestUpdate()}).catch(()=>{R=null,T="idle",oe(e),e.showToast(e.t("shell.chunk_load_failed"),!0,void 0,{targetModal:!1}),e.host.requestUpdate()})),l):l}function I(e){return e.status_code||"offline"}function Z(e){return e==="update"?1:e==="offline"||e==="away"||e==="scanning"?2:3}function J(e,t,a){switch(a){case"online":return e.t("status.online");case"update":return e.t("status.update");case"away":return e.t("status.away");case"scanning":return e.t("status.scanning");case"offline":return t.status_label&&t.status_label.toLowerCase()==="sleeping"?e.t("status.sleeping"):e.t("status.offline");default:return t.status_label||e.t("common.unknown")}}function ee(e){let t=e.state?.system_devices||[],a=e.state?.device_groups||[],i=e.deviceCategoryFilter||"all",d=t.some(s=>s.kind==="ble_tag"&&s.ble_category==="phone"),c=t.some(s=>s.kind==="ble_tag"&&s.ble_category!=="phone"),o=t.some(s=>!!s.assigned_person),u=t.some(s=>I(s)==="update"),p=t.some(s=>s.kind!=="ble_tag"&&(!s.device_group||s.device_group==="custom")),g={id:"all",label:e.t("devices.all")},v=[g,{id:"online",label:e.t("devices.online")},{id:"roaming",label:e.t("devices.roaming")},{id:"stationary",label:e.t("devices.stationary")}];i==="native"&&v.push({id:"native",label:e.t("devices.latter_displays")}),i==="ble_tracked"&&v.push({id:"ble_tracked",label:e.t("devices.ble_tracked")}),(d||i==="phone")&&v.push({id:"phone",label:e.t("devices.phones")}),(c||i==="ble_tag")&&v.push({id:"ble_tag",label:e.t("devices.ble_tags")}),(o||i==="assigned_person")&&v.push({id:"assigned_person",label:e.t("devices.assigned_person")}),(u||i==="updates")&&v.push({id:"updates",label:e.t("devices.updates_available")});for(let s of a){if(!s||!s.id||s.id==="custom")continue;let b=`group:${s.id}`;(t.some(_=>_.kind!=="ble_tag"&&_.device_group===s.id)||i===b)&&v.push({id:b,label:e.t("devices.group_prefix",{name:q(s.name)})})}(p||i==="group:custom")&&v.push({id:"group:custom",label:e.t("devices.group_prefix",{name:e.t("common.custom")})});let r=v.find(s=>s.id===i)??g,h=r.id,m=r.label,$=(e.deviceSearchQuery||"").trim().toLowerCase(),A=t.filter(s=>{let b=s.kind==="ble_tag",f=b||!!s.is_roaming,_=!0;if(h==="online"?_=!!s.is_online:h==="native"?_=!!s.is_latter_native:h==="ble_tracked"?_=!!s.ble_tracked:h==="assigned_person"?_=!!s.assigned_person:h==="roaming"?_=f:h==="stationary"?_=!f:h==="phone"?_=b&&s.ble_category==="phone":h==="ble_tag"?_=b&&s.ble_category!=="phone":h==="updates"?_=I(s)==="update":h==="group:custom"?_=!b&&(!s.device_group||s.device_group==="custom"):h.startsWith("group:")&&(_=!b&&s.device_group===h.slice(6)),!_)return!1;if(!$)return!0;let D=I(s);return[s.title,s.model_label,s.area_label,s.device_group_name,s.assigned_person,J(e,s,D)].filter(Boolean).join(" ").toLowerCase().includes($)}).toSorted((s,b)=>{let f=0;return e.deviceSortField==="status"?(f=Z(I(s))-Z(I(b)),f===0&&(f=E(s.title||"",b.title||"",e.hass))):e.deviceSortField==="model"?f=E(s.model_label||"",b.model_label||"",e.hass):e.deviceSortField==="area"?f=E(s.area_label||"",b.area_label||"",e.hass):e.deviceSortField==="group"?f=E(s.device_group_name||"",b.device_group_name||"",e.hass):f=E(s.title||"",b.title||"",e.hass),e.deviceSortAsc?f:-f});return n`<section id="view-select_device_prompt">
+    ${L({title:m,headerActions:t.length?n`<search class="devices-search">
             <label for="device-search-input" class="sr-only">
               ${e.t("devices.search_label")}
             </label>
@@ -26,10 +26,10 @@ import{c as Y}from"./latter-studio-chunk-chunk-EN6HV6Q6.js";import{Ab as Q,Ca as
             <select
               id="device-category-filter"
               aria-label=${e.t("devices.filter_aria")}
-              .value=${f(r)}
+              .value=${w(h)}
               @change=${s=>{e.deviceCategoryFilter=s.currentTarget.value||"all",e.host.requestUpdate()}}
             >
-              ${c.map(s=>n`<option value=${s.id} .selected=${f(s.id===r)}>${s.label}</option>`)}
+              ${v.map(s=>n`<option value=${s.id} .selected=${w(s.id===h)}>${s.label}</option>`)}
             </select>
           </search>`:l,footerActions:t.length?l:n`<button
               type="button"
@@ -60,40 +60,40 @@ import{c as Y}from"./latter-studio-chunk-chunk-EN6HV6Q6.js";import{Ab as Q,Ca as
           >
             <table class="data-table">
               <caption id="devices-table-caption" class="sr-only">
-                ${$}
+                ${m}
               </caption>
               <thead>
                 <tr>
-                  ${E(e,"title",e.t("devices.col_device"))}
-                  ${E(e,"model",e.t("devices.col_model"))}
-                  ${E(e,"area",e.t("devices.col_area"))}
-                  ${E(e,"group",e.t("devices.col_group"))}
-                  ${E(e,"status",e.t("devices.col_status"))}
+                  ${M(e,"title",e.t("devices.col_device"))}
+                  ${M(e,"model",e.t("devices.col_model"))}
+                  ${M(e,"area",e.t("devices.col_area"))}
+                  ${M(e,"group",e.t("devices.col_group"))}
+                  ${M(e,"status",e.t("devices.col_status"))}
                   <th scope="col">
                     <span class="sr-only">${e.t("devices.col_actions")}</span>
                   </th>
                 </tr>
               </thead>
               <tbody>
-                ${U(A,s=>s.subentry_id,s=>{let m=M(s),g=J(e,s,m),b=m==="update"?"update":m==="online"?"online":"",R=s.kind==="ble_tag"?s.ble_category==="phone"?e.t("devices.group_phone"):e.t("devices.group_ble_tag"):s.device_group==="custom"?e.t("common.custom"):s.device_group_name||e.t("common.unknown"),B=`/latter/devices/${encodeURIComponent(s.subentry_id)}`;return n`<tr @click=${_=>{if(!(_.defaultPrevented||_.button!==0||_.shiftKey||_.altKey||_.target?.closest?.("a, button, input, select"))&&!(typeof globalThis.getSelection=="function"&&String(globalThis.getSelection()?.toString()||"").trim()!=="")){if(_.metaKey||_.ctrlKey){globalThis.open?.(B,"_blank","noopener,noreferrer");return}e.switchSystemDevice(s.subentry_id)}}}>
+                ${U(A,s=>s.subentry_id,s=>{let b=I(s),f=J(e,s,b),_=b==="update"?"update":b==="online"?"online":"",D=s.kind==="ble_tag"?s.ble_category==="phone"?e.t("devices.group_phone"):e.t("devices.group_ble_tag"):s.device_group==="custom"?e.t("common.custom"):s.device_group_name||e.t("common.unknown"),B=`/latter/devices/${encodeURIComponent(s.subentry_id)}`;return n`<tr @click=${y=>{if(!(y.defaultPrevented||y.button!==0||y.shiftKey||y.altKey||y.target?.closest?.("a, button, input, select"))&&!(typeof globalThis.getSelection=="function"&&String(globalThis.getSelection()?.toString()||"").trim()!=="")){if(y.metaKey||y.ctrlKey){globalThis.open?.(B,"_blank","noopener,noreferrer");return}e.switchSystemDevice(s.subentry_id)}}}>
                       <th scope="row" class="col-name">
-                        <a href=${B} @click=${_=>{_.defaultPrevented||_.button!==0||_.metaKey||_.ctrlKey||_.shiftKey||_.altKey||(_.preventDefault(),_.stopPropagation(),e.switchSystemDevice(s.subentry_id))}}>${s.title}</a>
+                        <a href=${B} @click=${y=>{y.defaultPrevented||y.button!==0||y.metaKey||y.ctrlKey||y.shiftKey||y.altKey||(y.preventDefault(),y.stopPropagation(),e.switchSystemDevice(s.subentry_id))}}>${s.title}</a>
                       </th>
                       <td>${s.model_label||e.t("common.unknown")}</td>
                       <td>${s.area_label||e.t("common.unknown")}</td>
-                      <td>${R}</td>
-                      <td><span class="status-dot ${b}" aria-hidden="true"></span>${g}</td>
+                      <td>${D}</td>
+                      <td><span class="status-dot ${_}" aria-hidden="true"></span>${f}</td>
                       <td class="col-open"><span aria-hidden="true" class="col-open-chevron">›</span></td>
                     </tr>`})}
               </tbody>
             </table>
           </div>`:t.length?n`<p class="empty-state">
-              ${I?e.t("devices.empty_search"):e.t("devices.empty_filtered")}
+              ${$?e.t("devices.empty_search"):e.t("devices.empty_filtered")}
             </p>`:n`<div class="stack">
               <strong>${e.t("devices.empty_zero_title")}</strong>
               <p class="empty-state">${e.t("devices.empty_zero_body")}</p>
             </div>`})}
-  </section>`}function te(e){let t=e.state?.session?.sites||[],i=e.scopeContext.site_id,a=t.length>0?t:[{id:i||"primary",name:"Primary",is_default:!0}],d=(e.state?.system_devices||[]).length,p=(o,v)=>{o.defaultPrevented||o.button!==0||o.metaKey||o.ctrlKey||o.shiftKey||o.altKey||(o.preventDefault(),e.setSiteScope(v,!0))};return n`<section id="view-sites_overview" class="view-section">
+  </section>`}function te(e){let t=e.state?.session?.sites||[],a=e.scopeContext.site_id,i=t.length>0?t:[{id:a||"primary",name:"Primary",is_default:!0}],d=(e.state?.system_devices||[]).length,c=(o,u)=>{o.defaultPrevented||o.button!==0||o.metaKey||o.ctrlKey||o.shiftKey||o.altKey||(o.preventDefault(),e.setSiteScope(u,!0))};return n`<section id="view-sites_overview" class="view-section">
     ${L({id:"card-sites-console",title:e.t("view.sites_overview"),subtitle:e.t("sites.subtitle"),body:n`<div class="table-wrap" tabindex="0">
         <table class="data-table">
           <thead>
@@ -116,19 +116,19 @@ import{c as Y}from"./latter-studio-chunk-chunk-EN6HV6Q6.js";import{Ab as Q,Ca as
             </tr>
           </thead>
           <tbody>
-            ${a.map(o=>{let v=o.id===i,h=C(o.id,"/devices"),y=typeof o.device_count=="number"?K(o.device_count,e.hass,0):v?K(d,e.hass,0):"\u2014";return n`<tr
+            ${i.map(o=>{let u=o.id===a,p=C(o.id,"/devices"),g=typeof o.device_count=="number"?K(o.device_count,e.hass,0):u?K(d,e.hass,0):"\u2014";return n`<tr
                 data-site-id=${o.id}
-                @click=${c=>{c.target?.closest("a, button")||e.setSiteScope(o.id,!0)}}
+                @click=${v=>{v.target?.closest("a, button")||e.setSiteScope(o.id,!0)}}
               >
                 <th scope="row" class="col-name">
-                  <a href=${h} @click=${c=>p(c,o.id)}>
+                  <a href=${p} @click=${v=>c(v,o.id)}>
                     ${o.name||o.id}
                   </a>
                 </th>
                 <td><code>${o.id}</code></td>
-                <td>${y}</td>
+                <td>${g}</td>
                 <td>
-                  ${v?n`<span class="chip chip-primary">${e.t("sites.active_badge")}</span>`:l}
+                  ${u?n`<span class="chip chip-primary">${e.t("sites.active_badge")}</span>`:l}
                   ${o.is_default?n`<span class="chip">${e.t("sites.default_badge")}</span>`:l}
                 </td>
                 <td class="col-open">
@@ -144,22 +144,22 @@ import{c as Y}from"./latter-studio-chunk-chunk-EN6HV6Q6.js";import{Ab as Q,Ca as
           </tbody>
         </table>
       </div>`})}
-  </section>`}var ne={status:"idle",mod:null},re={status:"idle",mod:null};function V(e,t,i){return e.status!=="idle"||(e.status="loading",t().then(a=>{e.mod=a,e.status="ready",i.host.requestUpdate()}).catch(()=>{e.mod=null,e.status="error",i.host.requestUpdate()})),e}function se(e,t,i){return e.status==="error"?n`<div role="alert" class="alert alert-error">
+  </section>`}var ne={status:"idle",mod:null},re={status:"idle",mod:null};function V(e,t,a){return e.status!=="idle"||(e.status="loading",t().then(i=>{e.mod=i,e.status="ready",a.host.requestUpdate()}).catch(()=>{e.mod=null,e.status="error",a.host.requestUpdate()})),e}function se(e,t,a){return e.status==="error"?n`<div role="alert" class="alert alert-error">
       <div class="alert-body">
-        <span>${i.t("shell.chunk_load_failed")}</span>
+        <span>${a.t("shell.chunk_load_failed")}</span>
       </div>
       <div class="alert-actions">
         <button
           type="button"
           class="btn btn-secondary btn-compact"
-          @click=${()=>{e.status="idle",V(e,t,i),i.host.requestUpdate()}}
+          @click=${()=>{e.status="idle",V(e,t,a),a.host.requestUpdate()}}
         >
-          ${i.t("shell.retry")}
+          ${a.t("shell.retry")}
         </button>
       </div>
     </div>`:n`<div class="loading-state" role="status" data-lazy-view-loading="1">
-    ${i.t("shell.loading_view")}
-  </div>`}function S(e,t){let i=()=>import("./latter-studio-chunk-system-views-7NEJD7TK.js"),a=V(re,i,t);return a.status==="ready"&&a.mod?a.mod.renderSystemBundleView(e,t):se(a,i,t)}function w(e,t){let i=()=>import("./latter-studio-chunk-device-views-SC6DVWJ6.js"),a=V(ne,i,t);return a.status==="ready"&&a.mod?a.mod.renderDeviceBundleView(e,t):se(a,i,t)}function ie(e){if(e.currentScope==="sites"||e.currentViewId==="sites_overview")return te(e);if(e.currentScope==="system")switch(e.currentViewId){case"shared_entities":return S("system_shared",e);case"photos":return S("system_photos",e);case"remotes":return S("system_remotes",e);case"system_sync":return S("system_groups",e);case"area_tracking":return S("system_presence",e);case"system_tools":return S("system_tools",e);default:return S("system_overview",e)}let t=e.currentViewId;if(t==="discovered_devices")return w("devices_discovered",e);if(!e.deviceSelected||t==="select_device_prompt")return ee(e);switch(t){case"display":return w(e.deviceHasView("display")?"device_display":"device_overview",e);case"interface":return w(e.deviceHasView("interface")?"device_interface":"device_overview",e);case"audio_voice":return w(e.deviceHasView("audio_voice")?"device_audio":"device_overview",e);case"power":return w(e.deviceHasView("power")?"device_power":"device_overview",e);case"presence":return w(e.deviceHasView("presence")?"device_presence":"device_overview",e);case"system":return w(e.deviceHasView("system")?"device_system":"device_overview",e);default:return w("device_overview",e)}}var le=[{viewId:"system_overview",labelKey:"view.system_overview"},{viewId:"shared_entities",labelKey:"view.shared_entities"},{viewId:"photos",labelKey:"view.photos"},{viewId:"remotes",labelKey:"view.remotes"},{viewId:"system_sync",labelKey:"view.system_sync"},{viewId:"area_tracking",labelKey:"view.area_tracking"},{viewId:"system_tools",labelKey:"view.system_tools"}],ce=[{viewId:"dashboard",labelKey:"view.dashboard"},{viewId:"display",labelKey:"view.display",id:"nav-btn-display"},{viewId:"interface",labelKey:"view.interface",id:"nav-btn-interface"},{viewId:"audio_voice",labelKey:"view.audio_voice",id:"nav-btn-audio_voice"},{viewId:"power",labelKey:"view.power",id:"nav-btn-power"},{viewId:"presence",labelKey:"view.presence"},{viewId:"system",labelKey:"view.device_system"}],P=class extends H{static styles=Y;store;_narrow=!1;_dark=null;_showMenu=null;_route=null;_panel=null;_routeInitialized=!1;_lastRouteHeadingKey="";_lastLocaleSig="";_lastToastSeq=0;constructor(){super(),this.store=new Q(this),this.addController(this.store)}requestUpdate(t,i,a){super.requestUpdate(t,i,a),t===void 0&&this.store?.hasSubscribers&&this.store.notifySubscribers()}_upgradeProperty(t){if(Object.prototype.hasOwnProperty.call(this,t)){let i=this[t];delete this[t],this[t]=i}}connectedCallback(){this._upgradeProperty("hass"),this._upgradeProperty("narrow"),this._upgradeProperty("route"),this._upgradeProperty("panel"),this._routeInitialized?typeof globalThis.location?.pathname=="string"&&globalThis.location.pathname.startsWith("/latter")&&this._applyRoute({subscribe:!1}):(this._routeInitialized=!0,this._applyRoute({subscribe:!1})),super.connectedCallback()}disconnectedCallback(){this._lastToastSeq=0,super.disconnectedCallback()}_syncShowMenu(t){let i=this._narrow||t?.dockedSidebar==="always_hidden";this._showMenu!==i&&(this._showMenu=i,this.toggleAttribute("show-menu",i))}set hass(t){let i=!!t?.themes?.darkMode;this._dark!==i&&(this._dark=i,this.toggleAttribute("dark",i)),this._syncShowMenu(t);let a=t?.locale,d=`${a?.language??t?.language??""}|${a?.time_format??""}|${a?.number_format??""}|${a?.date_format??""}|${a?.first_weekday??""}|${a?.time_zone??""}|${t?.config?.time_zone??""}|${t?.config?.unit_system?.length??""}`,p=!!(this._lastLocaleSig&&this._lastLocaleSig!==d);this._lastLocaleSig=d,this.store.setHass(t),p&&this.requestUpdate()}get hass(){return this.store.hass}set narrow(t){let i=!!t;this._narrow!==i&&(this._narrow=i,this.toggleAttribute("narrow",i),this._syncShowMenu(this.store.hass))}get narrow(){return this._narrow}set panel(t){this._panel=t}get panel(){return this._panel}set route(t){let i=this._route?.path??null;this._route=t,this._routeInitialized&&t&&t.path!==i&&this._applyRoute()}get route(){return this._route}_applyRoute(t){this.store.applyRoute(this._route,t)}_href(t){return C(this.store.activeSiteId,t)}_onNavLinkClick(t,i){t.defaultPrevented||t.button!==0||t.metaKey||t.ctrlKey||t.shiftKey||t.altKey||(t.preventDefault(),i())}_onRootKeyDown(t){if(t.ctrlKey||t.metaKey||t.altKey||t.key==="Escape"||t.key==="Tab")return;let a=(typeof t.composedPath=="function"?t.composedPath():[])[0]??t.target;if(!a||typeof a.tagName!="string")return;let d=a.tagName.toUpperCase();(d==="INPUT"||d==="TEXTAREA"||d==="SELECT")&&t.stopPropagation()}_onMainFocusOut(t){let a=(typeof t.composedPath=="function"?t.composedPath():[])[0]??t.target;if(!a||typeof a.tagName!="string"||a.getAttribute("role")==="combobox")return;let d=a.tagName.toUpperCase();if(d==="TEXTAREA"){this.store.saves.flushAllPendingSettings();return}if(d==="INPUT"){let p=String(a.type||"text").toLowerCase();(p==="text"||p==="number"||p==="search"||p==="password"||p==="tel"||p==="url"||p==="email")&&this.store.saves.flushAllPendingSettings()}}updated(t){let i=this.renderRoot,a=i.getElementById("studio-toast"),d=this.store.toastSeq!==this._lastToastSeq;if(this._lastToastSeq=this.store.toastSeq,a&&typeof a.showPopover=="function")try{d&&a.matches(":popover-open")&&typeof a.hidePopover=="function"&&a.hidePopover(),a.matches(":popover-open")||a.showPopover()}catch{}let p=this.store.pageSubtitle?`${this.store.pageTitle} \u2014 ${this.store.pageSubtitle}`:this.store.pageTitle,o=p?`${p} \u2014 Latter Studio`:"Latter Studio";document.title!==o&&(document.title=o);let v=`${this.store.activeSiteId}|${this.store.currentScope}|${this.store.currentViewId}|${this.store.activeSubentryId}`;if(this._lastRouteHeadingKey&&this._lastRouteHeadingKey!==v){this.store.recordPoliteAnnouncementSilent(p);let h=i.activeElement,y=document.activeElement;(h&&(h.classList?.contains("nav-btn")||h.classList?.contains("nav-back-btn")||h.classList?.contains("scope-tab"))||!h&&(!y||y===document.body||y===this))&&!this.store.hasOpenModal&&i.getElementById("unified-page-title")?.focus?.({preventScroll:!0})}if(this._lastRouteHeadingKey=v,!this.store.hasOpenModal){let h=i.getElementById("studio-live-polite");h&&h.textContent!==this.store.politeAnnouncement&&(h.textContent=this.store.politeAnnouncement)}}_renderDeviceNav(){let t=this.store.activeSubentryId,i=encodeURIComponent(t),a=this.store.pageSubtitle||this.store.t("common.unknown"),d=this.store.state?.system_devices||[],p=ce.filter(o=>this.store.deviceHasView(o.viewId));return n`<nav
+    ${a.t("shell.loading_view")}
+  </div>`}function k(e,t){let a=()=>import("./latter-studio-chunk-system-views-66JG6QEJ.js"),i=V(re,a,t);return i.status==="ready"&&i.mod?i.mod.renderSystemBundleView(e,t):se(i,a,t)}function S(e,t){let a=()=>import("./latter-studio-chunk-device-views-ABP5VEZR.js"),i=V(ne,a,t);return i.status==="ready"&&i.mod?i.mod.renderDeviceBundleView(e,t):se(i,a,t)}function ie(e){if(e.currentScope==="sites"||e.currentViewId==="sites_overview")return te(e);if(e.currentScope==="system")switch(e.currentViewId){case"shared_entities":return k("system_shared",e);case"photos":return k("system_photos",e);case"remotes":return k("system_remotes",e);case"system_sync":return k("system_groups",e);case"area_tracking":return k("system_presence",e);case"system_tools":return k("system_tools",e);default:return k("system_overview",e)}let t=e.currentViewId;if(t==="discovered_devices")return S("devices_discovered",e);if(!e.deviceSelected||t==="select_device_prompt")return ee(e);switch(t){case"display":return S(e.deviceHasView("display")?"device_display":"device_overview",e);case"interface":return S(e.deviceHasView("interface")?"device_interface":"device_overview",e);case"audio_voice":return S(e.deviceHasView("audio_voice")?"device_audio":"device_overview",e);case"power":return S(e.deviceHasView("power")?"device_power":"device_overview",e);case"presence":return S(e.deviceHasView("presence")?"device_presence":"device_overview",e);case"system":return S(e.deviceHasView("system")?"device_system":"device_overview",e);default:return S("device_overview",e)}}var le=[{viewId:"system_overview",labelKey:"view.system_overview"},{viewId:"shared_entities",labelKey:"view.shared_entities"},{viewId:"photos",labelKey:"view.photos"},{viewId:"remotes",labelKey:"view.remotes"},{viewId:"system_sync",labelKey:"view.system_sync"},{viewId:"area_tracking",labelKey:"view.area_tracking"},{viewId:"system_tools",labelKey:"view.system_tools"}],ce=[{viewId:"dashboard",labelKey:"view.dashboard"},{viewId:"display",labelKey:"view.display",id:"nav-btn-display"},{viewId:"interface",labelKey:"view.interface",id:"nav-btn-interface"},{viewId:"audio_voice",labelKey:"view.audio_voice",id:"nav-btn-audio_voice"},{viewId:"power",labelKey:"view.power",id:"nav-btn-power"},{viewId:"presence",labelKey:"view.presence"},{viewId:"system",labelKey:"view.device_system"}],P=class extends H{static styles=Y;store;_narrow=!1;_dark=null;_showMenu=null;_route=null;_panel=null;_routeInitialized=!1;_lastRouteHeadingKey="";_lastLocaleSig="";_lastToastSeq=0;constructor(){super(),this.store=new Q(this),this.addController(this.store)}requestUpdate(t,a,i){super.requestUpdate(t,a,i),t===void 0&&this.store?.hasSubscribers&&this.store.notifySubscribers()}_upgradeProperty(t){if(Object.prototype.hasOwnProperty.call(this,t)){let a=this[t];delete this[t],this[t]=a}}connectedCallback(){this._upgradeProperty("hass"),this._upgradeProperty("narrow"),this._upgradeProperty("route"),this._upgradeProperty("panel"),this._routeInitialized?typeof globalThis.location?.pathname=="string"&&globalThis.location.pathname.startsWith("/latter")&&this._applyRoute({subscribe:!1}):(this._routeInitialized=!0,this._applyRoute({subscribe:!1})),super.connectedCallback()}disconnectedCallback(){this._lastToastSeq=0,super.disconnectedCallback()}_syncShowMenu(t){let a=this._narrow||t?.dockedSidebar==="always_hidden";this._showMenu!==a&&(this._showMenu=a,this.toggleAttribute("show-menu",a))}set hass(t){let a=!!t?.themes?.darkMode;this._dark!==a&&(this._dark=a,this.toggleAttribute("dark",a)),this._syncShowMenu(t);let i=t?.locale,d=`${i?.language??t?.language??""}|${i?.time_format??""}|${i?.number_format??""}|${i?.date_format??""}|${i?.first_weekday??""}|${i?.time_zone??""}|${t?.config?.time_zone??""}|${t?.config?.unit_system?.length??""}`,c=!!(this._lastLocaleSig&&this._lastLocaleSig!==d);this._lastLocaleSig=d,this.store.setHass(t),c&&this.requestUpdate()}get hass(){return this.store.hass}set narrow(t){let a=!!t;this._narrow!==a&&(this._narrow=a,this.toggleAttribute("narrow",a),this._syncShowMenu(this.store.hass))}get narrow(){return this._narrow}set panel(t){this._panel=t}get panel(){return this._panel}set route(t){let a=this._route?.path??null;this._route=t,this._routeInitialized&&t&&t.path!==a&&this._applyRoute()}get route(){return this._route}_applyRoute(t){this.store.applyRoute(this._route,t)}_href(t){return C(this.store.activeSiteId,t)}_onNavLinkClick(t,a){t.defaultPrevented||t.button!==0||t.metaKey||t.ctrlKey||t.shiftKey||t.altKey||(t.preventDefault(),a())}_onRootKeyDown(t){if(t.ctrlKey||t.metaKey||t.altKey||t.key==="Escape"||t.key==="Tab")return;let i=(typeof t.composedPath=="function"?t.composedPath():[])[0]??t.target;if(!i||typeof i.tagName!="string")return;let d=i.tagName.toUpperCase();(d==="INPUT"||d==="TEXTAREA"||d==="SELECT")&&t.stopPropagation()}_onMainFocusOut(t){let i=(typeof t.composedPath=="function"?t.composedPath():[])[0]??t.target;if(!i||typeof i.tagName!="string"||i.getAttribute("role")==="combobox")return;let d=i.tagName.toUpperCase();if(d==="TEXTAREA"){this.store.saves.flushAllPendingSettings();return}if(d==="INPUT"){let c=String(i.type||"text").toLowerCase();(c==="text"||c==="number"||c==="search"||c==="password"||c==="tel"||c==="url"||c==="email")&&this.store.saves.flushAllPendingSettings()}}updated(t){let a=this.renderRoot,i=a.getElementById("studio-toast"),d=this.store.toastSeq!==this._lastToastSeq;if(this._lastToastSeq=this.store.toastSeq,i&&typeof i.showPopover=="function")try{d&&i.matches(":popover-open")&&typeof i.hidePopover=="function"&&i.hidePopover(),i.matches(":popover-open")||i.showPopover()}catch{}let c=this.store.pageSubtitle?`${this.store.pageTitle} \u2014 ${this.store.pageSubtitle}`:this.store.pageTitle,o=c?`${c} \u2014 Latter Studio`:"Latter Studio";document.title!==o&&(document.title=o);let u=`${this.store.activeSiteId}|${this.store.currentScope}|${this.store.currentViewId}|${this.store.activeSubentryId}`;if(this._lastRouteHeadingKey&&this._lastRouteHeadingKey!==u){this.store.recordPoliteAnnouncementSilent(c);let p=a.activeElement,g=document.activeElement;(p&&(p.classList?.contains("nav-btn")||p.classList?.contains("nav-back-btn")||p.classList?.contains("scope-tab"))||!p&&(!g||g===document.body||g===this))&&!this.store.hasOpenModal&&a.getElementById("unified-page-title")?.focus?.({preventScroll:!0})}if(this._lastRouteHeadingKey=u,!this.store.hasOpenModal){let p=a.getElementById("studio-live-polite");p&&p.textContent!==this.store.politeAnnouncement&&(p.textContent=this.store.politeAnnouncement)}}_renderDeviceNav(){let t=this.store.activeSubentryId,a=encodeURIComponent(t),i=this.store.pageSubtitle||this.store.t("common.unknown"),d=this.store.state?.system_devices||[],c=ce.filter(o=>this.store.deviceHasView(o.viewId));return n`<nav
       id="nav-scope-device"
       aria-label=${this.store.t("nav.device_pages_label")}
       class="nav-list"
@@ -178,56 +178,56 @@ import{c as Y}from"./latter-studio-chunk-chunk-EN6HV6Q6.js";import{Ab as Q,Ca as
               id="nav-device-switcher"
               class="nav-device-switcher"
               aria-label=${this.store.t("nav.switch_device_aria")}
-              .value=${f(t)}
-              @change=${o=>{let v=o.currentTarget.value;v&&v!==this.store.activeSubentryId&&this.store.switchToSiblingDevice(v)}}
+              .value=${w(t)}
+              @change=${o=>{let u=o.currentTarget.value;u&&u!==this.store.activeSubentryId&&this.store.switchToSiblingDevice(u)}}
             >
-              ${d.map(o=>n`<option value=${o.subentry_id} .selected=${f(o.subentry_id===t)}>
+              ${d.map(o=>n`<option value=${o.subentry_id} .selected=${w(o.subentry_id===t)}>
                   ${o.title||o.device_slug||o.subentry_id}
                 </option>`)}
-            </select>`:n`<div id="nav-selected-device-label" class="nav-device-title">${a}</div>`}
+            </select>`:n`<div id="nav-selected-device-label" class="nav-device-title">${i}</div>`}
       </div>
-      ${p.map(o=>{let v=this.store.currentViewId===o.viewId,h=N[o.viewId];return n`<a
-          href=${this._href(`/devices/${i}/${h}`)}
+      ${c.map(o=>{let u=this.store.currentViewId===o.viewId,p=N[o.viewId];return n`<a
+          href=${this._href(`/devices/${a}/${p}`)}
           id=${o.id||l}
           data-view=${o.viewId}
-          aria-current=${v?"page":l}
-          @click=${y=>this._onNavLinkClick(y,()=>this.store.switchView(o.viewId))}
-          class="nav-btn ${v?"active":""}"
+          aria-current=${u?"page":l}
+          @click=${g=>this._onNavLinkClick(g,()=>this.store.switchView(o.viewId))}
+          class="nav-btn ${u?"active":""}"
         >
           <span>${this.store.t(o.labelKey)}</span>
         </a>`})}
-    </nav>`}_renderSidebar(){let t=this.store.currentScope==="device",i=this.store.currentScope==="sites",a=this.store.currentScope==="system",d=this.store.state?.session?.sites||[],p=d.length>1||i,o=(this.store.state?.system_devices||[]).length,v=(this.store.state?.discovered_latter_devices||[]).length,h=!this.store.deviceSelected||this.store.currentViewId==="select_device_prompt"||this.store.currentViewId==="discovered_devices",y=t&&h&&this.store.currentViewId!=="discovered_devices",c=t&&this.store.currentViewId==="discovered_devices";return n`<aside class="sidebar">
+    </nav>`}_renderSidebar(){let t=this.store.currentScope==="device",a=this.store.currentScope==="sites",i=this.store.currentScope==="system",d=this.store.state?.session?.sites||[],c=d.length>1||a,o=(this.store.state?.system_devices||[]).length,u=(this.store.state?.discovered_latter_devices||[]).length,p=!this.store.deviceSelected||this.store.currentViewId==="select_device_prompt"||this.store.currentViewId==="discovered_devices",g=t&&p&&this.store.currentViewId!=="discovered_devices",v=t&&this.store.currentViewId==="discovered_devices";return n`<aside class="sidebar">
       <nav aria-label=${this.store.t("nav.scope_label")} class="scope-tabs">
         <a
           id="tab-scope-device"
           href=${this._href("/devices")}
           aria-current=${t?"page":l}
-          @click=${u=>this._onNavLinkClick(u,()=>this.store.openDevicesLanding())}
+          @click=${r=>this._onNavLinkClick(r,()=>this.store.openDevicesLanding())}
           class="scope-tab ${t?"active":""}"
         >
           ${this.store.t("nav.devices")}
         </a>
-        ${p?n`<a
+        ${c?n`<a
               id="tab-scope-sites"
               href="/latter/sites"
-              aria-current=${i?"page":l}
-              @click=${u=>this._onNavLinkClick(u,()=>this.store.setScope("sites"))}
-              class="scope-tab ${i?"active":""}"
+              aria-current=${a?"page":l}
+              @click=${r=>this._onNavLinkClick(r,()=>this.store.setScope("sites"))}
+              class="scope-tab ${a?"active":""}"
             >
               ${this.store.t("nav.sites")}
             </a>`:l}
         <a
           id="tab-scope-system"
           href=${this._href("/system/overview")}
-          aria-current=${a?"page":l}
-          @click=${u=>this._onNavLinkClick(u,()=>this.store.setScope("system"))}
-          class="scope-tab ${a?"active":""}"
+          aria-current=${i?"page":l}
+          @click=${r=>this._onNavLinkClick(r,()=>this.store.setScope("system"))}
+          class="scope-tab ${i?"active":""}"
         >
           ${this.store.t("nav.system")}
         </a>
       </nav>
 
-      ${i?n`<nav
+      ${a?n`<nav
             id="nav-scope-sites"
             aria-label=${this.store.t("nav.sites_pages_label")}
             class="nav-list"
@@ -236,27 +236,27 @@ import{c as Y}from"./latter-studio-chunk-chunk-EN6HV6Q6.js";import{Ab as Q,Ca as
               href="/latter/sites"
               data-view="sites_overview"
               aria-current="page"
-              @click=${u=>this._onNavLinkClick(u,()=>this.store.setScope("sites"))}
+              @click=${r=>this._onNavLinkClick(r,()=>this.store.setScope("sites"))}
               class="nav-btn active"
             >
               <span>${this.store.t("view.sites_overview")}</span>
               <span class="nav-badge">${String(d.length||1)}</span>
             </a>
-          </nav>`:a?n`<nav
+          </nav>`:i?n`<nav
               id="nav-scope-system"
               aria-label=${this.store.t("nav.system_pages_label")}
               class="nav-list"
             >
-              ${le.map(u=>{let r=this.store.currentViewId===u.viewId,$=F[u.viewId];return n`<a
-                  href=${this._href(`/system/${$}`)}
-                  data-view=${u.viewId}
-                  aria-current=${r?"page":l}
-                  @click=${I=>this._onNavLinkClick(I,()=>this.store.switchView(u.viewId))}
-                  class="nav-btn ${r?"active":""}"
+              ${le.map(r=>{let h=this.store.currentViewId===r.viewId,m=F[r.viewId];return n`<a
+                  href=${this._href(`/system/${m}`)}
+                  data-view=${r.viewId}
+                  aria-current=${h?"page":l}
+                  @click=${$=>this._onNavLinkClick($,()=>this.store.switchView(r.viewId))}
+                  class="nav-btn ${h?"active":""}"
                 >
-                  <span>${this.store.t(u.labelKey)}</span>
+                  <span>${this.store.t(r.labelKey)}</span>
                 </a>`})}
-            </nav>`:h?n`<nav
+            </nav>`:p?n`<nav
                 id="nav-scope-devices-list"
                 aria-label=${this.store.t("nav.devices_list_label")}
                 class="nav-list"
@@ -264,9 +264,9 @@ import{c as Y}from"./latter-studio-chunk-chunk-EN6HV6Q6.js";import{Ab as Q,Ca as
                 <a
                   href=${this._href("/devices")}
                   data-view="select_device_prompt"
-                  aria-current=${y?"page":l}
-                  @click=${u=>this._onNavLinkClick(u,()=>this.store.openDevicesLanding())}
-                  class="nav-btn ${y?"active":""}"
+                  aria-current=${g?"page":l}
+                  @click=${r=>this._onNavLinkClick(r,()=>this.store.openDevicesLanding())}
+                  class="nav-btn ${g?"active":""}"
                 >
                   <span>${this.store.t("nav.managed")}</span>
                   <span id="nav-system-count" class="nav-badge">
@@ -276,26 +276,26 @@ import{c as Y}from"./latter-studio-chunk-chunk-EN6HV6Q6.js";import{Ab as Q,Ca as
                 <a
                   href=${this._href("/devices/discovered")}
                   data-view="discovered_devices"
-                  aria-current=${c?"page":l}
-                  @click=${u=>this._onNavLinkClick(u,()=>this.store.openDiscoveredDevices())}
-                  class="nav-btn ${c?"active":""}"
+                  aria-current=${v?"page":l}
+                  @click=${r=>this._onNavLinkClick(r,()=>this.store.openDiscoveredDevices())}
+                  class="nav-btn ${v?"active":""}"
                 >
                   <span>${this.store.t("nav.discovered")}</span>
-                  ${v>0?n`<span id="nav-discovered-count" class="nav-badge">
-                        ${String(v)}
+                  ${u>0?n`<span id="nav-discovered-count" class="nav-badge">
+                        ${String(u)}
                       </span>`:l}
                 </a>
               </nav>`:this._renderDeviceNav()}
-    </aside>`}render(){let t=this.store.state,i=this.store.loading&&!t&&!this.store.loadError&&!this.store.studioRevMismatch,a=!i&&this.store.currentScope==="device"&&this.store.deviceSelected&&this.store.deviceLoading,d=this.store.currentScope==="device"&&this.store.deviceSelected&&this.store.currentViewId!=="select_device_prompt"&&this.store.currentViewId!=="discovered_devices"&&t?.subentry_id!==this.store.activeSubentryId,p=(t?.system_devices||[]).find(r=>r.subentry_id===this.store.activeSubentryId),o=this.store.can("devices.operate")&&this.store.currentScope==="device"&&this.store.deviceSelected&&!this.store.deviceLoading&&!d&&this.store.currentViewId!=="select_device_prompt"&&this.store.currentViewId!=="discovered_devices"&&p?.is_online!==!1&&!!(t?.live?.fw_update_available&&t?.live?.fw_update_entity),v=t?.session?.sites||[],h=!!t?.session&&!this.store.can("system.write")&&!this.store.can("devices.write"),y=this.store.pageSubtitle,c=this.store.confirmModal,u=this.store.hasOpenModal;return n`<div
+    </aside>`}render(){let t=this.store.state,a=this.store.accessRestricted,i=!a&&this.store.loading&&!t&&!this.store.loadError&&!this.store.studioRevMismatch,d=!i&&this.store.currentScope==="device"&&this.store.deviceSelected&&this.store.deviceLoading,c=this.store.currentScope==="device"&&this.store.deviceSelected&&this.store.currentViewId!=="select_device_prompt"&&this.store.currentViewId!=="discovered_devices"&&t?.subentry_id!==this.store.activeSubentryId,o=(t?.system_devices||[]).find(m=>m.subentry_id===this.store.activeSubentryId),u=this.store.can("devices.operate")&&this.store.currentScope==="device"&&this.store.deviceSelected&&!this.store.deviceLoading&&!c&&this.store.currentViewId!=="select_device_prompt"&&this.store.currentViewId!=="discovered_devices"&&o?.is_online!==!1&&!!(t?.live?.fw_update_available&&t?.live?.fw_update_entity),p=t?.session?.sites||[],g=!!t?.session&&!this.store.can("system.write")&&!this.store.can("devices.write"),v=this.store.pageSubtitle,r=this.store.confirmModal,h=this.store.hasOpenModal;return n`<div
       id="studio-root"
-      @keydown=${r=>this._onRootKeyDown(r)}
+      @keydown=${m=>this._onRootKeyDown(m)}
       class="studio-root ${i?"is-loading":""}"
     >
       <a
         href="#main-content"
-        ?inert=${u}
+        ?inert=${h}
         class="skip-link"
-        @click=${r=>{r.preventDefault();let $=this.renderRoot;($.getElementById("unified-page-title")??$.getElementById("main-content"))?.focus()}}
+        @click=${m=>{m.preventDefault();let $=this.renderRoot;($.getElementById("unified-page-title")??$.getElementById("main-content"))?.focus()}}
       >
         ${this.store.t("shell.skip_to_main")}
       </a>
@@ -327,7 +327,7 @@ import{c as Y}from"./latter-studio-chunk-chunk-EN6HV6Q6.js";import{Ab as Q,Ca as
             </button>
           </div>`:l}
 
-      <header ?inert=${u} class="latter-top-titlebar">
+      <header ?inert=${h} class="latter-top-titlebar">
         <div class="titlebar-brand">
           <button
             type="button"
@@ -342,20 +342,20 @@ import{c as Y}from"./latter-studio-chunk-chunk-EN6HV6Q6.js";import{Ab as Q,Ca as
           <span class="titlebar-title">${this.store.t("shell.title")}</span>
         </div>
         <div class="titlebar-actions">
-          ${v.length>1?n`<select
+          ${p.length>1?n`<select
                 id="hdr-site-select"
                 aria-label=${this.store.t("shell.site_selector")}
-                .value=${f(this.store.scopeContext.site_id)}
-                @change=${r=>this.store.setSiteScope(r.currentTarget.value)}
+                .value=${w(this.store.scopeContext.site_id)}
+                @change=${m=>this.store.setSiteScope(m.currentTarget.value)}
               >
-                ${v.map(r=>n`<option
-                    value=${r.id}
-                    .selected=${f(r.id===this.store.scopeContext.site_id)}
+                ${p.map(m=>n`<option
+                    value=${m.id}
+                    .selected=${w(m.id===this.store.scopeContext.site_id)}
                   >
-                    ${r.name}
+                    ${m.name}
                   </option>`)}
               </select>`:l}
-          ${o?n`<button
+          ${u?n`<button
                 type="button"
                 id="hdr-update-pill"
                 @click=${()=>{this.store.entity.triggerHeaderFirmwareUpdate()}}
@@ -366,32 +366,58 @@ import{c as Y}from"./latter-studio-chunk-chunk-EN6HV6Q6.js";import{Ab as Q,Ca as
         </div>
       </header>
 
-      ${h?n`<div id="studio-readonly-banner" role="status" class="alert alert-info">
+      ${g&&!a?n`<div id="studio-readonly-banner" role="status" class="alert alert-info">
             ${this.store.t("session.read_only_hint")}
           </div>`:l}
 
-      <div ?inert=${u} class="app-shell">
+      ${a?n`<main id="main-content" tabindex="-1" class="main-area">
+            <div class="content-wrap">
+              <section id="studio-access-restricted" class="card">
+                <div class="card-header">
+                  <div class="card-heading">
+                    <h1 id="unified-page-title" tabindex="-1" class="card-title">
+                      ${this.store.t("shell.access_restricted_title")}
+                    </h1>
+                    <p class="card-subtitle">${this.store.t("shell.access_restricted_subtitle")}</p>
+                  </div>
+                </div>
+                <div class="card-content stack">
+                  <p>${this.store.t("shell.access_restricted_body")}</p>
+                  <div class="input-action-row">
+                    <button
+                      type="button"
+                      id="btn-retry-studio-access"
+                      @click=${()=>{this.store.refreshState()}}
+                      class="btn btn-secondary"
+                    >
+                      ${this.store.t("shell.check_access_again")}
+                    </button>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </main>`:n`<div ?inert=${h} class="app-shell">
         ${this._renderSidebar()}
 
         <main
           id="main-content"
           tabindex="-1"
-          aria-busy=${i||a||d&&!this.store.loadError?"true":l}
+          aria-busy=${i||d||c&&!this.store.loadError?"true":l}
           class="main-area"
-          @focusin=${r=>this.store.onMainFocusIn(r)}
-          @focusout=${r=>this._onMainFocusOut(r)}
+          @focusin=${m=>this.store.onMainFocusIn(m)}
+          @focusout=${m=>this._onMainFocusOut(m)}
         >
           <div class="content-wrap">
             <h1 id="unified-page-title" tabindex="-1" class="page-title">
               <span>${this.store.pageTitle}</span>
-              ${y?n`<span class="page-subtitle">${y}</span>`:l}
+              ${v?n`<span class="page-subtitle">${v}</span>`:l}
             </h1>
 
             ${i?n`<div id="studio-loading" class="loading-state">
                   ${this.store.t("shell.loading")}
                 </div>`:l}
 
-            ${(!t||d)&&this.store.loadError?n`<div id="studio-load-error" role="alert" class="alert alert-error">
+            ${(!t||c)&&this.store.loadError?n`<div id="studio-load-error" role="alert" class="alert alert-error">
                   <span id="studio-load-error-text">${this.store.loadError}</span>
                   <button
                     type="button"
@@ -402,15 +428,15 @@ import{c as Y}from"./latter-studio-chunk-chunk-EN6HV6Q6.js";import{Ab as Q,Ca as
                   </button>
                 </div>`:l}
 
-            ${a||d&&!this.store.loadError?n`<div id="studio-device-loading" class="loading-state">
+            ${d||c&&!this.store.loadError?n`<div id="studio-device-loading" class="loading-state">
                   ${this.store.t("shell.loading_device")}
-                </div>`:t&&!d?ie(this.store):l}
+                </div>`:t&&!c?ie(this.store):l}
           </div>
         </main>
-      </div>
+      </div>`}
 
       ${X(this.store)}
-      ${j({id:"latter-confirm-modal",open:c.open,title:c.title,consequence:c.consequence,blastRadiusCount:c.blastRadiusCount,blastRadiusLabel:c.blastRadiusLabel||void 0,confirmLabel:c.confirmLabel||this.store.t("action.confirm"),cancelLabel:c.cancelLabel||this.store.t("action.cancel"),danger:c.danger,busy:c.busy,errorMessage:this.store.modalError||void 0,politeText:this.store.politeAnnouncement,assertiveText:this.store.assertiveAnnouncement,confirmButtonId:"btn-confirm-modal-accept",onConfirm:()=>{this.store.runConfirmedAction()},onCancel:()=>this.store.closeConfirm(),onDownloadBackupFirst:c.onDownloadBackupFirst?()=>{c.onDownloadBackupFirst?.()}:null,overlay:this.store.localeOverlay})}
+      ${j({id:"latter-confirm-modal",open:r.open,title:r.title,consequence:r.consequence,blastRadiusCount:r.blastRadiusCount,blastRadiusLabel:r.blastRadiusLabel||void 0,confirmLabel:r.confirmLabel||this.store.t("action.confirm"),cancelLabel:r.cancelLabel||this.store.t("action.cancel"),danger:r.danger,busy:r.busy,errorMessage:this.store.modalError||void 0,politeText:this.store.politeAnnouncement,assertiveText:this.store.assertiveAnnouncement,confirmButtonId:"btn-confirm-modal-accept",onConfirm:()=>{this.store.runConfirmedAction()},onCancel:()=>this.store.closeConfirm(),onDownloadBackupFirst:r.onDownloadBackupFirst?()=>{r.onDownloadBackupFirst?.()}:null,overlay:this.store.localeOverlay})}
 
       ${this.store.toastMessage&&(!this.store.hasOpenModal||!this.store.toastIsError||this.store.toastBypassModal)?n`<div
             id="studio-toast"

@@ -17,6 +17,7 @@ STDLIB_LEAF_MODULES: Final[frozenset[str]] = frozenset(
         "config_defaults.py",
         "repairs_keys.py",
         "protocol_specs.py",
+        "mdi_pack.py",
         "protocol_codec.py",
         "protocol_policy.py",
         "protocol_shortcuts.py",

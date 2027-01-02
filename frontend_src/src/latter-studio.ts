@@ -486,8 +486,13 @@ export class LatterStudio extends LitElement {
 
   protected override render(): TemplateResult {
     const data = this.store.state;
+    const isAccessRestricted = this.store.accessRestricted;
     const isInitialLoading =
-      this.store.loading && !data && !this.store.loadError && !this.store.studioRevMismatch;
+      !isAccessRestricted &&
+      this.store.loading &&
+      !data &&
+      !this.store.loadError &&
+      !this.store.studioRevMismatch;
     const isDevicePendingPayload =
       !isInitialLoading &&
       this.store.currentScope === "device" &&
@@ -615,13 +620,41 @@ export class LatterStudio extends LitElement {
         </div>
       </header>
 
-      ${isReadOnlySession
+      ${isReadOnlySession && !isAccessRestricted
         ? html`<div id="studio-readonly-banner" role="status" class="alert alert-info">
             ${this.store.t("session.read_only_hint")}
           </div>`
         : nothing}
 
-      <div ?inert=${modalOpen} class="app-shell">
+      ${isAccessRestricted
+        ? html`<main id="main-content" tabindex="-1" class="main-area">
+            <div class="content-wrap">
+              <section id="studio-access-restricted" class="card">
+                <div class="card-header">
+                  <div class="card-heading">
+                    <h1 id="unified-page-title" tabindex="-1" class="card-title">
+                      ${this.store.t("shell.access_restricted_title")}
+                    </h1>
+                    <p class="card-subtitle">${this.store.t("shell.access_restricted_subtitle")}</p>
+                  </div>
+                </div>
+                <div class="card-content stack">
+                  <p>${this.store.t("shell.access_restricted_body")}</p>
+                  <div class="input-action-row">
+                    <button
+                      type="button"
+                      id="btn-retry-studio-access"
+                      @click=${() => void this.store.refreshState()}
+                      class="btn btn-secondary"
+                    >
+                      ${this.store.t("shell.check_access_again")}
+                    </button>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </main>`
+        : html`<div ?inert=${modalOpen} class="app-shell">
         ${this._renderSidebar()}
 
         <main
@@ -670,7 +703,7 @@ export class LatterStudio extends LitElement {
                 : nothing}
           </div>
         </main>
-      </div>
+      </div>`}
 
       ${renderStudioDialogs(this.store)}
       ${renderConfirmDialog({

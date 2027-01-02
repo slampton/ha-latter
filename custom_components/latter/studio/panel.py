@@ -107,7 +107,7 @@ async def async_register_studio_panel(hass: HomeAssistant) -> None:
             module_url=module_url,
             sidebar_title="Latter",
             sidebar_icon=sidebar_icon,
-            require_admin=True,
+            require_admin=False,
             embed_iframe=False,
             config_panel_domain=DOMAIN,
         )

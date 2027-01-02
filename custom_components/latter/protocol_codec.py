@@ -163,6 +163,311 @@ _ASCII_CTRL_TRANS: Final[dict[int, str]] = {
     _DEL_ORD: " ",
 }
 
+# Exact 280-codepoint glyph inventory baked into firmware text fonts (`modules/gui.yaml`)
+# and preserved by `latter_ui::sanitize_utf8_for_font()` (`include/ui_gfx.h`):
+#   - Printable ASCII (`U+0020..U+007E`)
+#   - Latin-1 Supplement (`U+00A1..U+00FF` excluding soft hyphen `U+00AD`)
+#   - Baked Central/Eastern European, Baltic, and Turkish Latin Extended-A subset
+#   - Baked typographic symbols (`U+2013`, `U+2014`, `U+2018`, `U+2019`, `U+201C`, `U+201D`,
+#     `U+2022`, `U+2026`, `U+20AC`, `U+2122`)
+_FIRMWARE_LATIN_EXT_A_CPS: Final[tuple[int, ...]] = (
+    0x0100, 0x0101, 0x0102, 0x0103, 0x0104, 0x0105, 0x0106, 0x0107,
+    0x010C, 0x010D, 0x010E, 0x010F, 0x0110, 0x0111, 0x0112, 0x0113,
+    0x0116, 0x0117, 0x0118, 0x0119, 0x011A, 0x011B, 0x011E, 0x011F,
+    0x012A, 0x012B, 0x012E, 0x012F, 0x0130, 0x0131, 0x0136, 0x0137,
+    0x0139, 0x013A, 0x013B, 0x013C, 0x013D, 0x013E, 0x0141, 0x0142,
+    0x0143, 0x0144, 0x0145, 0x0146, 0x0147, 0x0148, 0x014C, 0x014D,
+    0x0150, 0x0151, 0x0152, 0x0153, 0x0154, 0x0155, 0x0158, 0x0159,
+    0x015A, 0x015B, 0x015E, 0x015F, 0x0160, 0x0161, 0x0162, 0x0163,
+    0x0164, 0x0165, 0x016A, 0x016B, 0x016E, 0x016F, 0x0170, 0x0171,
+    0x0172, 0x0173, 0x0178, 0x0179, 0x017A, 0x017B, 0x017C, 0x017D,
+    0x017E,
+)
+_FIRMWARE_TYPOGRAPHIC_CPS: Final[tuple[int, ...]] = (
+    0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2026, 0x20AC, 0x2122,
+)
+FIRMWARE_BAKED_GLYPHS: Final[frozenset[str]] = frozenset(
+    chr(cp)
+    for cp in (
+        *range(0x0020, 0x007F),
+        *(c for c in range(0x00A1, 0x0100) if c != 0x00AD),
+        *_FIRMWARE_LATIN_EXT_A_CPS,
+        *_FIRMWARE_TYPOGRAPHIC_CPS,
+    )
+)
+
+# Zero-width / variation-selector codepoints stripped silently (matching `sanitize_utf8_for_font`).
+_SILENT_STRIP_CPS: Final[frozenset[int]] = frozenset(
+    {
+        0x00AD,
+        *range(0x200B, 0x2010),
+        *range(0x202A, 0x202F),
+        *range(0xFE00, 0xFE10),
+        0xFEFF,
+    }
+)
+
+# Punctuation & non-NFKD-decomposable Latin letters outside `FIRMWARE_BAKED_GLYPHS`.
+_DIRECT_CHAR_FALLBACKS: Final[dict[int, str]] = {
+    0x0126: "H",
+    0x0127: "h",
+    0x0138: "k",
+    0x0149: "n",
+    0x014A: "Ng",
+    0x014B: "ng",
+    0x017F: "s",
+    0x0180: "b",
+    0x0181: "B",
+    0x0187: "C",
+    0x0188: "c",
+    0x0189: "D",
+    0x018A: "D",
+    0x018F: "A",
+    0x0191: "F",
+    0x0192: "f",
+    0x0198: "K",
+    0x0199: "k",
+    0x019A: "l",
+    0x01A4: "P",
+    0x01A5: "p",
+    0x01AC: "T",
+    0x01AD: "t",
+    0x01B5: "Z",
+    0x01B6: "z",
+    0x023A: "A",
+    0x023B: "C",
+    0x023C: "c",
+    0x023D: "L",
+    0x0246: "E",
+    0x0247: "e",
+    0x0248: "J",
+    0x0249: "j",
+    0x024C: "R",
+    0x024D: "r",
+    0x024E: "Y",
+    0x024F: "y",
+    0x0259: "a",
+    0x02B9: "'",
+    0x02BB: "'",
+    0x02BC: "'",
+    0x1E9E: "SS",
+    0x2010: "-",
+    0x2011: "-",
+    0x2012: "-",
+    0x2015: "\u2014",
+    0x201A: "'",
+    0x201E: '"',
+    0x2032: "'",
+    0x2033: '"',
+    0x2039: "'",
+    0x203A: "'",
+    0x2212: "-",
+    0x3000: " ",
+    0x3001: ", ",
+    0x3002: ". ",
+    0x300C: '"',
+    0x300D: '"',
+    0x300E: '"',
+    0x300F: '"',
+    0x3010: "[",
+    0x3011: "]",
+    0x301C: "~",
+    0x30FB: " ",
+    0xFF5E: "~",
+}
+
+# Lowercase Cyrillic (`U+0400..U+04FF`: Russian, Ukrainian, Belarusian, Serbian, Macedonian,
+# Bulgarian, and common Turkic/Caucasian extensions) -> phonetic ASCII.
+_CYRILLIC_LOWER_MAP: Final[dict[int, str]] = {
+    0x0430: "a",
+    0x0431: "b",
+    0x0432: "v",
+    0x0433: "g",
+    0x0434: "d",
+    0x0435: "e",
+    0x0436: "zh",
+    0x0437: "z",
+    0x0438: "i",
+    0x0439: "y",
+    0x043A: "k",
+    0x043B: "l",
+    0x043C: "m",
+    0x043D: "n",
+    0x043E: "o",
+    0x043F: "p",
+    0x0440: "r",
+    0x0441: "s",
+    0x0442: "t",
+    0x0443: "u",
+    0x0444: "f",
+    0x0445: "kh",
+    0x0446: "ts",
+    0x0447: "ch",
+    0x0448: "sh",
+    0x0449: "shch",
+    0x044A: "",
+    0x044B: "y",
+    0x044C: "",
+    0x044D: "e",
+    0x044E: "yu",
+    0x044F: "ya",
+    0x0450: "e",
+    0x0451: "yo",
+    0x0452: "dj",
+    0x0453: "gj",
+    0x0454: "ye",
+    0x0455: "dz",
+    0x0456: "i",
+    0x0457: "yi",
+    0x0458: "j",
+    0x0459: "lj",
+    0x045A: "nj",
+    0x045B: "c",
+    0x045C: "kj",
+    0x045D: "i",
+    0x045E: "u",
+    0x045F: "dzh",
+    0x0463: "e",
+    0x0473: "f",
+    0x0475: "i",
+    0x0491: "g",
+    0x0493: "gh",
+    0x0497: "zh",
+    0x049B: "q",
+    0x04A3: "ng",
+    0x04AF: "u",
+    0x04B1: "u",
+    0x04BB: "h",
+    0x04D9: "a",
+    0x04E9: "o",
+}
+
+# Lowercase Greek (`U+0370..U+03FF`, ISO 843 / ELOT 743) -> phonetic ASCII.
+_GREEK_LOWER_MAP: Final[dict[int, str]] = {
+    0x03B1: "a",
+    0x03B2: "v",
+    0x03B3: "g",
+    0x03B4: "d",
+    0x03B5: "e",
+    0x03B6: "z",
+    0x03B7: "i",
+    0x03B8: "th",
+    0x03B9: "i",
+    0x03BA: "k",
+    0x03BB: "l",
+    0x03BC: "m",
+    0x03BD: "n",
+    0x03BE: "x",
+    0x03BF: "o",
+    0x03C0: "p",
+    0x03C1: "r",
+    0x03C2: "s",
+    0x03C3: "s",
+    0x03C4: "t",
+    0x03C5: "y",
+    0x03C6: "f",
+    0x03C7: "ch",
+    0x03C8: "ps",
+    0x03C9: "o",
+    0x03D0: "v",
+    0x03D1: "th",
+    0x03D5: "f",
+    0x03D6: "p",
+    0x03DC: "w",
+    0x03DD: "w",
+    0x03DF: "q",
+    0x03E1: "s",
+    0x03F0: "k",
+    0x03F1: "r",
+    0x03F2: "s",
+    0x03F3: "j",
+    0x03F5: "e",
+}
+
+# Hiragana base monographs (`U+3041..U+3096`; Katakana `U+30A1..U+30F6` folds via `- 0x60`) -> Hepburn.
+_HIRAGANA_MONOGRAPHS: Final[dict[int, str]] = {
+    0x3041: "a", 0x3042: "a", 0x3043: "i", 0x3044: "i", 0x3045: "u",
+    0x3046: "u", 0x3047: "e", 0x3048: "e", 0x3049: "o", 0x304A: "o",
+    0x304B: "ka", 0x304C: "ga", 0x304D: "ki", 0x304E: "gi", 0x304F: "ku",
+    0x3050: "gu", 0x3051: "ke", 0x3052: "ge", 0x3053: "ko", 0x3054: "go",
+    0x3055: "sa", 0x3056: "za", 0x3057: "shi", 0x3058: "ji", 0x3059: "su",
+    0x305A: "zu", 0x305B: "se", 0x305C: "ze", 0x305D: "so", 0x305E: "zo",
+    0x305F: "ta", 0x3060: "da", 0x3061: "chi", 0x3062: "ji", 0x3064: "tsu",
+    0x3065: "zu", 0x3066: "te", 0x3067: "de", 0x3068: "to", 0x3069: "do",
+    0x306A: "na", 0x306B: "ni", 0x306C: "nu", 0x306D: "ne", 0x306E: "no",
+    0x306F: "ha", 0x3070: "ba", 0x3071: "pa", 0x3072: "hi", 0x3073: "bi",
+    0x3074: "pi", 0x3075: "fu", 0x3076: "bu", 0x3077: "pu", 0x3078: "he",
+    0x3079: "be", 0x307A: "pe", 0x307B: "ho", 0x307C: "bo", 0x307D: "po",
+    0x307E: "ma", 0x307F: "mi", 0x3080: "mu", 0x3081: "me", 0x3082: "mo",
+    0x3083: "ya", 0x3084: "ya", 0x3085: "yu", 0x3086: "yu", 0x3087: "yo",
+    0x3088: "yo", 0x3089: "ra", 0x308A: "ri", 0x308B: "ru", 0x308C: "re",
+    0x308D: "ro", 0x308E: "wa", 0x308F: "wa", 0x3090: "i", 0x3091: "e",
+    0x3092: "o", 0x3093: "n", 0x3094: "vu", 0x3095: "ka", 0x3096: "ke",
+    0x30F7: "va", 0x30F8: "vi", 0x30F9: "ve", 0x30FA: "vo",
+}
+
+# Hiragana-normalized 2-kana yoon & modern loanword digraphs -> Hepburn.
+_HIRAGANA_DIGRAPHS: Final[dict[tuple[int, int], str]] = {
+    (0x304D, 0x3083): "kya", (0x304D, 0x3085): "kyu", (0x304D, 0x3087): "kyo",
+    (0x304E, 0x3083): "gya", (0x304E, 0x3085): "gyu", (0x304E, 0x3087): "gyo",
+    (0x3057, 0x3083): "sha", (0x3057, 0x3085): "shu", (0x3057, 0x3087): "sho",
+    (0x3057, 0x3047): "she",
+    (0x3058, 0x3083): "ja", (0x3058, 0x3085): "ju", (0x3058, 0x3087): "jo",
+    (0x3058, 0x3047): "je",
+    (0x3061, 0x3083): "cha", (0x3061, 0x3085): "chu", (0x3061, 0x3087): "cho",
+    (0x3061, 0x3047): "che",
+    (0x3062, 0x3083): "ja", (0x3062, 0x3085): "ju", (0x3062, 0x3087): "jo",
+    (0x306B, 0x3083): "nya", (0x306B, 0x3085): "nyu", (0x306B, 0x3087): "nyo",
+    (0x3072, 0x3083): "hya", (0x3072, 0x3085): "hyu", (0x3072, 0x3087): "hyo",
+    (0x3073, 0x3083): "bya", (0x3073, 0x3085): "byu", (0x3073, 0x3087): "byo",
+    (0x3074, 0x3083): "pya", (0x3074, 0x3085): "pyu", (0x3074, 0x3087): "pyo",
+    (0x307F, 0x3083): "mya", (0x307F, 0x3085): "myu", (0x307F, 0x3087): "myo",
+    (0x308A, 0x3083): "rya", (0x308A, 0x3085): "ryu", (0x308A, 0x3087): "ryo",
+    (0x3075, 0x3041): "fa", (0x3075, 0x3043): "fi", (0x3075, 0x3047): "fe",
+    (0x3075, 0x3049): "fo", (0x3075, 0x3085): "fyu",
+    (0x3066, 0x3043): "ti", (0x3067, 0x3043): "di",
+    (0x3068, 0x3045): "tu", (0x3069, 0x3045): "du",
+    (0x3066, 0x3085): "tyu", (0x3067, 0x3085): "dyu",
+    (0x3046, 0x3043): "wi", (0x3046, 0x3047): "we", (0x3046, 0x3049): "wo",
+    (0x3094, 0x3041): "va", (0x3094, 0x3043): "vi", (0x3094, 0x3047): "ve",
+    (0x3094, 0x3049): "vo",
+    (0x3064, 0x3041): "tsa", (0x3064, 0x3043): "tsi", (0x3064, 0x3047): "tse",
+    (0x3064, 0x3049): "tso",
+}
+
+_KANA_VOWELS: Final[frozenset[str]] = frozenset({"a", "e", "i", "o", "u"})
+
+# Revised Romanization of Korean (`U+AC00..U+D7A3`, `L/V/T` Jamo indices).
+_HANGUL_BASE: Final[int] = 0xAC00
+_HANGUL_END: Final[int] = 0xD7A3
+_HANGUL_V_COUNT: Final[int] = 21
+_HANGUL_T_COUNT: Final[int] = 28
+_HANGUL_VT_STRIDE: Final[int] = _HANGUL_V_COUNT * _HANGUL_T_COUNT
+
+_HANGUL_INITIALS: Final[tuple[str, ...]] = (
+    "g", "kk", "n", "d", "tt", "r", "m", "b", "pp", "s",
+    "ss", "", "j", "jj", "ch", "k", "t", "p", "h",
+)
+_HANGUL_MEDIALS: Final[tuple[str, ...]] = (
+    "a", "ae", "ya", "yae", "eo", "e", "yeo", "ye", "o", "wa", "wae",
+    "oe", "yo", "u", "wo", "we", "wi", "yu", "eu", "ui", "i",
+)
+_HANGUL_FINALS: Final[tuple[str, ...]] = (
+    "", "k", "k", "k", "n", "n", "n", "t", "l", "k", "m", "l", "l", "l",
+    "p", "l", "m", "p", "p", "t", "t", "ng", "t", "t", "k", "t", "p", "t",
+)
+_HANGUL_COMPAT_JAMO: Final[dict[int, str]] = {
+    0x3131: "g", 0x3132: "kk", 0x3134: "n", 0x3137: "d", 0x3138: "tt",
+    0x3139: "r", 0x3141: "m", 0x3142: "b", 0x3143: "pp", 0x3145: "s",
+    0x3146: "ss", 0x3147: "ng", 0x3148: "j", 0x3149: "jj", 0x314A: "ch",
+    0x314B: "k", 0x314C: "t", 0x314D: "p", 0x314E: "h",
+    0x314F: "a", 0x3150: "ae", 0x3151: "ya", 0x3152: "yae", 0x3153: "eo",
+    0x3154: "e", 0x3155: "yeo", 0x3156: "ye", 0x3157: "o", 0x3158: "wa",
+    0x3159: "wae", 0x315A: "oe", 0x315B: "yo", 0x315C: "u", 0x315D: "wo",
+    0x315E: "we", 0x315F: "wi", 0x3160: "yu", 0x3161: "eu", 0x3162: "ui",
+    0x3163: "i",
+}
+
 
 @contextlib.contextmanager
 def bind_proto_truncation_tracker(
@@ -309,13 +614,238 @@ def utf8_safe_truncate(s: str | None, max_bytes: int) -> str:
     return raw[:max_bytes].decode("utf-8", errors="ignore")
 
 
-def _is_control_or_sep_char(ch: str) -> bool:
-    code = ord(ch)
-    return code <= _CTRL_MAX_ORD or code == _DEL_ORD or unicodedata.category(ch) in ("Cc", "Zl", "Zp")
+def _is_upper_or_title_char(ch: str) -> bool:
+    return ch.isupper() or unicodedata.category(ch) == "Lt"
+
+
+def _apply_script_case(
+    latin_lower: str,
+    orig_ch: str,
+    next_ch: str | None,
+    prev_upper: bool,
+) -> str:
+    """Preserve uppercase / Titlecase digraph casing when transliterating Cyrillic and Greek."""
+    if not latin_lower or not _is_upper_or_title_char(orig_ch):
+        return latin_lower
+    if len(latin_lower) == 1:
+        return latin_lower.upper()
+    next_is_upper = next_ch is not None and _is_upper_or_title_char(next_ch)
+    next_is_lower = next_ch is not None and next_ch.islower()
+    if next_is_upper or (prev_upper and not next_is_lower):
+        return latin_lower.upper()
+    return f"{latin_lower[0].upper()}{latin_lower[1:]}"
+
+
+def _normalize_halfwidth_katakana(text: str) -> str:
+    """Fold halfwidth Katakana runs (`U+FF65..U+FF9F`) via NFKC without altering Latin-1 symbols."""
+    if not any(0xFF65 <= ord(c) <= 0xFF9F for c in text):
+        return text
+    out: list[str] = []
+    n = len(text)
+    idx = 0
+    while idx < n:
+        if 0xFF65 <= ord(text[idx]) <= 0xFF9F:
+            end = idx + 1
+            while end < n and 0xFF65 <= ord(text[end]) <= 0xFF9F:
+                end += 1
+            out.append(unicodedata.normalize("NFKC", text[idx:end]))
+            idx = end
+        else:
+            out.append(text[idx])
+            idx += 1
+    return "".join(out)
+
+
+def _to_hiragana_cp(cp: int) -> int:
+    return cp - 0x60 if 0x30A1 <= cp <= 0x30F6 else cp
+
+
+def _is_kana_run_cp(cp: int) -> bool:
+    return (
+        (0x3041 <= cp <= 0x3096)
+        or cp in (0x309D, 0x309E)
+        or (0x30A1 <= cp <= 0x30FA)
+        or cp in (0x30FC, 0x30FD, 0x30FE)
+    )
+
+
+_KANA_VOICE_HEADS: Final[dict[str, str]] = {
+    "k": "g",
+    "s": "z",
+    "t": "d",
+    "h": "b",
+    "f": "b",
+}
+
+
+def _voice_hepburn_syllable(syl: str) -> str:
+    if not syl:
+        return ""
+    if syl.startswith(("sh", "ch")):
+        return f"j{syl[2:]}"
+    if syl.startswith("ts"):
+        return f"z{syl[2:]}"
+    head = _KANA_VOICE_HEADS.get(syl[0], syl[0])
+    return f"{head}{syl[1:]}"
+
+
+def _peek_kana_syllable(text: str, pos: int, end: int) -> tuple[str, int]:
+    h0 = _to_hiragana_cp(ord(text[pos]))
+    if pos + 1 < end:
+        h1 = _to_hiragana_cp(ord(text[pos + 1]))
+        if (digraph := _HIRAGANA_DIGRAPHS.get((h0, h1))) is not None:
+            return digraph, 2
+    if (mono := _HIRAGANA_MONOGRAPHS.get(h0)) is not None:
+        return mono, 1
+    return "", 1
+
+
+def _consume_kana_run(text: str, start: int) -> tuple[str, int]:
+    """Transliterate a contiguous Hiragana/Katakana run starting at `start` into Hepburn Latin."""
+    n = len(text)
+    end = start
+    while end < n and _is_kana_run_cp(ord(text[end])):
+        end += 1
+    parts: list[str] = []
+    last_syl = ""
+    last_vowel = ""
+    pending_sokuon = False
+    idx = start
+    while idx < end:
+        cp = ord(text[idx])
+        h_cp = _to_hiragana_cp(cp)
+        if h_cp == 0x3063:
+            pending_sokuon = True
+            idx += 1
+            continue
+        if cp == 0x30FC:
+            parts.append(last_vowel if last_vowel else "-")
+            pending_sokuon = False
+            idx += 1
+            continue
+        if cp in (0x309D, 0x30FD, 0x309E, 0x30FE):
+            rep = _voice_hepburn_syllable(last_syl) if cp in (0x309E, 0x30FE) else last_syl
+            if rep:
+                parts.append(rep)
+                last_syl = rep
+                if rep[-1] in _KANA_VOWELS:
+                    last_vowel = rep[-1]
+            pending_sokuon = False
+            idx += 1
+            continue
+        syl, step = _peek_kana_syllable(text, idx, end)
+        if syl:
+            if pending_sokuon and syl[0] not in _KANA_VOWELS:
+                parts.append("t" if syl.startswith("ch") else syl[0])
+            parts.append(syl)
+            last_syl = syl
+            last_vowel = syl[-1] if syl[-1] in _KANA_VOWELS else ""
+        pending_sokuon = False
+        idx += step
+    return "".join(parts), end
+
+
+def _transliterate_hangul_cp(cp: int) -> str | None:
+    """Algorithmically decompose a Hangul syllable (`U+AC00..U+D7A3`) into Revised Romanization."""
+    if _HANGUL_BASE <= cp <= _HANGUL_END:
+        offset = cp - _HANGUL_BASE
+        l_idx = offset // _HANGUL_VT_STRIDE
+        v_idx = (offset % _HANGUL_VT_STRIDE) // _HANGUL_T_COUNT
+        t_idx = offset % _HANGUL_T_COUNT
+        return f"{_HANGUL_INITIALS[l_idx]}{_HANGUL_MEDIALS[v_idx]}{_HANGUL_FINALS[t_idx]}"
+    return _HANGUL_COMPAT_JAMO.get(cp)
+
+
+def _transliterate_cyrillic_or_greek(
+    ch: str,
+    next_ch: str | None,
+    prev_upper: bool,
+) -> str | None:
+    """Transliterate Cyrillic (`U+0400..U+04FF`) or monotonic/polytonic Greek (`U+0370..U+03FF`, `U+1F00..U+1FFF`)."""
+    low_cp = ord(ch.lower())
+    if (cyr := _CYRILLIC_LOWER_MAP.get(low_cp)) is not None:
+        return _apply_script_case(cyr, ch, next_ch, prev_upper)
+    if (grk := _GREEK_LOWER_MAP.get(low_cp)) is not None:
+        return _apply_script_case(grk, ch, next_ch, prev_upper)
+    cp = ord(ch)
+    if (0x0370 <= cp <= 0x052F) or (0x1F00 <= cp <= 0x1FFF):
+        nfkd = unicodedata.normalize("NFKD", ch)
+        base = "".join(c for c in nfkd if not unicodedata.category(c).startswith("M"))
+        if len(base) == 1:
+            b_low = ord(base.lower())
+            if (grk_b := _GREEK_LOWER_MAP.get(b_low)) is not None:
+                return _apply_script_case(grk_b, ch, next_ch, prev_upper)
+            if (cyr_b := _CYRILLIC_LOWER_MAP.get(b_low)) is not None:
+                return _apply_script_case(cyr_b, ch, next_ch, prev_upper)
+    return None
+
+
+def _transliterate_nfkd_latin_or_compat(ch: str) -> str | None:
+    """Fold unbaked Latin Extended-A/B/Additional & compatibility ligatures via NFKD mark stripping."""
+    nfkd = unicodedata.normalize("NFKD", ch)
+    if nfkd == ch:
+        return None
+    stripped = "".join(c for c in nfkd if not unicodedata.category(c).startswith("M"))
+    if not stripped:
+        return ""
+    mapped_parts = [_DIRECT_CHAR_FALLBACKS.get(ord(c), c) for c in stripped]
+    candidate = "".join(mapped_parts)
+    if all(c in FIRMWARE_BAKED_GLYPHS or c.isspace() for c in candidate):
+        return candidate
+    return None
+
+
+def _transliterate_non_kana_char(
+    ch: str,
+    next_ch: str | None,
+    prev_upper: bool,
+) -> str:
+    cp = ord(ch)
+    if cp in _SILENT_STRIP_CPS:
+        return ""
+    cat = unicodedata.category(ch)
+    if cp <= _CTRL_MAX_ORD or cp == _DEL_ORD or cat in ("Cc", "Zl", "Zp", "Zs"):
+        return " "
+    if cat.startswith(("M", "Cf")):
+        return ""
+    if ch in FIRMWARE_BAKED_GLYPHS:
+        return ch
+    if 0xFF01 <= cp <= 0xFF5E:
+        return chr(cp - 0xFEE0)
+    if (direct := _DIRECT_CHAR_FALLBACKS.get(cp)) is not None:
+        return direct
+    if (hangul := _transliterate_hangul_cp(cp)) is not None:
+        return hangul
+    if (cg := _transliterate_cyrillic_or_greek(ch, next_ch, prev_upper)) is not None:
+        return cg
+    if (folded := _transliterate_nfkd_latin_or_compat(ch)) is not None:
+        return folded
+    return ch
+
+
+def _clean_and_transliterate_non_ascii(raw_text: str) -> str:
+    """Normalize NFC, transliterate non-Latin scripts into firmware-baked glyphs, and collapse whitespace."""
+    composed = _normalize_halfwidth_katakana(unicodedata.normalize("NFC", raw_text))
+    out: list[str] = []
+    n = len(composed)
+    idx = 0
+    prev_upper = False
+    while idx < n:
+        ch = composed[idx]
+        if _is_kana_run_cp(ord(ch)):
+            kana_latin, idx = _consume_kana_run(composed, idx)
+            out.append(kana_latin)
+            prev_upper = False
+            continue
+        next_ch = composed[idx + 1] if idx + 1 < n else None
+        out.append(_transliterate_non_kana_char(ch, next_ch, prev_upper))
+        prev_upper = _is_upper_or_title_char(ch) if ch.isalpha() else False
+        idx += 1
+    return " ".join("".join(out).split())
 
 
 def clean_proto_text(val: object, max_bytes: int | None = None) -> str:
-    """Strip control/line-separator characters, collapse whitespace, and UTF-8-bound a JSON text value."""
+    """Sanitize control chars, transliterate non-Latin scripts to firmware glyphs, and enforce UTF-8 byte cap."""
     if val is None:
         return ""
     if isinstance(val, bool):
@@ -326,7 +856,7 @@ def clean_proto_text(val: object, max_bytes: int | None = None) -> str:
     if text.isascii():
         s = " ".join(text.translate(_ASCII_CTRL_TRANS).split())
     else:
-        s = " ".join("".join(" " if _is_control_or_sep_char(ch) else ch for ch in text).split())
+        s = _clean_and_transliterate_non_ascii(text)
     if max_bytes is not None and len(s.encode("utf-8")) > max_bytes:
         s = utf8_safe_truncate(s, max_bytes).rstrip()
     return s

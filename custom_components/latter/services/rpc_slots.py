@@ -240,6 +240,10 @@ async def async_push_browse_slots(
             hasattr(transport, "is_transport_unavailable")
             and transport.is_transport_unavailable()
         )
+        or (
+            hasattr(transport, "check_ota_quarantine")
+            and transport.check_ota_quarantine("latter_set_slots")
+        )
     ):
         return
 

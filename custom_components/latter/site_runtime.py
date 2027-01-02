@@ -46,12 +46,21 @@ class PhotoLibraryRuntime:
             self.loaded_root = None
 
 
+def build_site_media_budget(
+    *, total_ram_bytes: int | None = None, auto_detect: bool = True
+) -> MediaBudgetManager:
+    """Construct a host-RAM-adaptive `MediaBudgetManager` for a `SiteRuntime`."""
+    if total_ram_bytes is None and auto_detect:
+        return MediaBudgetManager()
+    return MediaBudgetManager(total_ram_bytes=total_ram_bytes)
+
+
 @dataclass(slots=True)
 class SiteRuntime:
     """Per-Site runtime container owned by `LatterDomainData.sites[site_id]`."""
 
     site_id: str = DEFAULT_SITE_ID
-    media_budget: MediaBudgetManager = field(default_factory=MediaBudgetManager)
+    media_budget: MediaBudgetManager = field(default_factory=build_site_media_budget)
     image_cache: ImageCacheStore = field(default_factory=ImageCacheStore)
     photo_library: PhotoLibraryRuntime = field(default_factory=PhotoLibraryRuntime)
     proto_truncations: ProtoTruncationTracker = field(

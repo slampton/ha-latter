@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import array
 import asyncio
+from collections import deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 import struct
@@ -48,6 +49,7 @@ _STREAMING_WAV_UNKNOWN_SIZE: Final[int] = 0xFFFFFFFF
 
 INTERCOM_RX_QUEUE_MAX: Final[int] = 6
 INTERCOM_TX_QUEUE_MAX: Final[int] = 8
+INTERCOM_MIX_JITTER_MAX_FRAMES: Final[int] = 4
 
 
 def pack_audio_frame(
@@ -202,7 +204,7 @@ class CallSession:
     ws_grace_unsubs: dict[str, Callable[[], None]] = field(default_factory=dict)
     doorbell_bridge: Any = None
     tx_seq: int = 0
-    mix_buffers: dict[str, bytes] = field(default_factory=dict)
+    mix_buffers: dict[str, deque[bytes]] = field(default_factory=dict)
     mixer_task: asyncio.Task[None] | None = None
 
     def cancel_ws_grace(self, subentry_id: str) -> None:

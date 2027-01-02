@@ -198,7 +198,9 @@ async def test_outdated_firmware_repair_non_blocking_and_auto_clearing(
         "proto_rev": str(old_proto),
         "min_proto_rev": str(MIN_PROTOCOL_REV),
     }
-    assert any(c.service.endswith("_latter_push_v1") for c in calls)
+    # OTA-Safe Quarantine suppresses Protocol v1 pushes while firmware_outdated is True
+    assert coord.transport.is_ota_quarantined is True
+    assert not any(c.service.endswith("_latter_push_v1") for c in calls)
 
     sys_section = build_system_section(hass, coord.subentry_id)
     assert sys_section["system_info"]["min_protocol_rev"] == MIN_PROTOCOL_REV
@@ -254,7 +256,10 @@ async def test_outdated_firmware_repair_non_blocking_and_auto_clearing(
             "proto_rev": SUPPORTED_PROTOCOL_REV,
         },
     )
+    await flush_debouncers(hass)
+    assert coord.transport.is_ota_quarantined is False
     assert (coord.firmware_outdated, coord.firmware_newer_than_integration) == (False, False)
+    assert any(c.service.endswith("_latter_push_v1") for c in calls)
     assert iss_reg.async_get_issue(DOMAIN, issue_id) is None
     assert iss_reg.async_get_issue(DOMAIN, newer_issue_id) is None
 

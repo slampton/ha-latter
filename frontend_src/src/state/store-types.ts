@@ -330,6 +330,7 @@ export interface StudioStoreContext {
   loading: boolean;
   loadError: string;
   studioRevMismatch: boolean;
+  accessRestricted: boolean;
   onWallpaperTokenChanged: (() => void) | null;
 
   toastMessage: string;
@@ -373,6 +374,9 @@ export interface StudioStoreContext {
   showDevicePin: boolean;
   showSystemPin: boolean;
   pinBusy: boolean;
+  rbacUserIdDraft: string;
+  rbacRoleDraft: "msp_admin" | "member" | "guest";
+  readonly rbacAreaScopeDraft: Set<string>;
   worldClockNewLabel: string;
   worldClockNewZone: string;
   worldClockRowKeys: string[];
@@ -491,6 +495,7 @@ export interface StudioStoreContext {
   clearHandoffTargets(): void;
   applySectionHandoff(scrollId?: string, highlightIds?: readonly string[]): void;
   handleStudioRevMismatch(): void;
+  handleUnauthorizedAccess(): void;
   announcePolite(message: string): void;
   recordPoliteAnnouncementSilent(message: string): string;
   announceAssertive(message: string): void;

@@ -18,6 +18,14 @@ export type StudioPermission =
   | "photos.write" | "intercom.test" | "security.admin" | "privacy.shielded";
 
 export type ActorRole = "msp_admin" | "admin" | "member" | "guest";
+export type StudioBindingRole = "msp_admin" | "member" | "guest";
+export interface StudioRoleBinding {
+  user_id: string;
+  role: StudioBindingRole;
+  site_scope: string;
+  area_scope: string[];
+}
+export interface HaUserChoice { id: string; name: string; }
 
 export interface StudioSiteInfo { id: string; name: string; is_default?: boolean; device_count?: number; }
 export interface StudioSessionInfo { role: ActorRole; permissions: StudioPermission[]; sites: StudioSiteInfo[]; active_site_id: string; }
@@ -128,6 +136,7 @@ interface EntityCatalog {
   weathers?: CatalogChoice[];
   calendars?: CatalogChoice[];
   persons?: CatalogChoice[];
+  ha_users?: HaUserChoice[];
   tts_engines?: CatalogChoice[];
   shortcut_entities?: ShortcutEntityOption[];
   illuminance_sensors?: AreaIlluminanceSensorChoice[];
@@ -267,6 +276,8 @@ export interface SystemConfig {
   ble_max_radius_m?: number;
   ble_max_velocity_mps?: number;
   ble_away_timeout_s?: number;
+  lan_media_base_url?: string;
+  studio_role_bindings?: StudioRoleBinding[];
 }
 
 export interface DeviceConfig {

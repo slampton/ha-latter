@@ -10,6 +10,7 @@ import {
 import { PROTOCOL_LIMITS, STUDIO_LIMITS, STUDIO_REV } from "../constants.js";
 import { focusSafe, html, live, nothing, type TemplateResult } from "../lib/lit.js";
 import type { StudioStore } from "../state/store.js";
+import type { StudioBindingRole, StudioRoleBinding } from "../types.js";
 import { formatCatalogEntityLabel } from "../utils/format.js";
 
 const DOCS_URL = "https://github.com/slampton/ha-latter";
@@ -45,7 +46,54 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
   const annTitleErr = store.fieldErrors["ann-title"] || "";
   const annMessageErr = store.fieldErrors["ann-message"] || "";
   const sysPinErr = store.fieldErrors["sys-security-pin-input"] || "";
+  const lanUrlErr = store.fieldErrors["sys-lan-media-base-url"] || "";
+  const rbacErr = store.fieldErrors["rbac-user-id-input"] || "";
   const hasSystemPin = store.hasSystemSecurityPin;
+  const isFullHaAdmin = !data?.session || data.session.role === "admin";
+  const canEditPerimeterOverrides = canAdminSecurity && isFullHaAdmin;
+  const roleBindings: ReadonlyArray<StudioRoleBinding> = data?.system_config?.studio_role_bindings || [];
+  const haUsers = data?.catalog?.ha_users || [];
+  const catalogAreas = data?.catalog?.areas || [];
+  const haUserNameById = new Map(haUsers.map((u) => [u.id, u.name]));
+  const areaNameById = new Map(catalogAreas.map((a) => [a.id, a.name]));
+  const unboundHaUsers = haUsers.filter((u) => !roleBindings.some((b) => b.user_id === u.id));
+
+  const formatBindingRole = (role: StudioBindingRole): string =>
+    role === "msp_admin"
+      ? store.t("tools_sys.rbac_role_site_operator")
+      : role === "guest"
+        ? store.t("tools_sys.rbac_role_guest")
+        : store.t("tools_sys.rbac_role_member");
+
+  const commitRoleBindings = (nextBindings: StudioRoleBinding[]): void => {
+    store.entity.stageSystemSetting("studio_role_bindings", nextBindings, "rbac-user-id-input", 0);
+    void store.entity.flushSystemSettings();
+  };
+
+  const addRoleBinding = (): void => {
+    const uid = store.rbacUserIdDraft.trim();
+    if (!uid) {
+      store.setFieldError("rbac-user-id-input", store.t("tools_sys.rbac_user_required"));
+      return;
+    }
+    if (roleBindings.some((b) => b.user_id === uid)) {
+      store.setFieldError("rbac-user-id-input", store.t("tools_sys.rbac_user_duplicate"));
+      return;
+    }
+    store.clearFieldError("rbac-user-id-input");
+    const validAreas = new Set(catalogAreas.map((a) => a.id));
+    const areaScope = Array.from(store.rbacAreaScopeDraft).filter((id) => validAreas.has(id));
+    const nextEntry: StudioRoleBinding = {
+      user_id: uid,
+      role: store.rbacRoleDraft,
+      site_scope: store.scopeContext.site_id || "primary",
+      area_scope: areaScope,
+    };
+    store.rbacUserIdDraft = "";
+    store.rbacAreaScopeDraft.clear();
+    commitRoleBindings([...roleBindings, nextEntry]);
+    store.host.requestUpdate();
+  };
   const isBroadcast = store.announceMode === "broadcast";
   const effectiveAnnounceTarget =
     isBroadcast && store.announceTarget !== "all" && store.announceTarget !== "occupied_areas"
@@ -433,7 +481,207 @@ export function renderSystemToolsView(store: StudioStore): TemplateResult {
               label: store.t("tools_sys.signing_key_label"),
               description: store.t("tools_sys.signing_key_desc"),
               control: html`<button type="button" id="btn-rotate-signing-key" ?disabled=${!canAdminSecurity} @click=${() => store.tools.requestRotateSigningKey()} class="btn btn-secondary btn-compact">${store.t("tools_sys.rotate_signing_key")}</button>`,
-            })}`,
+            })}
+            ${renderSettingsRow({
+              forId: "sys-lan-media-base-url",
+              label: store.t("tools_sys.lan_base_url_label"),
+              description: store.t("tools_sys.lan_base_url_desc"),
+              stacked: true,
+              control: html`<div class="input-action-row">
+                <input
+                  type="url"
+                  id="sys-lan-media-base-url"
+                  ?disabled=${!canEditPerimeterOverrides}
+                  maxlength=${String(STUDIO_LIMITS.lan_media_base_url_max_len)}
+                  aria-invalid=${lanUrlErr ? "true" : nothing}
+                  aria-describedby=${lanUrlErr ? "sys-lan-media-base-url-error" : nothing}
+                  placeholder=${store.t("tools_sys.lan_base_url_placeholder")}
+                  .value=${focusSafe(data?.system_config?.lan_media_base_url || "")}
+                  @input=${() => {
+                    if (store.fieldErrors["sys-lan-media-base-url"]) {
+                      store.clearFieldError("sys-lan-media-base-url");
+                    }
+                  }}
+                  @change=${(ev: Event) => {
+                    const nextVal = (ev.currentTarget as HTMLInputElement).value.trim();
+                    store.entity.stageSystemSetting(
+                      "lan_media_base_url",
+                      nextVal,
+                      "sys-lan-media-base-url",
+                    );
+                  }}
+                />
+              </div>
+              ${lanUrlErr ? html`<span id="sys-lan-media-base-url-error" class="field-error-text">${lanUrlErr}</span>` : nothing}`,
+            })}
+            ${isFullHaAdmin
+              ? renderSettingsRow({
+                  forId: "rbac-user-id-input",
+                  label: store.t("tools_sys.rbac_label"),
+                  description: store.t("tools_sys.rbac_desc"),
+                  stacked: true,
+                  control: html`<div id="rbac-bindings-section" class="stack">
+                    ${roleBindings.length > 0
+                      ? html`<div id="rbac-bindings-list" class="stack">
+                          ${roleBindings.map((b) => {
+                            const userName = haUserNameById.get(b.user_id);
+                            const userLabel =
+                              userName && userName !== b.user_id
+                                ? `${userName} (${b.user_id})`
+                                : b.user_id;
+                            const areaLabel = b.area_scope?.length
+                              ? b.area_scope.map((aid) => areaNameById.get(aid) || aid).join(", ")
+                              : store.t("tools_sys.rbac_all_areas");
+                            return html`<div class="input-action-row" data-user-id=${b.user_id}>
+                              <strong>${userLabel}</strong>
+                              <span class="chip chip-primary">${formatBindingRole(b.role)}</span>
+                              <span class="chip">${areaLabel}</span>
+                              <button
+                                type="button"
+                                ?disabled=${!canEditPerimeterOverrides}
+                                aria-label=${store.t("action.remove_item", { item: userLabel })}
+                                @click=${() =>
+                                  commitRoleBindings(
+                                    roleBindings.filter((x) => x.user_id !== b.user_id),
+                                  )}
+                                class="btn btn-text btn-compact"
+                              >
+                                ${store.t("action.delete")}
+                              </button>
+                            </div>`;
+                          })}
+                        </div>`
+                      : html`<div id="rbac-bindings-empty" class="empty-state">
+                          ${store.t("tools_sys.rbac_empty")}
+                        </div>`}
+                    <div class="input-action-row">
+                      ${unboundHaUsers.length > 0
+                        ? html`<select
+                            id="rbac-user-select"
+                            aria-label=${store.t("tools_sys.rbac_user_select_aria")}
+                            ?disabled=${!canEditPerimeterOverrides ||
+                            roleBindings.length >= STUDIO_LIMITS.studio_role_bindings_max}
+                            .value=${live(
+                              unboundHaUsers.some((u) => u.id === store.rbacUserIdDraft)
+                                ? store.rbacUserIdDraft
+                                : "",
+                            )}
+                            @change=${(ev: Event) => {
+                              store.rbacUserIdDraft = (ev.currentTarget as HTMLSelectElement).value;
+                              if (store.fieldErrors["rbac-user-id-input"]) {
+                                store.clearFieldError("rbac-user-id-input");
+                              }
+                              store.host.requestUpdate();
+                            }}
+                          >
+                            <option
+                              value=""
+                              .selected=${live(
+                                !unboundHaUsers.some((u) => u.id === store.rbacUserIdDraft),
+                              )}
+                            >
+                              ${store.t("tools_sys.rbac_choose_ha_user")}
+                            </option>
+                            ${unboundHaUsers.map(
+                              (u) => html`<option
+                                value=${u.id}
+                                .selected=${live(u.id === store.rbacUserIdDraft)}
+                              >
+                                ${u.name} (${u.id})
+                              </option>`,
+                            )}
+                          </select>`
+                        : nothing}
+                      <input
+                        type="text"
+                        id="rbac-user-id-input"
+                        ?disabled=${!canEditPerimeterOverrides ||
+                        roleBindings.length >= STUDIO_LIMITS.studio_role_bindings_max}
+                        maxlength=${String(STUDIO_LIMITS.studio_user_id_max_len)}
+                        aria-label=${store.t("tools_sys.rbac_user_id_label")}
+                        aria-invalid=${rbacErr ? "true" : nothing}
+                        aria-describedby=${rbacErr ? "rbac-user-id-error" : nothing}
+                        placeholder=${store.t("tools_sys.rbac_user_id_placeholder")}
+                        .value=${focusSafe(store.rbacUserIdDraft)}
+                        @input=${(ev: Event) => {
+                          if (store.fieldErrors["rbac-user-id-input"]) {
+                            store.clearFieldError("rbac-user-id-input");
+                          }
+                          store.rbacUserIdDraft = (ev.currentTarget as HTMLInputElement).value;
+                          store.host.requestUpdate();
+                        }}
+                      />
+                      <select
+                        id="rbac-role-select"
+                        aria-label=${store.t("tools_sys.rbac_role_label")}
+                        ?disabled=${!canEditPerimeterOverrides ||
+                        roleBindings.length >= STUDIO_LIMITS.studio_role_bindings_max}
+                        .value=${live(store.rbacRoleDraft)}
+                        @change=${(ev: Event) => {
+                          store.rbacRoleDraft = (ev.currentTarget as HTMLSelectElement)
+                            .value as StudioBindingRole;
+                          store.host.requestUpdate();
+                        }}
+                      >
+                        <option value="member" .selected=${live(store.rbacRoleDraft === "member")}>
+                          ${store.t("tools_sys.rbac_role_member")}
+                        </option>
+                        <option value="guest" .selected=${live(store.rbacRoleDraft === "guest")}>
+                          ${store.t("tools_sys.rbac_role_guest")}
+                        </option>
+                        <option
+                          value="msp_admin"
+                          .selected=${live(store.rbacRoleDraft === "msp_admin")}
+                        >
+                          ${store.t("tools_sys.rbac_role_site_operator")}
+                        </option>
+                      </select>
+                      <button
+                        type="button"
+                        ?disabled=${!canEditPerimeterOverrides ||
+                        roleBindings.length >= STUDIO_LIMITS.studio_role_bindings_max ||
+                        !store.rbacUserIdDraft.trim()}
+                        id="btn-add-role-binding"
+                        @click=${addRoleBinding}
+                        class="btn btn-secondary btn-compact"
+                      >
+                        ${store.t("tools_sys.rbac_add_btn")}
+                      </button>
+                    </div>
+                    ${catalogAreas.length > 0
+                      ? html`<div
+                          role="group"
+                          aria-label=${store.t("tools_sys.rbac_area_scope_label")}
+                          class="input-action-row"
+                        >
+                          ${catalogAreas.map((a) => {
+                            const selected = store.rbacAreaScopeDraft.has(a.id);
+                            return html`<button
+                              type="button"
+                              aria-pressed=${String(selected)}
+                              ?disabled=${!canEditPerimeterOverrides ||
+                              roleBindings.length >= STUDIO_LIMITS.studio_role_bindings_max}
+                              @click=${() => {
+                                if (store.rbacAreaScopeDraft.has(a.id)) {
+                                  store.rbacAreaScopeDraft.delete(a.id);
+                                } else {
+                                  store.rbacAreaScopeDraft.add(a.id);
+                                }
+                                store.host.requestUpdate();
+                              }}
+                              class="btn btn-compact ${selected ? "btn-primary" : "btn-secondary"}"
+                            >
+                              ${a.name}
+                            </button>`;
+                          })}
+                        </div>`
+                      : nothing}
+                    ${rbacErr
+                      ? html`<span id="rbac-user-id-error" class="field-error-text">${rbacErr}</span>`
+                      : nothing}
+                  </div>`,
+                })
+              : nothing}`,
         })}
 
         ${renderCard({

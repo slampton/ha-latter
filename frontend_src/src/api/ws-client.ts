@@ -37,6 +37,10 @@ export function isStudioRevMismatchError(err: unknown): boolean {
   return Boolean(err && typeof err === "object" && String((err as WsErrorLike).code || "") === "studio_rev_mismatch");
 }
 
+export function isUnauthorizedWsError(err: unknown): boolean {
+  return Boolean(err && typeof err === "object" && String((err as WsErrorLike).code || "") === "unauthorized");
+}
+
 export function isConflictError(err: unknown): boolean {
   return Boolean(err && typeof err === "object" && String((err as WsErrorLike).code || "") === "conflict");
 }

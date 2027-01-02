@@ -33,7 +33,9 @@ from custom_components.latter.const import (
     SUBENTRY_BLE_TAG,
     SUBENTRY_DEVICE,
     SUPPORTED_PROTOCOL_REV,
+    derive_device_beacon_minor,
     derive_device_beacon_uuid,
+    derive_site_beacon_major,
 )
 from custom_components.latter.hub_registry import get_global_config
 from custom_components.latter.presence import ble_fabric as ble_fabric_mod
@@ -829,17 +831,18 @@ async def test_derive_device_beacon_uuid_rotation_and_override_precedence(
 
     d1 = derive_device_beacon_uuid(sys_uuid_a, "AA:BB:CC:DD:EE:01")
     assert d1 == derive_device_beacon_uuid(sys_uuid_a.lower(), "  aa:bb:cc:dd:ee:01 ")
-    assert d1 == d1.upper() and len(d1) == 36
-    assert d1 not in (
-        sys_uuid_a,
-        derive_device_beacon_uuid(sys_uuid_a, "AA:BB:CC:DD:EE:02"),
-        derive_device_beacon_uuid(sys_uuid_b, "AA:BB:CC:DD:EE:01"),
+    assert d1 == d1.upper() == sys_uuid_a.upper() and len(d1) == 36
+    assert d1 == derive_device_beacon_uuid(sys_uuid_a, "AA:BB:CC:DD:EE:02")
+    assert d1 != derive_device_beacon_uuid(sys_uuid_b, "AA:BB:CC:DD:EE:01")
+    assert derive_site_beacon_major("primary") == 1
+    assert derive_device_beacon_minor("AA:BB:CC:DD:EE:01") != derive_device_beacon_minor(
+        "AA:BB:CC:DD:EE:02"
     )
     for raw_sys, seed, expected in (
         ("", "aa:bb:cc:dd:ee:01", DEFAULT_BLE_BEACON_UUID),
         (DEFAULT_BLE_BEACON_UUID, "aa:bb:cc:dd:ee:01", DEFAULT_BLE_BEACON_UUID),
         (DEFAULT_BLE_BEACON_UUID.lower().replace("-", ""), "aa:bb:cc:dd:ee:01", DEFAULT_BLE_BEACON_UUID),
-        ("not-a-valid-uuid", "aa:bb:cc:dd:ee:01", "NOT-A-VALID-UUID"),
+        ("not-a-valid-uuid", "aa:bb:cc:dd:ee:01", DEFAULT_BLE_BEACON_UUID),
         (sys_uuid_a, "   ", sys_uuid_a.upper()),
     ):
         assert derive_device_beacon_uuid(raw_sys, seed) == expected
@@ -933,7 +936,9 @@ async def test_derive_device_beacon_uuid_rotation_and_override_precedence(
 
     assert c1.presence.ble_beacon_uuid == derive_device_beacon_uuid(sys_uuid_a, mac_1)
     assert c2.presence.ble_beacon_uuid == derive_device_beacon_uuid(sys_uuid_a, mac_2)
-    assert c1.presence.ble_beacon_uuid != c2.presence.ble_beacon_uuid
+    assert c1.presence.ble_beacon_uuid == c2.presence.ble_beacon_uuid == sys_uuid_a.upper()
+    assert c1.presence.ble_beacon_major == c2.presence.ble_beacon_major == 1
+    assert c1.presence.ble_beacon_minor != c2.presence.ble_beacon_minor
     assert c3.presence.ble_beacon_uuid == explicit_override_uuid
     assert c_tag.presence.ble_beacon_uuid == sys_uuid_a
     assert (
@@ -944,8 +949,16 @@ async def test_derive_device_beacon_uuid_rotation_and_override_precedence(
         c2.presence.ble_tracker is not None
         and c2.presence.ble_tracker.beacon_uuid == c2.presence.ble_beacon_uuid
     )
-    assert calls_p1[-1].data["uuid"] == c1.presence.ble_beacon_uuid
-    assert calls_p2[-1].data["uuid"] == c2.presence.ble_beacon_uuid
+    assert calls_p1[-1].data == {
+        "uuid": c1.presence.ble_beacon_uuid,
+        "major": 1,
+        "minor": c1.presence.ble_beacon_minor,
+    }
+    assert calls_p2[-1].data == {
+        "uuid": c2.presence.ble_beacon_uuid,
+        "major": 1,
+        "minor": c2.presence.ble_beacon_minor,
+    }
 
     await c1.prefs.async_handle_device_hello(
         "77",
@@ -1161,6 +1174,8 @@ async def test_identical_s3_and_consecutive_4mac_batch_foreign_mac_exclusion(
     mac_a, ble_a = "aa:bb:cc:dd:ee:00", "AA:BB:CC:DD:EE:02"
     mac_b, ble_b = "aa:bb:cc:dd:ee:04", "AA:BB:CC:DD:EE:06"
     uuid_a, uuid_b = derive_device_beacon_uuid(sys_uuid, mac_a), derive_device_beacon_uuid(sys_uuid, mac_b)
+    minor_a = derive_device_beacon_minor(mac_a)
+    minor_b = derive_device_beacon_minor(mac_b, reserved_minors={minor_a})
     esp_a, _ = make_esphome_device(
         hass, slug="batch_pocket_a", mac=mac_a, name="Batch A", area_id="living_room"
     )
@@ -1172,7 +1187,9 @@ async def test_identical_s3_and_consecutive_4mac_batch_foreign_mac_exclusion(
         device_slug="batch_pocket_a",
         on_area_detected=lambda _a, _s: None,
         esphome_device_id=esp_a.id,
-        manifest_beacon={"uuid": uuid_a, "major": 1, "minor": 1},
+        manifest_beacon={"uuid": uuid_a, "major": 1, "minor": minor_a},
+        expected_major=1,
+        expected_minor=minor_a,
     )
     tracker_b = LatterNativeBleTracker(
         hass,
@@ -1180,7 +1197,9 @@ async def test_identical_s3_and_consecutive_4mac_batch_foreign_mac_exclusion(
         device_slug="batch_pocket_b",
         on_area_detected=lambda _a, _s: None,
         esphome_device_id=esp_b.id,
-        manifest_beacon={"uuid": uuid_b, "major": 1, "minor": 1},
+        manifest_beacon={"uuid": uuid_b, "major": 1, "minor": minor_b},
+        expected_major=1,
+        expected_minor=minor_b,
     )
     tracker_a.async_start()
     tracker_b.async_start()
@@ -1192,13 +1211,13 @@ async def test_identical_s3_and_consecutive_4mac_batch_foreign_mac_exclusion(
         inject_ble_adv(
             hass,
             make_ibeacon_service_info(
-                uuid_a, rssi=-47, source="AA:BB:CC:00:00:11", obs_time=tb, address=ble_a
+                uuid_a, rssi=-47, source="AA:BB:CC:00:00:11", obs_time=tb, address=ble_a, minor=minor_a
             ),
         )
         inject_ble_adv(
             hass,
             make_ibeacon_service_info(
-                uuid_b, rssi=-49, source="AA:BB:CC:00:00:22", obs_time=tb + 0.1, address=ble_b
+                uuid_b, rssi=-49, source="AA:BB:CC:00:00:22", obs_time=tb + 0.1, address=ble_b, minor=minor_b
             ),
         )
         assert tracker_a.current_area_id == "living_room" and tracker_b.current_area_id == "kitchen"
@@ -1209,7 +1228,7 @@ async def test_identical_s3_and_consecutive_4mac_batch_foreign_mac_exclusion(
         inject_ble_adv(
             hass,
             make_ibeacon_service_info(
-                uuid_a, rssi=-40, source="AA:BB:CC:00:00:11", obs_time=tb + 1.0, address=ble_a
+                uuid_a, rssi=-40, source="AA:BB:CC:00:00:11", obs_time=tb + 1.0, address=ble_a, minor=minor_a
             ),
         )
         assert tracker_a.packets_seen == 2 and tracker_b.packets_seen == 1
@@ -1325,12 +1344,29 @@ async def test_identical_p4_c6_devices_isolated_by_derived_uuid_and_suppressed_f
     uuid_1, uuid_2 = c1.presence.ble_beacon_uuid, c2.presence.ble_beacon_uuid
     assert uuid_1 == derive_device_beacon_uuid(sys_uuid, p4_mac_1)
     assert uuid_2 == derive_device_beacon_uuid(sys_uuid, p4_mac_2)
-    assert uuid_1 != uuid_2
+    assert uuid_1 == uuid_2 == sys_uuid.upper()
+    assert c1.presence.ble_beacon_minor != c2.presence.ble_beacon_minor
 
     t0 = time.monotonic()
-    for u_val, src, addr, name, dt_s in (
-        (uuid_1, "AA:BB:CC:00:00:11", c6_mac_1, "Latter C6 Beacon One", 0.0),
-        (uuid_2, "AA:BB:CC:00:00:22", c6_mac_2, "Latter C6 Beacon Two", 0.1),
+    for u_val, maj_v, min_v, src, addr, name, dt_s in (
+        (
+            uuid_1,
+            c1.presence.ble_beacon_major,
+            c1.presence.ble_beacon_minor,
+            "AA:BB:CC:00:00:11",
+            c6_mac_1,
+            "Latter C6 Beacon One",
+            0.0,
+        ),
+        (
+            uuid_2,
+            c2.presence.ble_beacon_major,
+            c2.presence.ble_beacon_minor,
+            "AA:BB:CC:00:00:22",
+            c6_mac_2,
+            "Latter C6 Beacon Two",
+            0.1,
+        ),
     ):
         inject_ble_adv(
             hass,
@@ -1340,8 +1376,8 @@ async def test_identical_p4_c6_devices_isolated_by_derived_uuid_and_suppressed_f
                 source=src,
                 obs_time=t0 + dt_s,
                 address=addr,
-                major=1,
-                minor=4,
+                major=maj_v,
+                minor=min_v,
                 local_name=name,
             ),
         )

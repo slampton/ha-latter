@@ -729,6 +729,27 @@ export const EN_STRINGS = {
   "tools_sys.signing_key_desc":
     "Refreshes the private key securing camera, wallpaper, and doorbell audio links; connected Devices update automatically.",
   "tools_sys.rotate_signing_key": "Rotate signing key",
+  "tools_sys.lan_base_url_label": "LAN media base URL",
+  "tools_sys.lan_base_url_desc":
+    "Optional local HTTP or HTTPS base origin used when Devices fetch wallpapers, artwork, and camera streams (leave blank for automatic VLAN interface detection).",
+  "tools_sys.lan_base_url_placeholder": "http://192.168.1.10:8123",
+  "tools_sys.rbac_label": "Operator role bindings",
+  "tools_sys.rbac_desc":
+    `Assign non-admin Home Assistant accounts to Latter roles (up to ${STUDIO_LIMITS.studio_role_bindings_max} bindings) with optional Area scope.`,
+  "tools_sys.rbac_empty": "No non-admin operator role bindings configured.",
+  "tools_sys.rbac_all_areas": "All Areas",
+  "tools_sys.rbac_user_select_aria": "Select Home Assistant user",
+  "tools_sys.rbac_choose_ha_user": "— Choose Home Assistant user —",
+  "tools_sys.rbac_user_id_label": "Home Assistant user ID",
+  "tools_sys.rbac_user_id_placeholder": "Home Assistant user ID…",
+  "tools_sys.rbac_role_label": "Assigned role",
+  "tools_sys.rbac_role_member": "Member",
+  "tools_sys.rbac_role_guest": "Guest (view only)",
+  "tools_sys.rbac_role_site_operator": "Site operator (Privacy Shield)",
+  "tools_sys.rbac_area_scope_label": "Optional Area scope (none selected = all Areas)",
+  "tools_sys.rbac_add_btn": "Add role binding",
+  "tools_sys.rbac_user_required": "Select a Home Assistant user or enter a user ID.",
+  "tools_sys.rbac_user_duplicate": "This Home Assistant user already has a role binding.",
 
   // Dialogs (`src/components/dialogs/*`, D-047 / D-053 / D-062 / D-064)
   "dialogs.app_pinned": "Pinned app",

@@ -129,6 +129,7 @@ export function buildPayloadFromHub(
         { id: "person.alex", name: "Alex" },
         { id: "person.sam", name: "Sam" },
       ],
+      ha_users: [{ id: "user_operator_alex", name: "Alex" }],
       ma_speakers: [
         {
           id: "media_player.kitchen_speaker",

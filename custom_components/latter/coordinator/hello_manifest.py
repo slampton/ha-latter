@@ -155,6 +155,7 @@ def apply_device_telemetry_update(
     if hib_changed and (hub := peek_call_hub(coord.hass, coord.site_id)) is not None:
         hub.invalidate_site_peers()
 
+    prev_ip = coord.transport.resolve_device_ip()
     prev_ble = coord.prefs.device_telemetry.get("ble_active")
     ble_active = parse_opt_bool(payload.get("ble_active"))
     ble_tracker = coord.presence.ble_tracker
@@ -173,6 +174,13 @@ def apply_device_telemetry_update(
         "profiler_on": bool(parse_opt_bool(payload.get("profiler_on"))),
     }
     coord.prefs.has_device_telemetry = True
+    new_ip = coord.transport.resolve_device_ip()
+    if new_ip and new_ip != prev_ip:
+        coord.media.last_art_proxy_url = ""
+        coord.domain_cache.invalidate(
+            "device_media_urls", "cameras_catalog", "active_media"
+        )
+        return
     coord.async_update_listeners()
 
 

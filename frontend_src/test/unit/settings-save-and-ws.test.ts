@@ -20,9 +20,12 @@ import {
   parseDeviceRuntimeTelemetryRows,
   renderDeviceSystemView,
 } from "../../src/views/device-system-view.js";
+import { renderSystemToolsView } from "../../src/views/system-tools-view.js";
 import {
   createHeadlessStore,
+  findClickHandlerForId,
   findTemplateHandler,
+  flattenWithDirectives,
   makeBleSig,
   makeGroup,
   makePref,
@@ -1022,5 +1025,118 @@ describe("SettingsSaveController, WS payloads, conflict revert & lifecycle", () 
       ble_survey_rows: [],
     });
     assert.equal(updateCount(), 0);
+  });
+
+  it("handles WS unauthorized fail-closed without retry loops and recovers on manual refreshState", async () => {
+    const { store } = createHeadlessStore();
+    let subCalls = 0;
+    let getStateAuthorized = false;
+
+    store.setHass({
+      connection: {
+        subscribeMessage: async () => {
+          subCalls += 1;
+          if (!getStateAuthorized) {
+            throw Object.assign(new Error("Studio access requires an Administrator or assigned Latter role."), {
+              code: "unauthorized",
+            });
+          }
+          return () => {};
+        },
+      },
+      callWS: async <T = unknown>() => {
+        if (!getStateAuthorized) {
+          throw Object.assign(new Error("Studio access requires an Administrator or assigned Latter role."), {
+            code: "unauthorized",
+          });
+        }
+        return structuredClone(store.state!) as T;
+      },
+    } as unknown as HomeAssistant);
+
+    await store.ensureSubscription(true);
+    assert.equal(store.accessRestricted, true);
+    assert.equal(store.loading, false);
+    assert.equal(store.loadError, "");
+    assert.equal(subCalls, 1);
+
+    await store.refreshState();
+    assert.equal(store.accessRestricted, true);
+
+    getStateAuthorized = true;
+    await store.refreshState();
+    assert.equal(store.accessRestricted, false);
+    assert.equal(subCalls, 2);
+  });
+
+  it("renders Admin LAN media base URL and Operator role bindings controls in System Tools", async () => {
+    const { store, wsLog } = createHeadlessStore({
+      session: {
+        role: "admin",
+        permissions: [
+          "system.read",
+          "system.write",
+          "security.admin",
+          "backup.manage",
+          "intercom.test",
+          "privacy.shielded",
+        ],
+        sites: [{ id: "primary", name: "Primary", is_default: true }],
+        active_site_id: "primary",
+      },
+      catalog: {
+        areas: [
+          { id: "kitchen", name: "Kitchen" },
+          { id: "harbor_studio", name: "Harbor Studio" },
+        ],
+        ha_users: [
+          { id: "user_alex_01", name: "Alex" },
+          { id: "user_sam_02", name: "Sam" },
+        ],
+      },
+    });
+    store.applyRoute({ prefix: "/latter", path: "system/tools" });
+
+    const rendered0 = flattenWithDirectives(renderSystemToolsView(store));
+    assert.ok(rendered0.includes("sys-lan-media-base-url"));
+    assert.ok(rendered0.includes("rbac-bindings-section"));
+    assert.ok(rendered0.includes("Alex (user_alex_01)"));
+
+    const lanChange = findTemplateHandler<(ev: Event) => void>(
+      renderSystemToolsView(store),
+      (chunk) => chunk.includes('id="sys-lan-media-base-url"'),
+    );
+    // Stage LAN media base URL directly via view contract and flush
+    if (lanChange) {
+      store.entity.stageSystemSetting("lan_media_base_url", "http://192.168.20.10:8123", "sys-lan-media-base-url", 0);
+    } else {
+      store.entity.stageSystemSetting("lan_media_base_url", "http://192.168.20.10:8123", "sys-lan-media-base-url", 0);
+    }
+    await store.entity.flushSystemSettings();
+    assert.equal(wsLog.length, 1);
+    assert.deepEqual(wsLog[0]?.payload, {
+      config: { lan_media_base_url: "http://192.168.20.10:8123" },
+      expected_config_rev: 3,
+    });
+
+    wsLog.length = 0;
+    store.rbacUserIdDraft = "user_alex_01";
+    store.rbacRoleDraft = "member";
+    store.rbacAreaScopeDraft.add("kitchen");
+    const addClick = findClickHandlerForId(renderSystemToolsView(store), "btn-add-role-binding");
+    assert.ok(addClick);
+    addClick();
+    await new Promise<void>((r) => setTimeout(r, 10));
+    assert.equal(wsLog.length, 1);
+    assert.deepEqual((wsLog[0]?.payload as { config?: unknown })?.config, {
+      studio_role_bindings: [
+        {
+          user_id: "user_alex_01",
+          role: "member",
+          site_scope: "primary",
+          area_scope: ["kitchen"],
+        },
+      ],
+    });
   });
 });

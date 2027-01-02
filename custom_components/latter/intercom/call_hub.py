@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from collections.abc import Iterable
 import contextlib
 import logging
@@ -45,6 +46,7 @@ from .session import (
     IDLE_CALL_VIEW,
     INTERCOM_FLAG_TALKING,
     INTERCOM_FRAME_MS,
+    INTERCOM_MIX_JITTER_MAX_FRAMES,
     INTERCOM_RX_QUEUE_MAX,
     CallParticipant,
     CallSession,
@@ -172,6 +174,20 @@ def _caller_allowed_area_ids(hass: HomeAssistant, coord: Any) -> set[str] | None
         own_area_id, _own_name = _coord_area_info(hass, coord)
         return {own_area_id} if own_area_id else set()
     return None
+
+
+def _pop_multiparty_mix_batch(sess: CallSession) -> dict[str, bytes]:
+    """Pop at most one 20 ms PCM16 frame per non-empty sender jitter deque, pruning drained entries."""
+    batch: dict[str, bytes] = {}
+    empty_senders: list[str] = []
+    for src_sid, sender_q in sess.mix_buffers.items():
+        if sender_q:
+            batch[src_sid] = sender_q.popleft()
+        if not sender_q:
+            empty_senders.append(src_sid)
+    for src_sid in empty_senders:
+        sess.mix_buffers.pop(src_sid, None)
+    return batch
 
 
 class CallHub:
@@ -1207,8 +1223,12 @@ class CallHub:
                     queue_put_drop_oldest(peer.rx_queue, frame)
             return
 
-        # Multi-party call (`N > 2`): 20 ms `array('h')` saturating PCM summer per recipient!
-        sess.mix_buffers[sender_subentry_id] = normalize_pcm16_frame(pcm)
+        # Multi-party call (`N > 2`): 4-frame (80 ms) per-sender jitter deque + 20 ms PCM summer!
+        sender_q = sess.mix_buffers.get(sender_subentry_id)
+        if sender_q is None:
+            sender_q = deque(maxlen=INTERCOM_MIX_JITTER_MAX_FRAMES)
+            sess.mix_buffers[sender_subentry_id] = sender_q
+        sender_q.append(normalize_pcm16_frame(pcm))
         if sess.mixer_task is None or sess.mixer_task.done():
             sess.mixer_task = self._hass.async_create_background_task(
                 self._async_run_multiparty_mixer(call_id),
@@ -1230,14 +1250,13 @@ class CallHub:
                 sess = self._sessions.get(call_id)
                 if sess is None or sess.state != "active" or len(sess.participants) <= 2:
                     return
-                if not sess.mix_buffers:
+                batch = _pop_multiparty_mix_batch(sess)
+                if not batch:
                     idle_ticks += 1
                     if idle_ticks >= _MIXER_IDLE_TICKS:
                         return
                     continue
                 idle_ticks = 0
-                batch = dict(sess.mix_buffers)
-                sess.mix_buffers.clear()
                 sess.tx_seq = (sess.tx_seq + 1) & 0xFFFF
                 ts_ms = (
                     int((time.monotonic() - sess.created_at_mono) * 1000.0)

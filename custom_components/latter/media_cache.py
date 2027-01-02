@@ -6,6 +6,7 @@ import asyncio
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Callable, Iterator
 import contextlib
+import ctypes
 import io
 import os
 from pathlib import Path
@@ -32,6 +33,10 @@ DEFAULT_MAX_AUDIO_SLOTS: Final = 4
 DEFAULT_MAX_GRID_SLOTS: Final = 2
 DEFAULT_MAX_IMAGE_SLOTS: Final = 2
 DEFAULT_MAX_PILLOW_THREADS: Final = 2
+CONSTRAINED_HOST_MAX_RAM_BYTES: Final[int] = int(4.5 * (1024**3))
+MID_TIER_HOST_MAX_RAM_BYTES: Final[int] = int(7.5 * (1024**3))
+_UNSET_RAM: Final[Any] = object()
+_DEFAULT_MEMINFO_PATH: Final[Path] = Path("/proc/meminfo")
 
 _MAX_MASK_CACHE_ENTRIES: Final = 16
 _EXIF_ORIENTATION_TAG: Final = 0x0112
@@ -43,27 +48,150 @@ _DISK_RENDER_RE: Final = re.compile(
 
 type ImageCacheKey = tuple[str, int, int, bool, float]
 type MediaBudgetKind = Literal["video", "audio", "grid", "image"]
+type MediaHostTier = Literal["constrained", "mid", "full"]
+
+
+class _WinMemoryStatusEx(ctypes.Structure):
+    """Windows `MEMORYSTATUSEX` structure for `kernel32.GlobalMemoryStatusEx`."""
+
+    _fields_ = (
+        ("dwLength", ctypes.c_ulong),
+        ("dwMemoryLoad", ctypes.c_ulong),
+        ("ullTotalPhys", ctypes.c_ulonglong),
+        ("ullAvailPhys", ctypes.c_ulonglong),
+        ("ullTotalPageFile", ctypes.c_ulonglong),
+        ("ullAvailPageFile", ctypes.c_ulonglong),
+        ("ullTotalVirtual", ctypes.c_ulonglong),
+        ("ullAvailVirtual", ctypes.c_ulonglong),
+        ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+    )
+
+
+def _read_linux_meminfo_bytes(meminfo_path: Path = _DEFAULT_MEMINFO_PATH) -> int | None:
+    """Parse total physical RAM in bytes from Linux `/proc/meminfo` (`MemTotal: <kB>`)."""
+    try:
+        raw = meminfo_path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return None
+    for line in raw.splitlines():
+        if not line.startswith("MemTotal:"):
+            continue
+        parts = line.split()
+        if len(parts) < 2:
+            return None
+        try:
+            total_kb = int(parts[1])
+        except ValueError:
+            return None
+        return total_kb * 1024 if total_kb > 0 else None
+    return None
+
+
+def _read_posix_sysconf_ram_bytes() -> int | None:
+    """Compute physical RAM in bytes from POSIX `SC_PAGE_SIZE * SC_PHYS_PAGES`."""
+    sysconf_fn = getattr(os, "sysconf", None)
+    if not callable(sysconf_fn):
+        return None
+    try:
+        page_size = int(sysconf_fn("SC_PAGE_SIZE"))
+        phys_pages = int(sysconf_fn("SC_PHYS_PAGES"))
+    except (OSError, TypeError, ValueError):
+        return None
+    total = page_size * phys_pages
+    return total if page_size > 0 and phys_pages > 0 and total > 0 else None
+
+
+def _read_windows_ram_bytes() -> int | None:
+    """Query physical RAM in bytes via Windows `kernel32.GlobalMemoryStatusEx`."""
+    windll = getattr(ctypes, "windll", None)
+    kernel32 = getattr(windll, "kernel32", None) if windll is not None else None
+    query_fn = getattr(kernel32, "GlobalMemoryStatusEx", None) if kernel32 is not None else None
+    if not callable(query_fn):
+        return None
+    try:
+        status = _WinMemoryStatusEx()
+        status.dwLength = ctypes.sizeof(_WinMemoryStatusEx)
+        if not query_fn(ctypes.byref(status)):
+            return None
+        total = int(status.ullTotalPhys)
+    except (AttributeError, OSError, TypeError, ValueError):
+        return None
+    return total if total > 0 else None
+
+
+def detect_host_total_ram_bytes() -> int | None:
+    """Detect total host physical RAM in bytes using pure stdlib (`None` on error)."""
+    for reader in (
+        _read_linux_meminfo_bytes,
+        _read_posix_sysconf_ram_bytes,
+        _read_windows_ram_bytes,
+    ):
+        detected = reader()
+        if detected is not None and detected > 0:
+            return detected
+    return None
+
+
+def classify_media_host_tier(total_ram_bytes: int | None) -> MediaHostTier:
+    """Classify host RAM into `'constrained'` (`<= 4.5 GiB`), `'mid'` (`<= 7.5 GiB`), or `'full'`."""
+    if total_ram_bytes is not None and total_ram_bytes > 0:
+        if total_ram_bytes <= CONSTRAINED_HOST_MAX_RAM_BYTES:
+            return "constrained"
+        if total_ram_bytes <= MID_TIER_HOST_MAX_RAM_BYTES:
+            return "mid"
+    return "full"
+
+
+def recommended_media_pool_limits(
+    total_ram_bytes: int | None = _UNSET_RAM,
+) -> dict[str, int]:
+    """Return host-adaptive disjoint media pool ceilings (`video`, `audio`, `grid`, `image`)."""
+    ram = (
+        detect_host_total_ram_bytes()
+        if total_ram_bytes is _UNSET_RAM
+        else total_ram_bytes
+    )
+    tier = classify_media_host_tier(ram)
+    if tier == "constrained":
+        return {"video": 2, "audio": 2, "grid": 1, "image": 2}
+    if tier == "mid":
+        return {"video": 4, "audio": 3, "grid": 1, "image": 2}
+    return {
+        "video": DEFAULT_MAX_VIDEO_SLOTS,
+        "audio": DEFAULT_MAX_AUDIO_SLOTS,
+        "grid": DEFAULT_MAX_GRID_SLOTS,
+        "image": DEFAULT_MAX_IMAGE_SLOTS,
+    }
 
 
 class MediaBudgetManager:
-    """Disjoint Pi 4 / HA Green concurrency budgets across video, audio, grid, and Pillow transcodes."""
+    """Host-adaptive disjoint concurrency budgets across video, audio, grid, and Pillow transcodes."""
 
     def __init__(
         self,
         *,
-        max_video: int = DEFAULT_MAX_VIDEO_SLOTS,
-        max_audio: int = DEFAULT_MAX_AUDIO_SLOTS,
-        max_grid: int = DEFAULT_MAX_GRID_SLOTS,
-        max_image: int = DEFAULT_MAX_IMAGE_SLOTS,
+        max_video: int | None = None,
+        max_audio: int | None = None,
+        max_grid: int | None = None,
+        max_image: int | None = None,
         max_total_async: int | None = None,
         max_pillow_threads: int = DEFAULT_MAX_PILLOW_THREADS,
+        total_ram_bytes: int | None = _UNSET_RAM,
     ) -> None:
         """Initialize disjoint per-resource semaphores so stream leases never starve transcodes."""
+        resolved_ram = (
+            detect_host_total_ram_bytes()
+            if total_ram_bytes is _UNSET_RAM
+            else total_ram_bytes
+        )
+        self._host_total_ram_bytes: int | None = resolved_ram
+        self._host_tier: MediaHostTier = classify_media_host_tier(resolved_ram)
+        recommended = recommended_media_pool_limits(resolved_ram)
         self._caps: dict[MediaBudgetKind, int] = {
-            "video": max(1, int(max_video)),
-            "audio": max(1, int(max_audio)),
-            "grid": max(1, int(max_grid)),
-            "image": max(1, int(max_image)),
+            "video": max(1, int(recommended["video"] if max_video is None else max_video)),
+            "audio": max(1, int(recommended["audio"] if max_audio is None else max_audio)),
+            "grid": max(1, int(recommended["grid"] if max_grid is None else max_grid)),
+            "image": max(1, int(recommended["image"] if max_image is None else max_image)),
         }
         sum_caps = sum(self._caps.values())
         self._max_total_async = (
@@ -94,6 +222,21 @@ class MediaBudgetManager:
     def max_pillow_threads(self) -> int:
         """Return the concurrent Pillow executor thread ceiling."""
         return self._max_pillow_threads
+
+    @property
+    def host_total_ram_bytes(self) -> int | None:
+        """Return the detected (or explicitly injected) total host RAM in bytes."""
+        return self._host_total_ram_bytes
+
+    @property
+    def host_tier(self) -> MediaHostTier:
+        """Return the resolved host memory tier (`'constrained'`, `'mid'`, or `'full'`)."""
+        return self._host_tier
+
+    @property
+    def pool_limits(self) -> dict[str, int]:
+        """Return a read-only copy of the active disjoint pool ceilings for Diagnostics."""
+        return {k: int(v) for k, v in self._caps.items()}
 
     def capacity_for(self, kind: MediaBudgetKind) -> int:
         """Return the configured per-class concurrency ceiling for `kind`."""
@@ -162,6 +305,8 @@ class MediaBudgetManager:
             "total_async_cap": self._max_total_async,
             "pillow_threads_active": pillow_active,
             "pillow_threads_cap": self._max_pillow_threads,
+            "host_ram_bytes": self._host_total_ram_bytes,
+            "host_tier": self._host_tier,
         }
 
 

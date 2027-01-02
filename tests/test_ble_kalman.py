@@ -690,7 +690,7 @@ async def test_static_ibeacon_roaming_wake_sticky_hot_swap_and_ble_sleep_hold(
     fabric = get_ble_fabric(hass)
     tracker = coord.presence.ble_tracker
     assert tracker is not None
-    assert tracker.beacon_uuid == expected_dev_uuid != custom_uuid
+    assert tracker.beacon_uuid == expected_dev_uuid == custom_uuid.upper()
 
     # device_hello with compile-time DEFAULT_BLE_BEACON_UUID MUST NOT clobber derived per-device UUID
     await coord.prefs.async_handle_device_hello("42", _roaming_hello_manifest())
@@ -945,8 +945,8 @@ async def test_coprocessor_ble_mac_persists_across_sleep_and_ble_radio_wake_grac
             source="A8:42:E3:21:AF:E2",
             obs_time=time.monotonic() + 1.0,
             address=c6_ble_mac,
-            major=1,
-            minor=4,
+            major=coord.presence.ble_beacon_major,
+            minor=coord.presence.ble_beacon_minor,
         ),
     )
     assert tracker.packets_seen == 1

@@ -776,6 +776,10 @@ async def async_push_music_lyrics(
     lines: Sequence[dict[str, Any]] = (),
 ) -> bool:
     """Push chunked LRC or plain lyrics to the Device's bound `latter_set_music_lyrics` action."""
+    transport = getattr(coordinator, "transport", None)
+    check_q = getattr(transport, "check_ota_quarantine", None)
+    if callable(check_q) and check_q("latter_set_music_lyrics"):
+        return False
     esphome_action = esphome_service(
         hass, coordinator.esphome_device_id, "latter_set_music_lyrics"
     )

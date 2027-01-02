@@ -26,6 +26,7 @@ import type {
   ShortcutAccent,
   ShortcutBadgeStyle,
   ShortcutItem,
+  StudioBindingRole,
   StudioPermission,
   StudioScope,
   StudioSessionInfo,
@@ -105,6 +106,7 @@ export class CoreStudioStore implements ReactiveController, StudioStoreContext {
   loading = true;
   loadError = "";
   studioRevMismatch = false;
+  accessRestricted = false;
   onWallpaperTokenChanged: (() => void) | null = null;
 
   toastMessage = "";
@@ -153,6 +155,9 @@ export class CoreStudioStore implements ReactiveController, StudioStoreContext {
   showDevicePin = false;
   showSystemPin = false;
   pinBusy = false;
+  rbacUserIdDraft = "";
+  rbacRoleDraft: StudioBindingRole = "member";
+  readonly rbacAreaScopeDraft = new Set<string>();
   worldClockNewLabel = "";
   worldClockNewZone = "";
   worldClockRowKeys: string[] = [];
@@ -541,6 +546,7 @@ export class CoreStudioStore implements ReactiveController, StudioStoreContext {
     this.discoveredLatterGroupDrafts.clear();
     this.discoveredLatterPersonDrafts.clear();
     this.groupCopySourceDrafts.clear();
+    this.rbacAreaScopeDraft.clear();
     this.groups.resetBatchDraft();
     this.fieldErrors = {};
     this.otherAreasPresenceOpen = false;
@@ -621,6 +627,16 @@ export class CoreStudioStore implements ReactiveController, StudioStoreContext {
     this.studioRevMismatch = true;
     this.loading = false;
     this.deviceLoading = false;
+    this.sub.clearReconnectTimer();
+    this.teardownSubscription();
+    this.host.requestUpdate();
+  }
+
+  handleUnauthorizedAccess(): void {
+    this.accessRestricted = true;
+    this.loading = false;
+    this.deviceLoading = false;
+    this.loadError = "";
     this.sub.clearReconnectTimer();
     this.teardownSubscription();
     this.host.requestUpdate();

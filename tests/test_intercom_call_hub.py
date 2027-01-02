@@ -61,6 +61,7 @@ from custom_components.latter.const import (
     DOMAIN,
     STUDIO_REV,
     SUBENTRY_DEVICE,
+    SUPPORTED_PROTOCOL_REV,
 )
 from custom_components.latter.diagnostics import async_get_config_entry_diagnostics
 from custom_components.latter.doorbell import (
@@ -1838,7 +1839,7 @@ async def test_intercom_audit_regressions(
         )
         pocket.runtime.hello_manifest = {
             "v": 1,
-            "proto_rev": 2,
+            "proto_rev": SUPPORTED_PROTOCOL_REV,
             "w": 466,
             "h": 466,
             "battery": 1,

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timedelta
 import logging
 import time
@@ -653,6 +653,12 @@ class LatterBleFabric:
                 indexed = True
                 if tracker.wants_eddystone_matcher:
                     by_eddy.setdefault(tracker.target_uuid_hex, []).append(tracker)
+            for presync_uuid in getattr(tracker, "presync_uuid_hexes", ()):
+                if presync_uuid and presync_uuid != tracker.target_uuid_hex:
+                    bucket = by_uuid.setdefault(presync_uuid, [])
+                    if tracker not in bucket:
+                        bucket.append(tracker)
+                    indexed = True
             if tracker.target_eddystone_namespace_hex:
                 by_eddy.setdefault(
                     tracker.target_eddystone_namespace_hex, []
@@ -842,13 +848,17 @@ class LatterBleFabric:
                     out.append(trk)
         return out
 
-    def _bound_mac_owner_ids(self, adv_int: int | None) -> set[int]:
+    def _bound_mac_owner_ids(
+        self,
+        adv_int: int | None,
+        candidates: Iterable[LatterNativeBleTracker] = (),
+    ) -> set[int]:
         """Return object IDs of registered trackers owning `adv_int` via static or dynamic MAC in O(1)."""
         if adv_int is None:
             return set()
         return {
             id(t)
-            for t in self._trackers_by_mac.get(adv_int, ())
+            for t in (*self._trackers_by_mac.get(adv_int, ()), *candidates)
             if t.owns_bound_mac_int(adv_int)
         }
 
@@ -880,7 +890,7 @@ class LatterBleFabric:
         candidates = self._candidate_trackers_for_keys(adv_int, ib_uuid, ed_uid, ed_ns)
         if not candidates:
             return
-        owner_ids = self._bound_mac_owner_ids(adv_int)
+        owner_ids = self._bound_mac_owner_ids(adv_int, candidates)
         ambiguous_mac = len(owner_ids) > 1
         for tracker in candidates:
             allow_fallback = self._allow_fallback_for_tracker(tracker, adv_int, owner_ids)
@@ -934,7 +944,7 @@ class LatterBleFabric:
         rssi_int = safe_rssi_int(raw_rssi)
         if rssi_int is None or rssi_int <= _MIN_VALID_RSSI_DBM:
             return
-        owner_ids = self._bound_mac_owner_ids(adv_int)
+        owner_ids = self._bound_mac_owner_ids(adv_int, candidates)
         ambiguous_mac = len(owner_ids) > 1
         det_rp = extract_adv_ref_power_dbm(adv_data, mfg_data, svc_data)
         for tracker in candidates:

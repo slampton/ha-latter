@@ -20,6 +20,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.http import HomeAssistantView
 from PIL import Image, ImageEnhance, ImageOps
 
+from ..audit_log import get_audit_store
 from ..const import (
     API_WALLPAPER_PROXY_PATH,
     API_WALLPAPER_UPLOAD_PATH,
@@ -32,6 +33,7 @@ from ..coordinator import resolve_coordinator
 from ..hub_registry import (
     get_latter_system,
     notify_studio_subscribers,
+    peek_global_config,
 )
 from ..media_cache import (
     MAX_MULTIPART_PARTS,
@@ -47,6 +49,12 @@ from ..media_cache import (
     validate_pil_image_dimensions,
 )
 from ..site_runtime import SiteRuntime, get_site_runtime
+from ..studio.state_gates import (
+    COMMAND_POLICIES,
+    Authorizer,
+    TargetNotAllowed,
+    resolve_actor_from_ha_user,
+)
 from ..wallpapers.media_import import resolve_media_path
 from ..wallpapers.models import (
     IMAGE_SUFFIXES,
@@ -907,9 +915,43 @@ class LatterWallpaperUploadView(HomeAssistantView):
         self.hass = hass
 
     async def post(self, request: web.Request) -> web.Response:
-        """Handle admin multipart/form-data upload into the System Photo Library (`file` <= 15 MB)."""
+        """Handle role-authorized multipart/form-data upload into the System Photo Library (`file` <= 15 MB)."""
         user = request.get("hass_user")
-        if user is None or not getattr(user, "is_admin", False):
+        actor = resolve_actor_from_ha_user(
+            user, peek_global_config(self.hass), origin="studio"
+        )
+        policy = COMMAND_POLICIES["create_photo_collection"]
+        authorizer = Authorizer()
+        if actor is None:
+            get_audit_store(self.hass).record(
+                action="wallpaper_upload",
+                category="security",
+                level="WARNING",
+                actor_user_id=str(getattr(user, "id", "") or "").strip() or None,
+                actor_role="guest",
+                actor_origin="studio",
+                target="photos",
+                outcome="denied",
+                message="Unauthorized photo upload rejected",
+            )
+            return web.json_response(
+                {"error": "Administrator privileges required"},
+                status=HTTPStatus.FORBIDDEN,
+            )
+        try:
+            authorizer.authorize_command(actor, policy)
+        except TargetNotAllowed as err:
+            get_audit_store(self.hass).record(
+                action="wallpaper_upload",
+                category="security",
+                level="WARNING",
+                actor_user_id=actor.user_id,
+                actor_role=actor.role,
+                actor_origin=actor.origin,
+                target="photos",
+                outcome="denied",
+                message=str(err),
+            )
             return web.json_response(
                 {"error": "Administrator privileges required"},
                 status=HTTPStatus.FORBIDDEN,
@@ -932,6 +974,29 @@ class LatterWallpaperUploadView(HomeAssistantView):
             )
 
         temp_path = form.temp_path
+        try:
+            authorizer.authorize_command(
+                actor, policy, target_site_id=form.site_id
+            )
+        except TargetNotAllowed as err:
+            await self.hass.async_add_executor_job(
+                _close_and_unlink_upload_temp_sync, None, temp_path
+            )
+            get_audit_store(self.hass, form.site_id).record(
+                action="wallpaper_upload",
+                category="security",
+                level="WARNING",
+                actor_user_id=actor.user_id,
+                actor_role=actor.role,
+                actor_origin=actor.origin,
+                target="photos",
+                outcome="denied",
+                message=str(err),
+            )
+            return web.json_response(
+                {"error": "Site scope does not permit photo uploads"},
+                status=HTTPStatus.FORBIDDEN,
+            )
         site = get_site_runtime(self.hass, form.site_id)
         try:
             async with site.media_budget.acquire_async("image"):

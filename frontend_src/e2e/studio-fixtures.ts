@@ -501,6 +501,8 @@ export function createDefaultMockHubState(): MockHubState {
       ble_max_radius_m: 12,
       ble_max_velocity_mps: 3.5,
       ble_away_timeout_s: 180,
+      lan_media_base_url: "",
+      studio_role_bindings: [],
     },
     deviceGroups: [
       {

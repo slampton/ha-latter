@@ -3,7 +3,7 @@
  * & Cross-Device Payload Isolation (`SubscriptionController`, `D-064`, `D-065`).
  */
 
-import { formatWsError, isStudioRevMismatchError } from "../api/ws-client.js";
+import { formatWsError, isStudioRevMismatchError, isUnauthorizedWsError } from "../api/ws-client.js";
 import type {
   BleSurveyDeltaEvent,
   BleSurveyRow,
@@ -41,7 +41,7 @@ export class SubscriptionController {
   private readonly bleSurveyDeltaListeners = new Set<(delta: BleSurveyDeltaEvent) => void>();
 
   private readonly onConnectionReady = (): void => {
-    if (this.store.studioRevMismatch || !this.store.host.isConnected) return;
+    if (this.store.studioRevMismatch || this.store.accessRestricted || !this.store.host.isConnected) return;
     this.reconnectAttempt = 0;
     this.forceFullInitialOnNextSubscribe = true;
     this.clearReconnectTimer();
@@ -174,6 +174,7 @@ export class SubscriptionController {
       this.subscribedKey = nextKey;
       this.reconnectAttempt = 0;
       this.forceFullInitialOnNextSubscribe = false;
+      this.store.accessRestricted = false;
     } catch (err) {
       if (myGen !== this.subGen) return;
       this.inFlightSubKey = null;
@@ -181,6 +182,10 @@ export class SubscriptionController {
       this.forceFullInitialOnNextSubscribe = true;
       if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) {
         this.store.handleStudioRevMismatch();
+        return;
+      }
+      if (isUnauthorizedWsError(err)) {
+        this.store.handleUnauthorizedAccess();
         return;
       }
       if (!this.store.state || this.store.deviceLoading) {
@@ -223,6 +228,7 @@ export class SubscriptionController {
       });
       if (reqSeq < this.lastAppliedReqSeq) return;
       this.lastAppliedReqSeq = reqSeq;
+      this.store.accessRestricted = false;
       this.store.loadError = "";
       this.store.loading = false;
       this.applyingRefreshState = true;
@@ -234,6 +240,10 @@ export class SubscriptionController {
     } catch (err) {
       if (isStudioRevMismatchError(err) || this.store.studioRevMismatch) {
         this.store.handleStudioRevMismatch();
+        return;
+      }
+      if (isUnauthorizedWsError(err)) {
+        this.store.handleUnauthorizedAccess();
         return;
       }
       if (reqSeq < this.lastAppliedReqSeq) return;
@@ -503,6 +513,7 @@ export class SubscriptionController {
   }
 
   ingestPayload(incoming: StudioStatePayload, logsWereRequested: boolean): void {
+    this.store.accessRestricted = false;
     const prev = this.store.state;
     if (!this.applyingRefreshState) this.lastAppliedReqSeq = ++this.stateReqSeq;
     const prevSysConfig = prev?.system_config;

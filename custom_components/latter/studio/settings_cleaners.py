@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 import re
 from typing import Any, Final, Literal, TypedDict, cast
+from urllib.parse import urlsplit
 import uuid
 
 from ..const import (
@@ -103,6 +104,16 @@ class AreaClimateConfigDict(TypedDict, total=False):
     humidity_entity: str
 
 
+StudioBindingRole = Literal["msp_admin", "member", "guest"]
+
+
+class StudioRoleBindingDict(TypedDict):
+    user_id: str
+    role: StudioBindingRole
+    site_scope: str
+    area_scope: list[str]
+
+
 class SystemSettingsViewDict(TypedDict):
     weather_entity: str
     alarm_entities: list[str]
@@ -127,6 +138,8 @@ class SystemSettingsViewDict(TypedDict):
     ble_max_velocity_mps: float
     ble_away_timeout_s: int
     area_pinned_entities: dict[str, list[str]]
+    lan_media_base_url: str
+    studio_role_bindings: list[StudioRoleBindingDict]
 
 
 class AnnouncementDispatchDict(TypedDict):
@@ -145,6 +158,7 @@ type SettingValue = (
     | list[VolumeOverrideDict]
     | list[RemoteGroupDict]
     | list[CustomColorDict]
+    | list[StudioRoleBindingDict]
     | list[dict[str, Any]]
     | dict[str, CameraConfigEntryDict]
     | dict[str, list[str]]
@@ -211,6 +225,13 @@ _GROUP_DESC_MAX_LEN: Final[int] = int(STUDIO_LIMITS["device_group_desc_max_len"]
 _MAX_SCANNER_OFFSETS: Final[int] = int(STUDIO_LIMITS["backup_scanner_offsets_max"])
 _MAX_BACKUP_AREAS: Final[int] = int(STUDIO_LIMITS["backup_areas_max"])
 _MAX_BACKUP_DEVICE_GROUPS: Final[int] = int(STUDIO_LIMITS["backup_device_groups_max"])
+_MAX_LAN_MEDIA_BASE_URL_LEN: Final[int] = int(STUDIO_LIMITS["lan_media_base_url_max_len"])
+_MAX_STUDIO_ROLE_BINDINGS: Final[int] = int(STUDIO_LIMITS["studio_role_bindings_max"])
+_MAX_STUDIO_USER_ID_LEN: Final[int] = int(STUDIO_LIMITS["studio_user_id_max_len"])
+_STUDIO_BINDING_ROLES: Final[tuple[StudioBindingRole, ...]] = ("msp_admin", "member", "guest")
+_STUDIO_USER_ID_RE: Final = re.compile(r"^[A-Za-z0-9_-]+$")
+_STUDIO_SITE_SCOPE_RE: Final = re.compile(r"^(?:\*|[a-z0-9_-]{1,64})$")
+_STUDIO_AREA_ID_RE: Final = re.compile(r"^[^\s\x00-\x1f\x7f]+$")
 
 _SYSTEM_BACKUP_ALLOWED_KEYS: Final[tuple[str, ...]] = (
     *SYSTEM_SETTING_KEYS,
@@ -540,6 +561,138 @@ def _clean_uuid_value(raw: object, key: str) -> str:
         return str(uuid.UUID(raw_str)).upper()
     except ValueError as err:
         raise SettingsScopeError(f"Invalid {key}: {err}") from None
+
+
+def _invalid_lan_base_url(*, strict: bool, detail: str) -> str:
+    if strict:
+        raise SettingsScopeError(f"Invalid lan_media_base_url: {detail}")
+    return ""
+
+
+def clean_lan_media_base_url(raw: object, *, strict: bool = False) -> str:
+    """Validate and normalize an optional HTTP/HTTPS LAN media base origin without path or query."""
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        return _invalid_lan_base_url(strict=strict, detail="must be a string")
+    val = raw.strip()
+    if not val:
+        return ""
+    if len(val) > _MAX_LAN_MEDIA_BASE_URL_LEN:
+        return _invalid_lan_base_url(
+            strict=strict,
+            detail=f"must be at most {_MAX_LAN_MEDIA_BASE_URL_LEN} characters",
+        )
+    if any(ch.isspace() or ord(ch) < 32 for ch in val):
+        return _invalid_lan_base_url(strict=strict, detail="contains whitespace or control characters")
+    parsed = urlsplit(val)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https"):
+        return _invalid_lan_base_url(strict=strict, detail="scheme must be http or https")
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+        return _invalid_lan_base_url(strict=strict, detail="credentials are not allowed")
+    if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
+        return _invalid_lan_base_url(
+            strict=strict,
+            detail="path, query, and fragment components are not allowed",
+        )
+    try:
+        port = parsed.port
+    except ValueError:
+        return _invalid_lan_base_url(strict=strict, detail="invalid port")
+    host = (parsed.hostname or "").strip().lower()
+    if not host or (port is not None and not (1 <= port <= 65535)):
+        return _invalid_lan_base_url(strict=strict, detail="missing host or invalid port")
+    host_fmt = f"[{host}]" if ":" in host else host
+    is_default_port = (scheme == "http" and port == 80) or (scheme == "https" and port == 443)
+    port_suffix = f":{port}" if (port and not is_default_port) else ""
+    return f"{scheme}://{host_fmt}{port_suffix}"
+
+
+def _clean_role_binding_areas(raw_areas: object, *, strict: bool) -> list[str]:
+    def _one_area(item: object) -> str | None:
+        if not isinstance(item, str):
+            if strict:
+                raise SettingsScopeError("studio_role_bindings area_scope entries must be strings")
+            return None
+        aid = item.strip()
+        if not aid or len(aid) > _MAX_AREA_ID_LEN or not _STUDIO_AREA_ID_RE.fullmatch(aid):
+            if strict:
+                raise SettingsScopeError(f"Invalid studio_role_bindings area_scope entry: {aid[:64]!r}")
+            return None
+        return aid
+
+    return _clean_bounded_list(
+        raw_areas,
+        key="studio_role_bindings.area_scope",
+        limit=_MAX_BACKUP_AREAS,
+        item_fn=_one_area,
+        strict=strict,
+        none_is_empty=True,
+        dedup=True,
+    )
+
+
+def _clean_single_studio_role_binding(
+    item: object,
+    seen_users: set[str],
+    *,
+    strict: bool,
+) -> StudioRoleBindingDict | None:
+    if not isinstance(item, Mapping):
+        if strict:
+            raise SettingsScopeError("Each studio_role_bindings entry must be an object")
+        return None
+    raw_uid = item.get("user_id")
+    uid = raw_uid.strip() if isinstance(raw_uid, str) else ""
+    if (
+        not uid
+        or len(uid) > _MAX_STUDIO_USER_ID_LEN
+        or not _STUDIO_USER_ID_RE.fullmatch(uid)
+        or uid in seen_users
+    ):
+        if strict:
+            raise SettingsScopeError(f"Invalid or duplicate studio_role_bindings user_id '{uid[:64]}'")
+        return None
+    role_raw = _text(item.get("role")).lower()
+    if role_raw not in _STUDIO_BINDING_ROLES:
+        if strict:
+            raise SettingsScopeError(f"Invalid studio_role_bindings role '{role_raw or '(empty)'}'")
+        return None
+    raw_site = item.get("site_scope")
+    if raw_site is not None and not isinstance(raw_site, str):
+        if strict:
+            raise SettingsScopeError("studio_role_bindings site_scope must be a string")
+        site_scope = "primary"
+    else:
+        site_scope = _text(raw_site).lower() or "primary"
+    if not _STUDIO_SITE_SCOPE_RE.fullmatch(site_scope):
+        if strict:
+            raise SettingsScopeError(f"Invalid studio_role_bindings site_scope '{site_scope[:64]}'")
+        site_scope = "primary"
+    area_scope = _clean_role_binding_areas(item.get("area_scope"), strict=strict)
+    seen_users.add(uid)
+    binding: StudioRoleBindingDict = {
+        "user_id": uid,
+        "role": role_raw,
+        "site_scope": site_scope,
+        "area_scope": area_scope,
+    }
+    return binding
+
+
+def _clean_studio_role_bindings(
+    raw: object, *, strict: bool = False
+) -> list[StudioRoleBindingDict]:
+    seen_users: set[str] = set()
+    return _clean_bounded_list(
+        raw,
+        key="studio_role_bindings",
+        limit=_MAX_STUDIO_ROLE_BINDINGS,
+        item_fn=lambda it: _clean_single_studio_role_binding(it, seen_users, strict=strict),
+        strict=strict,
+        none_is_empty=not strict,
+    )
 
 
 def _clean_enum_value(spec: SettingSpec, raw: object) -> str:
@@ -1040,6 +1193,7 @@ _COMPLEX_CLEANERS: Final[dict[str, _ComplexCleanerFn]] = {
     "volume_overrides": _volume_overrides,
     "custom_colors": _custom_colors,
     "area_pinned_entities": _clean_area_pinned_entities,
+    "studio_role_bindings": _clean_studio_role_bindings,
     "ble_scanner_offsets": _clean_ble_scanner_offsets,
     "ble_area_signatures": _clean_ble_area_signatures,
     "device_groups": _clean_backup_device_groups,
@@ -1094,6 +1248,8 @@ def _clean_scalar_by_spec(spec: SettingSpec, raw: object, *, strict: bool) -> Se
         return _clean_enum_value(spec, raw)
     if kind == "uuid":
         return _clean_uuid_value(raw, spec.key)
+    if kind == "lan_media_base_url":
+        return clean_lan_media_base_url(raw, strict=strict)
     if kind == "remote_group_ref":
         return _clean_remote_group_ref(raw)
     if kind == "doorbell_noise_reduction":

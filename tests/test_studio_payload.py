@@ -1632,9 +1632,10 @@ async def test_payload_locale_overlays_and_combined_logs(
 def test_unit_overview_survey_rows_ws_actor_and_entity_display_name(hass: HomeAssistant) -> None:
     """Verify Overview survey rows for active BLE tracker, WS admin site_scope, hibernate offline, and display-name fallback."""
     actor = _actor_from_ws_connection(
-        SimpleNamespace(user=SimpleNamespace(id="admin-1")),
+        SimpleNamespace(hass=hass, user=SimpleNamespace(id="admin-1", is_admin=True)),
         {"expected_config_rev": 3},
     )  # type: ignore[arg-type]
+    assert actor is not None
     assert actor.site_scope == "*"
     assert actor.expected_rev == 3
 

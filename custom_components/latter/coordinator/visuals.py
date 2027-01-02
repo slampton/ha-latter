@@ -205,6 +205,7 @@ class CoordinatorVisuals:
             height,
             self._coord.display_shape,
             mode="wallpaper",
+            device_ip=self._coord.transport.resolve_device_ip(),
         )
 
     def build_screensaver_photo_url(self) -> str:
@@ -222,6 +223,7 @@ class CoordinatorVisuals:
             height,
             self._coord.display_shape,
             mode="screensaver",
+            device_ip=self._coord.transport.resolve_device_ip(),
         )
 
     def build_va_asset_url(self) -> str:
@@ -236,7 +238,9 @@ class CoordinatorVisuals:
         if profile != "jazzy":
             return ""
         return self._coord.transport.url_signer.build_va_asset_url(
-            self._coord.device_slug, "jazzy"
+            self._coord.device_slug,
+            "jazzy",
+            device_ip=self._coord.transport.resolve_device_ip(),
         )
 
     def resolve_wallpaper_rotation_pool(self) -> list[str]:

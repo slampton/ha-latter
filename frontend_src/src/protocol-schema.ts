@@ -1,6 +1,6 @@
 // AUTO-GENERATED FROM protocol_v1.json + studio_contract.json BY tools/gen_studio_schema.py — DO NOT EDIT MANUALLY.
 
-export const STUDIO_REV = 94;
+export const STUDIO_REV = 95;
 export const PROTOCOL_REV = 3;
 export const MIN_PROTOCOL_REV = 3;
 
@@ -151,6 +151,9 @@ export const STUDIO_LIMITS = {
   camera_stream_subscribers_max: 32,
   camera_stream_subscribers_per_device_max: 4,
   photo_library_page_size_max: 72,
+  lan_media_base_url_max_len: 256,
+  studio_role_bindings_max: 64,
+  studio_user_id_max_len: 128,
 } as const;
 
 export interface WakeWordPresetSpec {

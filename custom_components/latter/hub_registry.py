@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+import ipaddress
 import logging
 import time
 from typing import TYPE_CHECKING, Any, Final
@@ -602,6 +603,8 @@ class LatterDomainData:
     ble_fabric: Any = None
     rpc_dispatcher: Any = None
     probed_lan_ip: str = ""
+    lan_ipv4_interfaces: list[ipaddress.IPv4Interface] = field(default_factory=list)
+    ha_operator_users: list[dict[str, str]] = field(default_factory=list)
     half_step_volume_entities: set[str] = field(default_factory=set)
     volume_target_locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     volume_target_queued: dict[str, int] = field(default_factory=dict)
@@ -702,6 +705,8 @@ def reset_domain_runtime_caches(hass: HomeAssistant) -> None:
         if callable(reset_fn):
             reset_fn()
     domain_data.probed_lan_ip = ""
+    domain_data.lan_ipv4_interfaces.clear()
+    domain_data.ha_operator_users.clear()
     domain_data.half_step_volume_entities.clear()
     domain_data.volume_target_locks.clear()
     domain_data.volume_target_queued.clear()

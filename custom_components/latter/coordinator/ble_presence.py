@@ -35,6 +35,7 @@ from ..const import (
     CONF_BLE_SCANNER_OFFSETS,
     CONF_BLE_TARGET_ADDRESS,
     CONF_DEFAULT_AREA,
+    CONF_DEVICE_SLUG,
     CONF_SYNC_DEVICE_AREA,
     CONF_SYSTEM_BLE_UUID,
     DEFAULT_AREA_FOLLOW_DWELL_S,
@@ -49,7 +50,10 @@ from ..const import (
     DEFAULT_BLE_MAX_VELOCITY_MPS,
     DEFAULT_SYNC_DEVICE_AREA,
     EVENT_LATTER,
+    SUBENTRY_DEVICE,
+    derive_device_beacon_minor,
     derive_device_beacon_uuid,
+    derive_site_beacon_major,
 )
 from ..identity import get_bound_esphome_device
 from ..intercom.call_hub import peek_call_hub
@@ -105,6 +109,13 @@ def sync_ble_tracker(
             current_tracker.async_stop()
         return None
 
+    is_ble_tag = bool(getattr(coord, "is_ble_tag", False))
+    exp_major: int | None = (
+        None if is_ble_tag else getattr(presence, "ble_beacon_major", None)
+    )
+    exp_minor: int | None = (
+        None if is_ble_tag else getattr(presence, "ble_beacon_minor", None)
+    )
     tracker = current_tracker
     eff_initial_addresses: list[str] = initial_matched_addresses
     if tracker is not None:
@@ -113,6 +124,8 @@ def sync_ble_tracker(
             != presence.ble_beacon_uuid
             or getattr(tracker, "target_address", presence.ble_target_address)
             != presence.ble_target_address
+            or getattr(tracker, "expected_major", exp_major) != exp_major
+            or getattr(tracker, "expected_minor", exp_minor) != exp_minor
         ):
             tracker.async_stop()
             tracker = None
@@ -153,6 +166,8 @@ def sync_ble_tracker(
             initial_matched_addresses=eff_initial_addresses,
             on_address_matched=on_address_matched,
             subentry_id=coord.subentry_id,
+            expected_major=exp_major,
+            expected_minor=exp_minor,
         )
         tracker.async_start()
     return tracker
@@ -196,15 +211,9 @@ class CoordinatorPresence:
 
     @property
     def derived_ble_beacon_uuid(self) -> str:
-        """Return the auto-derived per-Device UUIDv5 from `CONF_SYSTEM_BLE_UUID` (or fallback)."""
-        sub = self._coord.live_subentry()
+        """Return the shared Site-wide 128-bit iBeacon UUID from `CONF_SYSTEM_BLE_UUID` (or default)."""
         sys_raw = str(self._coord.get_opt(CONF_SYSTEM_BLE_UUID) or "").strip()
-        if sys_raw and not self._coord.is_ble_tag:
-            seed = str(
-                sub.unique_id or sub.subentry_id or self._coord.device_slug
-            ).strip()
-            return str(derive_device_beacon_uuid(sys_raw, seed))
-        return (sys_raw or DEFAULT_BLE_BEACON_UUID).upper()
+        return derive_device_beacon_uuid(sys_raw)
 
     @property
     def ble_beacon_uuid(self) -> str:
@@ -215,6 +224,47 @@ class CoordinatorPresence:
         ):
             return sub_raw.upper()
         return self.derived_ble_beacon_uuid
+
+    @property
+    def ble_beacon_major(self) -> int:
+        """Return the deterministic u16 iBeacon Major for this Coordinator's Site."""
+        return derive_site_beacon_major(self._coord.site_id)
+
+    @property
+    def ble_beacon_minor(self) -> int:
+        """Return the deterministic collision-free u16 iBeacon Minor (`100..65534`) across sibling subentries."""
+        entry = getattr(self._coord, "entry", None)
+        raw_subentries = getattr(entry, "subentries", None)
+        assigned: set[int] = set()
+        if isinstance(raw_subentries, dict):
+            siblings = sorted(
+                (
+                    s
+                    for s in raw_subentries.values()
+                    if getattr(s, "subentry_type", SUBENTRY_DEVICE) == SUBENTRY_DEVICE
+                ),
+                key=lambda s: (
+                    str(getattr(s, "subentry_id", "") or ""),
+                    str(getattr(s, "unique_id", "") or ""),
+                ),
+            )
+            for sib in siblings:
+                sib_data = getattr(sib, "data", {}) or {}
+                seed = str(
+                    getattr(sib, "unique_id", None)
+                    or getattr(sib, "subentry_id", None)
+                    or sib_data.get(CONF_DEVICE_SLUG)
+                    or ""
+                ).strip()
+                minor = derive_device_beacon_minor(seed, reserved_minors=assigned)
+                assigned.add(minor)
+                if getattr(sib, "subentry_id", None) == self._coord.subentry_id:
+                    return minor
+        sub = self._coord.live_subentry()
+        fallback_seed = str(
+            sub.unique_id or sub.subentry_id or self._coord.device_slug
+        ).strip()
+        return derive_device_beacon_minor(fallback_seed, reserved_minors=assigned)
 
     @property
     def ble_target_address(self) -> str:

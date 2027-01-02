@@ -457,8 +457,16 @@ def bind_coordinator_doorbell_listener(coordinator: Any) -> None:
             camera_entity=cam_ent,
         )
 
-        esp_notify_svc = esphome_service(
-            coordinator.hass, coordinator.esphome_device_id, "latter_show_notification"
+        transport = getattr(coordinator, "transport", None)
+        check_q = getattr(transport, "check_ota_quarantine", None)
+        esp_notify_svc = (
+            None
+            if (callable(check_q) and check_q("latter_show_notification"))
+            else esphome_service(
+                coordinator.hass,
+                coordinator.esphome_device_id,
+                "latter_show_notification",
+            )
         )
         if esp_notify_svc:
             payload = {

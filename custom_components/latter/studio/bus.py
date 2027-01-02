@@ -9,7 +9,7 @@ from homeassistant.core import HomeAssistant
 import probatio as vol
 
 from ..audit_log import get_audit_store
-from ..const import DEFAULT_SITE_ID
+from ..const import CONF_DEFAULT_AREA, DEFAULT_SITE_ID
 from ..coordinator import LatterCoordinator
 from ..hub_registry import (
     async_persist_global_config_snapshot,
@@ -21,6 +21,7 @@ from ..hub_registry import (
     peek_domain_data,
     peek_global_config,
 )
+from ..identity import get_bound_esphome_device
 from ..site_runtime import normalize_site_id
 from .domains import ALL_COMMAND_HANDLERS, ALL_COMMAND_SCHEMAS
 from .domains.common import (
@@ -162,6 +163,88 @@ def build_actor_session(
         "sites": sites,
         "active_site_id": eff_active,
     }
+
+
+def _effective_coord_area_id(
+    hass: HomeAssistant, coord: LatterCoordinator
+) -> str:
+    """Resolve `coord`'s effective Area ID (`active_area_id`, `default_area`, or bound ESPHome `area_id`)."""
+    active = str(getattr(coord.presence, "active_area_id", "") or "").strip()
+    if active:
+        return active
+    default_area = str(coord.get_opt(CONF_DEFAULT_AREA, "") or "").strip()
+    if default_area:
+        return default_area
+    if not coord.is_ble_tag and coord.esphome_device_id:
+        esp_dev = get_bound_esphome_device(hass, coord.esphome_device_id)
+        if esp_dev is not None and esp_dev.area_id:
+            return str(esp_dev.area_id).strip()
+    return ""
+
+
+def _enforce_actor_area_command_scope(
+    hass: HomeAssistant,
+    actor: ActorContext,
+    cmd: str,
+    payload: Mapping[str, Any] | None,
+    target: LatterCoordinator | None,
+) -> None:
+    """Enforce `actor.area_scope` on Device-targeted and announcement commands."""
+    if actor.area_scope is None:
+        return
+    if target is not None:
+        dev_area = _effective_coord_area_id(hass, target)
+        if not actor.allows_area(dev_area):
+            raise TargetNotAllowed(
+                f"Actor area scope does not permit targeting Device in Area '{dev_area or 'unassigned'}'"
+            )
+    if cmd == "send_announcement":
+        raw_tgt = str((payload or {}).get("target_device") or "").strip()
+        matched_coord = next(
+            (c for c in iter_coordinators(hass) if c.device_slug == raw_tgt),
+            None,
+        )
+        if matched_coord is None or not actor.allows_area(
+            _effective_coord_area_id(hass, matched_coord)
+        ):
+            raise TargetNotAllowed(
+                "Area-scoped role may only send announcements to Devices in permitted Areas"
+            )
+
+
+def _filter_snapshot_for_actor(
+    payload: dict[str, Any], actor: ActorContext
+) -> None:
+    """Apply non-admin metadata redaction and Area-scope filtering to a Studio snapshot."""
+    if actor.role != "admin":
+        sys_cfg = payload.get("system_config")
+        if isinstance(sys_cfg, Mapping):
+            payload["system_config"] = {**sys_cfg, "studio_role_bindings": []}
+        cat = payload.get("catalog")
+        if isinstance(cat, Mapping):
+            payload["catalog"] = {**cat, "ha_users": []}
+    if actor.area_scope is None:
+        return
+    live = payload.get("live")
+    if isinstance(live, Mapping) and isinstance(
+        live.get("area_presence_grid"), list
+    ):
+        payload["live"] = {
+            **live,
+            "area_presence_grid": [
+                row
+                for row in live["area_presence_grid"]
+                if isinstance(row, Mapping)
+                and actor.allows_area(str(row.get("area_id") or ""))
+            ],
+        }
+    if isinstance(payload.get("ble_area_signatures"), list):
+        payload["ble_area_signatures"] = [
+            row
+            for row in payload["ble_area_signatures"]
+            if isinstance(row, Mapping)
+            and actor.allows_area(str(row.get("area_id") or ""))
+        ]
 
 
 def _redact_privacy_shielded_snapshot(payload: dict[str, Any]) -> None:
@@ -404,6 +487,9 @@ class CommandBus:
             self._authorizer.authorize_command(
                 eff_actor, policy, payload, target_site_id=target_site_id
             )
+            _enforce_actor_area_command_scope(
+                self._hass, eff_actor, cmd, payload, target
+            )
         except TargetNotAllowed as err:
             _record_security_denial(
                 self._hass,
@@ -554,6 +640,25 @@ class QueryBus:
                 "not_found",
                 f"No Latter Device with subentry_id '{spec.device_subentry_id}'",
             )
+        if (
+            eff_target is not None
+            and actor.area_scope is not None
+            and not actor.allows_area(
+                _effective_coord_area_id(self._hass, eff_target)
+            )
+        ):
+            _record_security_denial(
+                self._hass,
+                actor,
+                "query:resource_snapshot",
+                eff_target.device_slug,
+                "Actor area scope does not permit querying this Device",
+                site_id=target_site_id,
+            )
+            raise StudioCommandError(
+                "not_allowed",
+                "Actor area scope does not permit querying this Device",
+            )
         skip_sections: set[str] = set()
         if not bool(params.get("include_locale", True)):
             skip_sections.add("locale_strings")
@@ -593,6 +698,10 @@ class QueryBus:
             c
             for c in iter_coordinators(self._hass)
             if c.site_id == target_site_id
+            and (
+                actor.area_scope is None
+                or actor.allows_area(_effective_coord_area_id(self._hass, c))
+            )
         ]
         sys_section = build_system_section(
             self._hass,
@@ -618,6 +727,7 @@ class QueryBus:
         payload["session"] = build_actor_session(
             self._hass, actor, self._authorizer, active_site_id=target_site_id
         )
+        _filter_snapshot_for_actor(payload, actor)
         if not actor.can_access_privacy_shielded:
             _redact_privacy_shielded_snapshot(payload)
         return payload

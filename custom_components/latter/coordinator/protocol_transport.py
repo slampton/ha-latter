@@ -6,6 +6,7 @@ import asyncio
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date, datetime, timedelta
+import ipaddress
 import logging
 import time
 from typing import TYPE_CHECKING, Any, Final
@@ -17,7 +18,12 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 
-from ..const import CONF_BLE_BEACON_ENABLED, CONF_THEME_COLOR_HEX, DOMAIN
+from ..const import (
+    CONF_BLE_BEACON_ENABLED,
+    CONF_THEME_COLOR_HEX,
+    DOMAIN,
+    MIN_PROTOCOL_REV,
+)
 from ..feeds import async_fetch_calendar_window
 from ..http.signing import UrlSigner
 from ..hub_registry import resolve_entity_display_name
@@ -34,6 +40,7 @@ from ..mdi_pack import (
     warm_mdi_catalog,
 )
 from ..media.playback import enforce_local_speaker_if_remote_idle
+from ..presence.ble_registry import coerce_uint16, normalize_uuid_hex
 from ..protocol_codec import (
     DomainPayloadPacker,
     bind_proto_truncation_tracker,
@@ -80,6 +87,21 @@ def esphome_runtime_entry_data(
     if isinstance(avail, bool):
         return avail, rt
     return None, None
+
+
+def _clean_ipv4_literal(raw: object) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    try:
+        addr = ipaddress.IPv4Address(text)
+    except ValueError:
+        return None
+    if addr.is_loopback or addr.is_unspecified or addr.is_multicast:
+        return None
+    return str(addr)
 
 
 def resolve_shortcut_wire_items(
@@ -438,7 +460,8 @@ class CoordinatorTransport:
         self.last_pushed_proto: dict[str, str] = {}
         self.pushed_icon_hashes: OrderedDict[int, int] = OrderedDict()
         self._ephemeral_icon_bytes: OrderedDict[int, int] = OrderedDict()
-        self.last_pushed_beacon_uuid: tuple[str, str] | None = None
+        self.last_pushed_beacon_uuid: tuple[str, str, int, int] | None = None
+        self._ota_quarantine_active: bool = False
         self.last_pushed_area_slots_sig: tuple[Any, ...] | None = None
         self.deferred_area_slots_dirty: bool = False
         self.pin_key_id: str = ""
@@ -462,6 +485,38 @@ class CoordinatorTransport:
     @property
     def is_hibernating(self) -> bool:
         return self.entered_hibernate
+
+    @property
+    def is_ota_quarantined(self) -> bool:
+        """Return True while OTA-Safe Quarantine is engaged for outdated firmware."""
+        return self._ota_quarantine_active
+
+    def check_ota_quarantine(self, action: str = "latter_push_v1") -> bool:
+        """Return True (logging once per quarantine transition) when outdated firmware must be quarantined."""
+        if bool(getattr(self._coord, "is_ble_tag", False)):
+            return False
+        was_quarantined = bool(getattr(self, "_ota_quarantine_active", False))
+        if bool(getattr(self._coord, "firmware_outdated", False)):
+            if not was_quarantined:
+                self._ota_quarantine_active = True
+                _LOGGER.warning(
+                    "OTA-Safe Quarantine active for '%s' (protocol_rev=%s < min_protocol_rev=%d); "
+                    "suppressing %s while keeping OTA update, ping, and factory reset active",
+                    getattr(self._coord, "device_slug", ""),
+                    getattr(self._coord, "firmware_protocol_rev", 0),
+                    MIN_PROTOCOL_REV,
+                    action,
+                )
+            return True
+        if was_quarantined:
+            self._ota_quarantine_active = False
+            _LOGGER.info(
+                "OTA-Safe Quarantine cleared for '%s' (protocol_rev=%s >= min_protocol_rev=%d)",
+                getattr(self._coord, "device_slug", ""),
+                getattr(self._coord, "firmware_protocol_rev", 0),
+                MIN_PROTOCOL_REV,
+            )
+        return False
 
     @callback
     def attach_rpc_receiver(self, receiver: Any) -> None:
@@ -578,8 +633,37 @@ class CoordinatorTransport:
     def verify_resource(self, resource: str, sig: str | None = None) -> bool:
         return self.url_signer.verify_resource(resource, sig)
 
+    def resolve_device_ip(self) -> str | None:
+        """Return the Device's observed IPv4 address from telemetry, IP sensor, or bound ESPHome entry."""
+        if self._coord.is_ble_tag:
+            return None
+        telem = self._coord.prefs.device_telemetry
+        raw_link = telem.get("link")
+        if isinstance(raw_link, Mapping):
+            for k in ("wifi_ip", "ip"):
+                if ip_lit := _clean_ipv4_literal(raw_link.get(k)):
+                    return ip_lit
+        for k in ("wifi_ip", "ip"):
+            if ip_lit := _clean_ipv4_literal(telem.get(k)):
+                return ip_lit
+        ip_st = self._coord.device_state("sensor", "_ip_address")
+        if ip_st is not None and (ip_lit := _clean_ipv4_literal(ip_st.state)):
+            return ip_lit
+        if self._coord.esphome_device_id:
+            ce = esphome_config_entry_for_device(
+                self._coord.hass, self._coord.esphome_device_id
+            )
+            ce_data = getattr(ce, "data", None) if ce is not None else None
+            if isinstance(ce_data, Mapping) and (
+                ip_lit := _clean_ipv4_literal(ce_data.get("host"))
+            ):
+                return ip_lit
+        return None
+
     def get_lan_base_url(self) -> str:
-        return self.url_signer.get_lan_base_url()
+        return self.url_signer.get_lan_base_url(
+            device_ip=self.resolve_device_ip()
+        )
 
     def build_camera_snapshot_url(
         self, camera_entity_id: str | None = None, cache_bust: str = ""
@@ -592,6 +676,7 @@ class CoordinatorTransport:
             height,
             self._coord.display_shape,
             cache_bust=cache_bust,
+            device_ip=self.resolve_device_ip(),
         )
 
     def build_camera_allowlist_snapshot_url(
@@ -606,6 +691,7 @@ class CoordinatorTransport:
             height,
             self._coord.display_shape,
             cache_bust=cache_bust,
+            device_ip=self.resolve_device_ip(),
         )
 
     def build_camera_stream_url(self) -> str:
@@ -616,6 +702,7 @@ class CoordinatorTransport:
             max_w,
             max_h,
             self._coord.video_max_fps,
+            device_ip=self.resolve_device_ip(),
         )
 
     def build_camera_grid_url(self) -> str:
@@ -627,15 +714,21 @@ class CoordinatorTransport:
             max_w,
             max_h,
             grid_fps,
+            device_ip=self.resolve_device_ip(),
         )
 
     def build_intercom_ws_url(self, call_id: str) -> str:
         return self.url_signer.build_intercom_ws_url(
-            self._coord.device_slug, call_id
+            self._coord.device_slug,
+            call_id,
+            device_ip=self.resolve_device_ip(),
         )
 
     def build_intercom_doorbell_tx_url(self, call_id: str) -> str:
-        return self.url_signer.build_intercom_doorbell_tx_url(call_id)
+        return self.url_signer.build_intercom_doorbell_tx_url(
+            call_id,
+            device_ip=self.resolve_device_ip(),
+        )
 
     def build_proxy_art_url(self, cache_bust: str) -> str:
         width, height = self._coord.art_dimensions
@@ -645,6 +738,7 @@ class CoordinatorTransport:
             height,
             self._coord.display_shape,
             cache_bust,
+            device_ip=self.resolve_device_ip(),
         )
 
     def _esphome_runtime_available(self) -> bool | None:
@@ -877,7 +971,9 @@ class CoordinatorTransport:
         self, svc: str, *, force_full: bool = False
     ) -> bool:
         """Push either a full `device_prefs` snapshot or a compact `device_prefs_patch` delta."""
-        if self.is_transport_unavailable():
+        if self.is_transport_unavailable() or CoordinatorTransport.check_ota_quarantine(
+            self, "latter_push_v1"
+        ):
             return False
 
         prefs = self._coord.prefs
@@ -966,27 +1062,46 @@ class CoordinatorTransport:
             return not self.is_transport_unavailable()
 
     async def async_push_beacon_uuid(self) -> None:
-        """Push the configured System/Device BLE Beacon UUID to ESPHome (cached per boot_id)."""
+        """Push the shared Site BLE Beacon UUID and deterministic `(major, minor)` to ESPHome."""
         if (
             self._coord.is_ble_tag
             or self.entered_hibernate
             or self.is_transport_unavailable()
-            or not (
-                svc := esphome_service(
-                    self._coord.hass,
-                    self._coord.esphome_device_id,
-                    "latter_set_beacon_uuid",
-                )
-            )
         ):
             return
+        svc = esphome_service(
+            self._coord.hass,
+            self._coord.esphome_device_id,
+            "latter_set_beacon_uuid",
+        )
+        if not svc:
+            return
         beacon_uuid = self._coord.presence.ble_beacon_uuid
-        uuid_key = (self._coord.runtime.last_boot_id, beacon_uuid)
+        major = int(self._coord.presence.ble_beacon_major)
+        minor = int(self._coord.presence.ble_beacon_minor)
+        uuid_key = (self._coord.runtime.last_boot_id, beacon_uuid, major, minor)
         if self.last_pushed_beacon_uuid == uuid_key:
+            return
+        hw_beacon = self._coord.hardware_manifest.get("beacon")
+        if (
+            isinstance(hw_beacon, Mapping)
+            and normalize_uuid_hex(str(hw_beacon.get("uuid") or ""))
+            == normalize_uuid_hex(beacon_uuid)
+            and coerce_uint16(hw_beacon.get("major")) == major
+            and coerce_uint16(hw_beacon.get("minor")) == minor
+        ):
+            self.last_pushed_beacon_uuid = uuid_key
+            if self._coord.presence.ble_tracker is not None:
+                self._coord.presence.ble_tracker.update_manifest_beacon(
+                    dict(hw_beacon)
+                )
             return
         try:
             await self._coord.hass.services.async_call(
-                "esphome", svc, {"uuid": beacon_uuid}, blocking=True
+                "esphome",
+                svc,
+                {"uuid": beacon_uuid, "major": major, "minor": minor},
+                blocking=True,
             )
             self.last_pushed_beacon_uuid = uuid_key
         except Exception as err:  # noqa: BLE001
@@ -1082,6 +1197,8 @@ class CoordinatorTransport:
             or not self._coord.supports_icon_cache
         ):
             return True
+        if CoordinatorTransport.check_ota_quarantine(self, "latter_push_v1"):
+            return False
         if not get_mdi_catalog().is_loaded:
             await self._coord.hass.async_add_executor_job(warm_mdi_catalog)
         slug_list = list(slugs)
@@ -1146,6 +1263,8 @@ class CoordinatorTransport:
             return
         if self.is_transport_unavailable():
             return
+        if CoordinatorTransport.check_ota_quarantine(self, "latter_push_v1"):
+            return
         if self.rpc_receiver is not None and self.rpc_receiver.is_reconnect_deferred:
             return
 
@@ -1154,6 +1273,7 @@ class CoordinatorTransport:
                 self._coord.is_cleaned_up
                 or self.entered_hibernate
                 or self.is_transport_unavailable()
+                or CoordinatorTransport.check_ota_quarantine(self, "latter_push_v1")
             ):
                 return
             with bind_proto_truncation_tracker(
@@ -1262,6 +1382,7 @@ class CoordinatorTransport:
             or self._coord.is_ble_tag
             or self.entered_hibernate
             or self.is_transport_unavailable()
+            or CoordinatorTransport.check_ota_quarantine(self, "latter_set_calendar_view")
         ):
             return
         today = dt_util.now().date()

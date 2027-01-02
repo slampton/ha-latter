@@ -44,6 +44,9 @@ async def _cmd_export_system_backup(
         coordinators=list(iter_coordinators(hass)),
         name=str(body.get("name") or ""),
     )
+    if _actor.role != "admin" and isinstance(bundle.get("global_config"), dict):
+        bundle["global_config"].pop("studio_role_bindings", None)
+        bundle["global_config"].pop("lan_media_base_url", None)
     extra["bundle"] = bundle
 
 

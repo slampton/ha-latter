@@ -1,6 +1,6 @@
 {
   "studio_contract": {
-    "studio_rev": 94,
+    "studio_rev": 95,
     "admin_ui_only_commands": [
       "set_security_pin",
       "rotate_signing_key",
@@ -563,7 +563,10 @@
     "intercom_max_duration_s": 300,
     "camera_stream_subscribers_max": 32,
     "camera_stream_subscribers_per_device_max": 4,
-    "photo_library_page_size_max": 72
+    "photo_library_page_size_max": 72,
+    "lan_media_base_url_max_len": 256,
+    "studio_role_bindings_max": 64,
+    "studio_user_id_max_len": 128
   },
   "catalog_ui": {
     "shortcut_route_groups": {

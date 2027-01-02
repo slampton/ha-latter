@@ -18,7 +18,6 @@ from homeassistant.components.websocket_api import async_register_command
 from homeassistant.components.websocket_api.connection import ActiveConnection
 from homeassistant.components.websocket_api.decorators import (
     async_response,
-    require_admin,
     websocket_command,
 )
 from homeassistant.components.websocket_api.messages import event_message
@@ -40,6 +39,7 @@ from homeassistant.helpers.event import async_call_later, async_track_state_chan
 import probatio as vol
 
 from ..areas.registry import format_ambient_lux, get_tracked_illuminance_entity_ids
+from ..audit_log import get_audit_store
 from ..const import (
     DOMAIN,
     INTEGRATION_VERSION,
@@ -80,6 +80,7 @@ from .state_gates import (
     is_catalog_relevant_registry_event,
     parse_subscription_resources,
     quantize_rssi_bucket,
+    resolve_actor_from_ha_user,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -117,10 +118,19 @@ _DISCOVERY_COMMANDS: Final[frozenset[str]] = frozenset(
 )
 
 
+UNAUTHORIZED_STUDIO_MSG: Final = (
+    "Studio access requires an Administrator or assigned Latter role."
+)
+
+
 def _actor_from_ws_connection(
-    connection: ActiveConnection, msg: Mapping[str, Any]
-) -> ActorContext:
-    """Build an interactive Studio `ActorContext` from the authenticated WS connection."""
+    connection: ActiveConnection,
+    msg: Mapping[str, Any],
+    *,
+    hass: HomeAssistant | None = None,
+) -> ActorContext | None:
+    """Resolve an interactive Studio `ActorContext`, rejecting unbound non-admins fail-closed."""
+    resolved_hass: HomeAssistant | None = hass or getattr(connection, "hass", None)
     user = getattr(connection, "user", None)
     user_id = str(getattr(user, "id", "") or "").strip() or None
     raw_rev = msg.get("expected_config_rev")
@@ -129,13 +139,63 @@ def _actor_from_ws_connection(
         if isinstance(raw_rev, int) and not isinstance(raw_rev, bool)
         else None
     )
-    return ActorContext(
-        user_id=user_id,
-        role="admin",
-        site_scope="*",
+    global_cfg = peek_global_config(resolved_hass) if resolved_hass is not None else {}
+    actor = resolve_actor_from_ha_user(
+        user,
+        global_cfg,
         origin="studio",
         expected_rev=expected_rev,
     )
+    if actor is not None:
+        return actor
+    action_name = str(msg.get("command") or msg.get("type") or "studio_ws").strip()
+    if resolved_hass is not None:
+        get_audit_store(resolved_hass).record(
+            action=action_name,
+            category="security",
+            level="WARNING",
+            actor_user_id=user_id,
+            actor_role="guest",
+            actor_origin="studio",
+            target="studio",
+            outcome="denied",
+            message=(
+                "Unauthenticated Studio WebSocket request"
+                if user is None
+                else UNAUTHORIZED_STUDIO_MSG
+            ),
+        )
+    send_err = getattr(connection, "send_error", None)
+    if callable(send_err) and "id" in msg:
+        send_err(msg["id"], "unauthorized", UNAUTHORIZED_STUDIO_MSG)
+    return None
+
+
+async def _async_refresh_ha_operator_users(hass: HomeAssistant) -> None:
+    """Refresh cached non-admin active Home Assistant users for Admin role-binding UI."""
+    auth_mgr = getattr(hass, "auth", None)
+    get_users = getattr(auth_mgr, "async_get_users", None)
+    if not callable(get_users):
+        return
+    try:
+        users = await get_users()
+    except Exception:  # noqa: BLE001
+        return
+    rows: list[dict[str, str]] = []
+    for u in users or ():
+        if (
+            getattr(u, "system_generated", False)
+            or not getattr(u, "is_active", True)
+            or getattr(u, "is_admin", False)
+        ):
+            continue
+        uid = str(getattr(u, "id", "") or "").strip()
+        if not uid:
+            continue
+        uname = str(getattr(u, "name", "") or uid).strip() or uid
+        rows.append({"id": uid, "name": uname})
+    rows.sort(key=lambda item: (item["name"].lower(), item["id"]))
+    get_domain_data(hass).ha_operator_users = rows
 
 
 def _check_studio_rev(
@@ -151,6 +211,22 @@ def _check_studio_rev(
         )
         return False
     return True
+
+
+async def _async_authorize_and_warm_ws(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict[str, Any],
+    *,
+    warm_users: bool = False,
+) -> ActorContext | None:
+    """Authorize a Studio WS call, verify `studio_rev`, and optionally refresh Admin HA user list."""
+    actor = _actor_from_ws_connection(connection, msg, hass=hass)
+    if actor is None or not _check_studio_rev(connection, msg):
+        return None
+    if warm_users and actor.role == "admin":
+        await _async_refresh_ha_operator_users(hass)
+    return actor
 
 
 async def async_execute_studio_command(
@@ -178,7 +254,6 @@ async def async_execute_studio_command(
     )
 
 
-@require_admin
 @websocket_command({
     vol.Required("type"): "latter/system/get_state",
     vol.Optional("subentry_id"): vol.Any(str, None),
@@ -196,9 +271,14 @@ async def ws_handle_get_state(
     msg: dict[str, Any],
 ) -> None:
     """Return resource-scoped Latter Studio state via `SiteBackend.query_snapshot`."""
-    if not _check_studio_rev(connection, msg):
+    actor = await _async_authorize_and_warm_ws(
+        hass,
+        connection,
+        msg,
+        warm_users=bool(msg.get("include_catalog", True)),
+    )
+    if actor is None:
         return
-    actor = _actor_from_ws_connection(connection, msg)
     raw_resources = msg.get("resources")
     eff_resources: list[str] | None = (
         [str(r) for r in raw_resources]
@@ -580,12 +660,19 @@ def _dispatch_resource_push(
     change_gate: ResourceChangeGate,
 ) -> None:
     """Query subscribed resources via `SiteBackend` and push only changed slices."""
+    live_actor = resolve_actor_from_ha_user(
+        getattr(connection, "user", None),
+        peek_global_config(hass),
+        origin="studio",
+    )
+    if live_actor is None:
+        return
     live_spec = _live_spec_if_device_present(hass, spec)
     try:
         backend = get_site_backend(
             hass,
             live_spec.site_id,
-            actor=actor,
+            actor=live_actor,
             action_label="query:resource_snapshot",
         )
         payload = backend.query_snapshot(
@@ -595,7 +682,7 @@ def _dispatch_resource_push(
                 "include_locale": False,
                 "survey_subentry_id": survey_sub_id,
             },
-            actor=actor,
+            actor=live_actor,
         )
     except StudioCommandError:
         return
@@ -603,7 +690,6 @@ def _dispatch_resource_push(
         connection.send_message(event_message(msg_id, payload))
 
 
-@require_admin
 @websocket_command({
     vol.Required("type"): "latter/system/subscribe",
     vol.Optional("resources"): [str],
@@ -621,9 +707,14 @@ async def ws_handle_subscribe(
     msg: dict[str, Any],
 ) -> None:
     """Subscribe to resource-scoped Latter Studio updates backed directly by `SiteBackend`."""
-    if not _check_studio_rev(connection, msg):
+    actor = await _async_authorize_and_warm_ws(
+        hass,
+        connection,
+        msg,
+        warm_users=bool(msg.get("include_catalog", True)),
+    )
+    if actor is None:
         return
-    actor = _actor_from_ws_connection(connection, msg)
     try:
         spec = parse_subscription_resources(
             msg.get("resources"),
@@ -792,12 +883,12 @@ async def _async_handle_ws_command_impl(
     scope: Scope,
 ) -> None:
     """Run a Studio command via `SiteBackend` and answer with refreshed domain resources."""
-    if not _check_studio_rev(connection, msg):
+    actor = _actor_from_ws_connection(connection, msg, hass=hass)
+    if actor is None or not _check_studio_rev(connection, msg):
         return
     cmd = str(msg["command"]).strip()
     body = dict(msg.get("payload") or {})
     selected = resolve_target_coordinator(hass, msg.get("subentry_id"))
-    actor = _actor_from_ws_connection(connection, msg)
     site_id = msg.get("site_id")
     try:
         extra = await async_execute_studio_command(
@@ -854,7 +945,6 @@ async def _async_handle_ws_command_impl(
     connection.send_result(msg["id"], {**state_payload, **extra})
 
 
-@require_admin
 @websocket_command({
     vol.Required("type"): "latter/system/command",
     vol.Required("command"): str,
@@ -870,11 +960,10 @@ async def ws_handle_system_command(
     connection: ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Execute an admin-gated System command from Latter Studio."""
+    """Execute a role-authorized System command from Latter Studio."""
     await _async_handle_ws_command_impl(hass, connection, msg, "system")
 
 
-@require_admin
 @websocket_command({
     vol.Required("type"): "latter/device/command",
     vol.Required("command"): str,
@@ -890,7 +979,7 @@ async def ws_handle_device_command(
     connection: ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Execute an admin-gated Device command from Latter Studio."""
+    """Execute a role-authorized Device command from Latter Studio."""
     await _async_handle_ws_command_impl(hass, connection, msg, "device")
 
 

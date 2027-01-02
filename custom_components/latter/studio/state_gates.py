@@ -20,6 +20,7 @@ from ..protocol_specs import (
 from ..setting_specs import (
     SENSITIVE_PERIMETER_CONFIG_KEYS as SENSITIVE_PERIMETER_CONFIG_KEYS,
 )
+from .settings_cleaners import clean_setting_value
 
 WIFI_RSSI_DEADBAND_DB: Final[int] = 3
 
@@ -392,6 +393,61 @@ class ActorContext:
 DEFAULT_STUDIO_ACTOR: Final[ActorContext] = ActorContext()
 
 
+def resolve_actor_from_ha_user(
+    user: Any,
+    global_cfg: Mapping[str, Any],
+    *,
+    origin: ActorOrigin = "studio",
+    expected_rev: int | None = None,
+) -> ActorContext | None:
+    """Resolve an `ActorContext` from a Home Assistant user and persisted `studio_role_bindings`."""
+    if user is None:
+        return None
+    user_id = str(getattr(user, "id", "") or "").strip() or None
+    if bool(getattr(user, "is_admin", False)):
+        return ActorContext(
+            user_id=user_id,
+            role="admin",
+            site_scope="*",
+            area_scope=None,
+            origin=origin,
+            expected_rev=expected_rev,
+        )
+    if not user_id:
+        return None
+    bindings = clean_setting_value(
+        "studio_role_bindings",
+        global_cfg.get("studio_role_bindings"),
+        strict=False,
+    )
+    if not isinstance(bindings, list):
+        return None
+    matched = next(
+        (
+            b
+            for b in bindings
+            if isinstance(b, Mapping) and str(b.get("user_id") or "") == user_id
+        ),
+        None,
+    )
+    if matched is None:
+        return None
+    raw_areas = matched.get("area_scope")
+    area_scope = (
+        frozenset(str(a) for a in raw_areas if str(a or "").strip())
+        if isinstance(raw_areas, list) and raw_areas
+        else None
+    )
+    return ActorContext(
+        user_id=user_id,
+        role=matched["role"],
+        site_scope=str(matched.get("site_scope") or DEFAULT_SITE_ID),
+        area_scope=area_scope,
+        origin=origin,
+        expected_rev=expected_rev,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class CommandPolicy:
     """Declarative policy loaded from `studio_contract.json['studio_contract']['command_policies']`."""
@@ -443,63 +499,72 @@ class TargetNotAllowed(ValueError):
     """A Studio command, query, entity, or verb is denied by policy or target bounds."""
 
 
-def _mapping_touches_sensitive_perimeter(mapping: Any) -> bool:
-    return isinstance(mapping, Mapping) and bool(
-        SENSITIVE_PERIMETER_CONFIG_KEYS & mapping.keys()
-    )
+_FULL_HA_ADMIN_ONLY_KEYS: Final[frozenset[str]] = frozenset(
+    {"studio_role_bindings", "lan_media_base_url"}
+)
 
 
-def _bundle_touches_sensitive_perimeter(raw_bundle: Any) -> bool:
+def _mapping_touches_keys(mapping: Any, keys: frozenset[str]) -> bool:
+    return isinstance(mapping, Mapping) and bool(keys & mapping.keys())
+
+
+def _bundle_touches_keys(raw_bundle: Any, keys: frozenset[str]) -> bool:
     if not isinstance(raw_bundle, Mapping):
         return False
     dev_snap = raw_bundle.get("device")
-    if isinstance(dev_snap, Mapping) and _mapping_touches_sensitive_perimeter(
-        dev_snap.get("device_config")
+    if isinstance(dev_snap, Mapping) and _mapping_touches_keys(
+        dev_snap.get("device_config"), keys
     ):
         return True
     devs_map = raw_bundle.get("devices")
     if isinstance(devs_map, Mapping) and any(
         isinstance(snap, Mapping)
-        and _mapping_touches_sensitive_perimeter(snap.get("device_config"))
+        and _mapping_touches_keys(snap.get("device_config"), keys)
         for snap in devs_map.values()
     ):
         return True
     raw_global = raw_bundle.get("global_config")
     if isinstance(raw_global, Mapping):
-        if _mapping_touches_sensitive_perimeter(raw_global):
+        if _mapping_touches_keys(raw_global, keys):
             return True
         raw_groups = raw_global.get("device_groups")
         if isinstance(raw_groups, list) and any(
             isinstance(grp, Mapping)
-            and _mapping_touches_sensitive_perimeter(grp.get("device_config"))
+            and _mapping_touches_keys(grp.get("device_config"), keys)
             for grp in raw_groups
         ):
             return True
     return False
 
 
-def _payload_touches_sensitive_perimeter(payload: Mapping[str, Any] | None) -> bool:
-    """Return True if a command payload attempts to mutate perimeter security keys."""
+def _payload_touches_keys(
+    payload: Mapping[str, Any] | None, keys: frozenset[str]
+) -> bool:
+    """Return True if a command payload attempts to mutate any key in `keys`."""
     if not isinstance(payload, Mapping):
         return False
     raw_key = str(payload.get("key") or "").strip()
-    if raw_key and raw_key in SENSITIVE_PERIMETER_CONFIG_KEYS:
+    if raw_key and raw_key in keys:
         return True
     for container_key in ("config", "baseline", "settings"):
-        if _mapping_touches_sensitive_perimeter(payload.get(container_key)):
+        if _mapping_touches_keys(payload.get(container_key), keys):
             return True
     raw_copy_keys = payload.get("copy_keys")
     if isinstance(raw_copy_keys, (list, tuple, set)) and any(
-        str(k or "").strip() in SENSITIVE_PERIMETER_CONFIG_KEYS for k in raw_copy_keys
+        str(k or "").strip() in keys for k in raw_copy_keys
     ):
         return True
     raw_per_dev = payload.get("per_device_patches")
     if isinstance(raw_per_dev, Mapping) and any(
-        _mapping_touches_sensitive_perimeter(patch)
-        for patch in raw_per_dev.values()
+        _mapping_touches_keys(patch, keys) for patch in raw_per_dev.values()
     ):
         return True
-    return _bundle_touches_sensitive_perimeter(payload.get("bundle"))
+    return _bundle_touches_keys(payload.get("bundle"), keys)
+
+
+def _payload_touches_sensitive_perimeter(payload: Mapping[str, Any] | None) -> bool:
+    """Return True if a command payload attempts to mutate perimeter security keys."""
+    return _payload_touches_keys(payload, SENSITIVE_PERIMETER_CONFIG_KEYS)
 
 
 def normalize_actor_site_scope(actor: ActorContext) -> str:
@@ -571,6 +636,12 @@ class Authorizer:
         if policy.privacy_scope == "sensitive_admin" and not actor.is_interactive_admin:
             raise TargetNotAllowed(
                 f"Studio command '{policy.name}' is restricted to interactive admin sessions"
+            )
+        if actor.role != "admin" and _payload_touches_keys(
+            payload, _FULL_HA_ADMIN_ONLY_KEYS
+        ):
+            raise TargetNotAllowed(
+                "Operator role bindings and LAN media base URL require a Home Assistant Administrator"
             )
         if (
             policy.privacy_scope == "perimeter_checked"

@@ -52,6 +52,7 @@ CleanerKind = Literal[
     "text",
     "enum",
     "uuid",
+    "lan_media_base_url",
     "token_csv",
     "photo_id_list",
     "remote_group_ref",
@@ -62,6 +63,7 @@ CleanerKind = Literal[
     "volume_overrides",
     "custom_colors",
     "area_pinned_entities",
+    "studio_role_bindings",
     "ble_scanner_offsets",
     "ble_area_signatures",
     "device_groups",
@@ -94,6 +96,7 @@ DIRTY_DOMAIN_ORDER: Final[tuple[str, ...]] = (
 _PHOTO_POOL_MODES: Final[tuple[str, ...]] = ("off", "single", "collection", "custom")
 _BLE_CATEGORIES: Final[tuple[str, ...]] = ("auto", "phone", "ble_tag")
 _MAX_DEVICE_TEXT_LEN: Final[int] = int(STUDIO_LIMITS["device_text_max_len"])
+_MAX_LAN_MEDIA_BASE_URL_LEN: Final[int] = int(STUDIO_LIMITS["lan_media_base_url_max_len"])
 _MAX_PHOTO_POOL_IDS: Final[int] = int(STUDIO_LIMITS["photo_pool_ids_max"])
 _MAX_SYSTEM_CAMERAS: Final[int] = int(STUDIO_LIMITS["system_cameras_max"])
 _MAX_SYSTEM_REMOTES: Final[int] = int(STUDIO_LIMITS["system_remotes_max"])
@@ -371,6 +374,25 @@ _SYSTEM_SETTING_SPECS: Final[tuple[SettingSpec, ...]] = (
         "system_setting",
         cleaner="area_pinned_entities",
         dirty_domains=_DOM_AREA_TELEM,
+    ),
+    SettingSpec(
+        "lan_media_base_url",
+        "system",
+        "system_setting",
+        sensitive_perimeter=True,
+        cleaner="lan_media_base_url",
+        max_len=_MAX_LAN_MEDIA_BASE_URL_LEN,
+        default="",
+        dirty_domains=_DOM_MEDIA_URLS | _DOM_CAMERAS | _DOM_ACTIVE_MEDIA,
+    ),
+    SettingSpec(
+        "studio_role_bindings",
+        "system",
+        "system_setting",
+        sensitive_perimeter=True,
+        cleaner="studio_role_bindings",
+        default=(),
+        noop_coordinator=True,
     ),
     SettingSpec(
         "ble_scanner_offsets",

@@ -432,6 +432,8 @@ export function createHeadlessStore(
       calendar_entities: [],
       custom_colors: [],
       doorbell_noise_reduction: "strong",
+      lan_media_base_url: "",
+      studio_role_bindings: [],
     },
     capabilities: { hw_jpeg: true },
     config: {

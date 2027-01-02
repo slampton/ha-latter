@@ -27,7 +27,9 @@ from ...cameras.capabilities import resolve_camera_capabilities
 from ...const import (
     CONF_CAMERA_CONFIGS,
     CONF_CAMERA_ENTITIES,
+    CONF_LAN_MEDIA_BASE_URL,
     CONF_SECURITY_PIN_HASH,
+    CONF_STUDIO_ROLE_BINDINGS,
     DOMAIN,
     INTEGRATION_VERSION,
     MIN_PROTOCOL_REV,
@@ -78,7 +80,7 @@ from ..schema_helpers import (
     strict_schema as _schema,
 )
 from ..settings_cleaners import clean_system_settings, system_settings_view
-from ..state_gates import DEFAULT_STUDIO_ACTOR, ActorContext
+from ..state_gates import DEFAULT_STUDIO_ACTOR, ActorContext, TargetNotAllowed
 from .common import (
     CATALOG_DOMAINS,
     CommandHandler,
@@ -425,6 +427,7 @@ def build_base_entity_catalog(hass: HomeAssistant) -> dict[str, Any]:
         "weathers": buckets["weathers"],
         "calendars": buckets["calendars"],
         "persons": buckets["persons"],
+        "ha_users": list(get_domain_data(hass).ha_operator_users),
         "tts_engines": buckets["tts_engines"],
         "illuminance_sensors": all_illuminance_sensor_choices(hass),
         "temperature_sensors": temp_sensors,
@@ -810,9 +813,19 @@ async def _cmd_save_system_config(
     body: dict[str, Any],
     _global_cfg: dict[str, Any],
     _extra: dict[str, Any],
-    _actor: ActorContext = DEFAULT_STUDIO_ACTOR,
+    actor: ActorContext = DEFAULT_STUDIO_ACTOR,
 ) -> None:
-    updates: dict[str, Any] = dict(clean_system_settings(dict(body.get("config") or {})))
+    raw_cfg = body.get("config")
+    if isinstance(raw_cfg, Mapping) and actor.role != "admin":
+        restricted = {
+            CONF_LAN_MEDIA_BASE_URL,
+            CONF_STUDIO_ROLE_BINDINGS,
+        } & set(raw_cfg.keys())
+        if restricted:
+            raise TargetNotAllowed(
+                "Only a Home Assistant Administrator may modify operator role bindings or LAN media base URL"
+            )
+    updates: dict[str, Any] = dict(clean_system_settings(dict(raw_cfg or {})))
     changed_keys: set[str] = set()
     async with get_system_config_lock(hass):
         check_expected_system_rev_locked(hass, body)
