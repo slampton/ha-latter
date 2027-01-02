@@ -119,6 +119,24 @@ test.describe("Devices List & Per-Device Views E2E", () => {
     await glassSelect.selectOption("dark");
     await expect(glassSelect).toHaveValue("dark");
 
+    // Switching `screensaver_style` to "clock_face" reveals "Match App Dock clock face" + inline Configure modal trigger
+    await page.locator("#cfg-screensaver_style").selectOption("clock_face");
+    const ssClockFaceSelect = page.locator("#cfg-screensaver_clock_face");
+    await expect(ssClockFaceSelect).toBeVisible();
+    await expect(ssClockFaceSelect.locator('option[value="match_clock_face"]')).toHaveText(
+      "Match App Dock clock face",
+    );
+    const ssClockCfgBtn = page.locator("#btn-configure-screensaver-clock-face");
+    await expect(ssClockCfgBtn).toBeVisible();
+    await ssClockCfgBtn.click();
+    const clockModal = page.locator("#latter-app-config-modal");
+    await expect(clockModal).toBeVisible();
+    await expect(page.locator("#cfg-modal-clock_face")).toBeVisible();
+    await clockModal.getByRole("button", { name: "Done" }).click();
+    await expect(clockModal).toBeHidden();
+    await ssClockFaceSelect.selectOption("minimal_digital");
+    await expect(ssClockCfgBtn).toHaveCount(0);
+
     // Switching `screensaver_mode` to "never" hides Photo Frame section & style select
     await page.locator("#cfg-screensaver_mode").selectOption("never");
     await expect(page.locator("#screensaver-photo-frame-section")).toHaveCount(0);

@@ -925,5 +925,61 @@ describe("Device views, shortcuts & entity adapters", () => {
     const battPowerHtml = flattenWithDirectives(renderDevicePowerView(battStore));
     assert.equal(battPowerHtml.includes("Docked screen timeout"), true);
     battStore.hostDisconnected();
+
+    // 4. Screensaver clock face displays "Match App Dock clock face" + inline Configure button only when matched
+    const { store: ssMatchStore } = createHeadlessStore({
+      subentry_id: "sub_desk",
+      capabilities: { has_battery: false, is_roaming_device: false },
+      config: {
+        screensaver_mode: "always",
+        screensaver_style: "clock_face",
+        screensaver_clock_face: "match_clock_face",
+      },
+      device_prefs: [
+        makePref("screensaver_mode", "always", {
+          options: ["docked_only", "always", "never"],
+        }),
+        makePref("screensaver_style", "clock_face", {
+          options: ["clock_face", "photo_frame", "aurora"],
+        }),
+        makePref("screensaver_clock_face", "match_clock_face", {
+          options: ["match_clock_face", "minimal_digital", "split_flap"],
+        }),
+      ],
+    });
+    const ssMatchTpl = renderDeviceDisplayView(ssMatchStore);
+    const ssMatchHtml = flattenWithDirectives(ssMatchTpl);
+    assert.equal(ssMatchHtml.includes("Match App Dock clock face"), true);
+    assert.equal(ssMatchHtml.includes("btn-configure-screensaver-clock-face"), true);
+    const openClockModal = findClickHandlerForId(ssMatchTpl, "btn-configure-screensaver-clock-face");
+    assert.ok(openClockModal);
+    openClockModal();
+    assert.deepEqual(ssMatchStore.appConfigModal, { open: true, app: "clock" });
+    ssMatchStore.hostDisconnected();
+
+    const { store: ssExplicitStore } = createHeadlessStore({
+      subentry_id: "sub_desk",
+      capabilities: { has_battery: false, is_roaming_device: false },
+      config: {
+        screensaver_mode: "always",
+        screensaver_style: "clock_face",
+        screensaver_clock_face: "minimal_digital",
+      },
+      device_prefs: [
+        makePref("screensaver_mode", "always", {
+          options: ["docked_only", "always", "never"],
+        }),
+        makePref("screensaver_style", "clock_face", {
+          options: ["clock_face", "photo_frame", "aurora"],
+        }),
+        makePref("screensaver_clock_face", "minimal_digital", {
+          options: ["match_clock_face", "minimal_digital", "split_flap"],
+        }),
+      ],
+    });
+    const ssExplicitHtml = flattenWithDirectives(renderDeviceDisplayView(ssExplicitStore));
+    assert.equal(ssExplicitHtml.includes("Match App Dock clock face"), true);
+    assert.equal(ssExplicitHtml.includes("btn-configure-screensaver-clock-face"), false);
+    ssExplicitStore.hostDisconnected();
   });
 });

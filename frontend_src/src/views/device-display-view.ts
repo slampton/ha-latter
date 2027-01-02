@@ -165,6 +165,8 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
       : "";
   const ssStyleVal = String(ssStylePref?.value ?? cfg.screensaver_style ?? "clock_face");
   const ssIsClockFace = !ssNever && ssStyleVal === "clock_face";
+  const ssClockFaceVal = String(ssClockFacePref?.value ?? cfg.screensaver_clock_face ?? "match_clock_face");
+  const ssMatchesClockFace = ssClockFaceVal === "match_clock_face";
   const ssIsPhotoFrame = !ssNever && ssStyleVal === "photo_frame";
   const ssIsCameraView = !ssNever && ssStyleVal === "camera_view";
   const ssCamLayoutVal =
@@ -379,7 +381,23 @@ export function renderDeviceDisplayView(store: StudioStore): TemplateResult {
                       })
                     : nothing}
                   ${!ssNever && ssStylePref ? renderBoundSettingRow(store, "screensaver_style", { binding: { kind: "device", pref: ssStylePref } }) : nothing}
-                  ${ssIsClockFace && ssClockFacePref ? renderBoundSettingRow(store, "screensaver_clock_face", { binding: { kind: "device", pref: ssClockFacePref } }) : nothing}
+                  ${ssIsClockFace && ssClockFacePref
+                    ? renderBoundSettingRow(store, "screensaver_clock_face", {
+                        binding: {
+                          kind: "device",
+                          pref: ssClockFacePref,
+                          trailingControl: ssMatchesClockFace
+                            ? html`<button
+                                type="button"
+                                aria-label=${store.t("action.configure_item", { item: store.t("dialogs.app_clock") })}
+                                id="btn-configure-screensaver-clock-face"
+                                @click=${() => store.entity.openAppConfigModal("clock")}
+                                class="btn btn-secondary btn-compact"
+                              >${store.t("action.configure")}</button>`
+                            : nothing,
+                        },
+                      })
+                    : nothing}
                   ${ssIsClockFace
                     ? html`${renderBoundSettingRow(store, "clock_show_weather", {
                           description: store.t("dev_display.ss_clock_show_weather_desc"),

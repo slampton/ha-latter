@@ -1989,7 +1989,7 @@ export const PREF_OPTION_LABELS: Readonly<Record<string, string>> = {
   cameras: "Cameras",
   games: "Games",
   tools: "Tools",
-  match_clock_face: "Match clock face",
+  match_clock_face: "Match App Dock clock face",
   minimal_digital: "Minimal digital",
   split_flap: "Split-flap",
   hybrid_ring: "Hybrid ring",

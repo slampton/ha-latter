@@ -52,7 +52,7 @@ To support Home Assistant scripts and automations without polluting Area dashboa
 | **Tier A** *(enabled)* | `switch.<slug>_media_handoff` | `switch` | All Latter Devices | Enables automatic Media Area handoff (`area_handoff`) |
 | **Tier B** *(opt-in)* | `select.<slug>_bedtime_display` | `select` | All Latter Devices | *Screen Off* · *Ambient Clock* (idle behavior during Bedtime Mode) |
 | **Tier B** *(opt-in)* | `select.<slug>_music_auto_open` | `select` | All Latter Devices | *Now Playing* · *Lyrics* · *Off* |
-| **Tier B** *(opt-in)* | `select.<slug>_screensaver_clock_face` | `select` | All Latter Devices | *Match Clock Face* · *Minimal Digital* · *Split-Flap* · *Hybrid Ring* · *Chronograph* · *Poster Stack* · *Nixie Tube* · *Word Clock* · *Live Weather* |
+| **Tier B** *(opt-in)* | `select.<slug>_screensaver_clock_face` | `select` | All Latter Devices | *Match App Dock Clock Face* · *Minimal Digital* · *Split-Flap* · *Hybrid Ring* · *Chronograph* · *Poster Stack* · *Nixie Tube* · *Word Clock* · *Live Weather* |
 | **Tier B** *(opt-in)* | `select.<slug>_screensaver_camera_layout` | `select` | All Latter Devices | *Grid* · *Single* (layout when *Camera View* screensaver is active) |
 | **Tier B** *(opt-in)* | `select.<slug>_clock_face` | `select` | All Latter Devices | *Minimal Digital* · *Split-Flap* · *Hybrid Ring* · *Chronograph* · *Poster Stack* · *Nixie Tube* · *Word Clock* · *Live Weather* |
 | **Tier B** *(opt-in)* | `select.<slug>_tap_to_wake` | `select` | All Latter Devices | *Single Tap* · *Double Tap* · *Docked Only* · *Disabled* |

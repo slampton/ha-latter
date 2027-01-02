@@ -133,6 +133,10 @@ describe("i18n catalogs, UTF-8 byte bounds, locale formatters & telemetry parser
     );
     assert.equal(tPrefOption("other_pref", "minimal_digital", frOverlay), "Numérique minimal");
     assert.equal(tPrefOption("clock_face", "minimal_digital"), "Minimal digital");
+    assert.equal(
+      tPrefOption("screensaver_clock_face", "match_clock_face"),
+      "Match App Dock clock face",
+    );
     assert.equal(tPrefOption("screensaver_style", "photo_frame"), "Photo frame");
     assert.equal(tPrefOption("screensaver_mode", "docked_only"), "Docked only");
     assert.equal(tPrefOption("camera_stream_mode", "low_bandwidth"), "Low bandwidth");

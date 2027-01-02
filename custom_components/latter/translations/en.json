@@ -205,7 +205,7 @@
       "screensaver_clock_face": {
         "name": "Screensaver clock face",
         "state": {
-          "match_clock_face": "Match Clock Face",
+          "match_clock_face": "Match App Dock Clock Face",
           "minimal_digital": "Minimal Digital",
           "split_flap": "Split-Flap",
           "hybrid_ring": "Hybrid Ring",

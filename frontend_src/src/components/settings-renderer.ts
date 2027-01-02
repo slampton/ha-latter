@@ -99,6 +99,7 @@ export type SettingRowBinding =
       fallbackValue?: unknown;
       optionLabel?: ((opt: string) => string) | undefined;
       optionDisabled?: ((opt: string) => boolean) | undefined;
+      trailingControl?: TemplateResult | typeof nothing | undefined;
     }
   | {
       kind: "group";
@@ -328,7 +329,7 @@ export function renderBoundSettingRow(
       >
         ${!options.includes(st) && st !== "" ? html`<option value=${st} .selected=${live(true)} disabled>${fmtOpt(st)}</option>` : nothing}
         ${options.map((opt) => html`<option value=${opt} ?disabled=${Boolean(binding.optionDisabled?.(opt))} .selected=${live(opt === st)}>${fmtOpt(opt)}</option>`)}
-      </select>`,
+      </select>${binding.trailingControl ?? nothing}`,
     });
   }
 
