@@ -71,8 +71,8 @@ flowchart LR
 ```
 
 - **Zero-Privilege Bound RPC & Direct Push Sync.** Displays bind strictly by `esphome_device_id` and hardware MAC (`via_device_id`), requiring neither `allow_service_calls` nor `device_slug` YAML substitutions. Outbound taps arrive as atomic `<boot_id>:<seq>|<json>` envelopes over native `esphome.latter_rpc` events (automatically excluded from Home Assistant's SQLite Recorder) into a private `LatterRpcDispatcher`, while inbound state pushes across 17 content-hashed domains (`latter_push_v1` / `latter_set_slots`), keeping signed URLs and preference payloads off Home Assistant's `state_changed` bus and SQLite recorder.
-- **Sleep-Safe Preferences, Pi-Friendly Overhead & `O(1)` Area Index.** All 87 typed device preferences persist in config subentries and reconcile offline NVS edits on `device_hello`, so Studio and Device Groups work while battery handhelds hibernate. Designed to run smoothly on a Raspberry Pi 4 / HA Green: local push (`iot_class: local_push`), zero 1 Hz background timers (`sensor.<slug>_timer_ends` uses `TIMESTAMP`), `_unrecorded_attributes` on volatile BLE fields, targeted O(1) Bluetooth matchers, shared 1-ingest camera grid fan-out, and an incremental `AreaStateIndex`.
-- **ESP32-Native Signed Local Media Proxy (100% Zero-WAN).** ESP-IDF's JPEG decoder rejects progressive JPEGs and cannot resolve `.local` mDNS hostnames. Latter re-encodes local artwork, `720p` wallpapers, camera snapshots, and live single or 2×2 MJPEG streams as baseline 4:2:0 JPEG on executor threads (applying circular masks for round screens) and serves them strictly over Home Assistant's numeric LAN IPv4 with constant-time, parameter-scoped HMAC signatures (`http/`). Zero outbound cloud or WAN requests are made anywhere in the integration.
+- **Sleep-Safe Preferences, Pi-Friendly Overhead & `O(1)` Area Index.** All 91 typed device preferences persist in config subentries and reconcile offline NVS edits on `device_hello`, so Studio and Device Groups work while battery handhelds hibernate. Designed to run smoothly on a Raspberry Pi 4 / HA Green: local push (`iot_class: local_push`), zero 1 Hz background timers (`sensor.<slug>_timer_ends` uses `TIMESTAMP`), `_unrecorded_attributes` on volatile BLE fields, targeted O(1) Bluetooth matchers, shared 1-ingest camera grid fan-out, and an incremental `AreaStateIndex`.
+- **ESP32-Native Signed Local Media Proxy (100% Zero-WAN).** ESP-IDF's JPEG decoder rejects progressive JPEGs and cannot resolve `.local` mDNS hostnames. Latter re-encodes local artwork, `720p` wallpapers, camera snapshots, and live single or 2×2 MJPEG streams as baseline 4:2:0 JPEG on executor threads (applying circular masks for round screens) and serves them strictly over Home Assistant's numeric LAN IPv4 with constant-time, parameter-scoped HMAC signatures (`http/`). Zero outbound cloud or WAN requests are made anywhere in the integration. → [Full-stack System Architecture](docs/architecture.md)
 
 ---
 
@@ -117,6 +117,7 @@ Feedback, bug reports, and ideas are very welcome: [GitHub Issues](https://githu
 | Guide | Covers |
 | :--- | :--- |
 | **[Getting started](docs/getting-started.md)** | Unboxing to working in ~20 minutes (or 0-display BLE setup in 5 minutes) |
+| **[System architecture](docs/architecture.md)** | End-to-end 4-layer design across Studio, `ha-latter`, shared contracts, dual-channel wire, and C++20 firmware |
 | **[Latter Studio](docs/studio.md)** | Every System and Device view in the Studio sidebar panel |
 | **[Presence](docs/presence.md)** | BLE Area tracking, live calibration, sensor fusion, and migrating from Bermuda |
 | **[Existing ESPHome devices](docs/existing-esphome.md)** | Using your Bluetooth proxies, beacons, and phones |
